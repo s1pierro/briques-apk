@@ -11,7 +11,7 @@
 //! - chaque étape est ensuite déplacée, puis tournée (degrés, autour de X, puis Y,
 //!   puis Z), puis mise à l'échelle.
 
-use crate::booleens::{self, Forme, Op, Volume};
+use crate::booleens::{self, Op, Volume};
 use crate::rbang::{Arbre, Etape};
 use std::collections::HashMap;
 
@@ -42,12 +42,36 @@ fn degres(a: f64) -> (f64, f64) {
     }
 }
 
+/// Un solide en f64 : sommets, et faces (polygones convexes dans le sens direct vu de
+/// dehors). Les primitives restent en f64 jusqu'aux booléens : arrondies en f32, des
+/// faces qui doivent être coplanaires (le bout d'une charnière et le fond d'une
+/// défonce) s'écartent d'un milliardième et laissent une feuille de matière.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Solide {
+    pub sommets: Vec<[f64; 3]>,
+    pub faces: Vec<Vec<u32>>,
+}
+
+impl Solide {
+    /// Le volume (positif pour un solide fermé bien orienté).
+    pub fn volume(&self) -> f64 {
+        let mut v = 0.0;
+        for p in &self.faces {
+            for i in 1..p.len().saturating_sub(1) {
+                let [a, b, c] = [p[0], p[i], p[i + 1]].map(|k| self.sommets[k as usize]);
+                v += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+            }
+        }
+        v / 6.0
+    }
+}
+
 /// La normale (non normée, méthode de Newell) et le centre d'un polygone.
-fn normale_centre(s: &[[f32; 3]], p: &[u32]) -> ([f64; 3], [f64; 3]) {
+fn normale_centre(s: &[[f64; 3]], p: &[u32]) -> ([f64; 3], [f64; 3]) {
     let (mut n, mut c) = ([0.0; 3], [0.0; 3]);
     for k in 0..p.len() {
-        let a = s[p[k] as usize].map(|x| x as f64);
-        let b = s[p[(k + 1) % p.len()] as usize].map(|x| x as f64);
+        let a = s[p[k] as usize];
+        let b = s[p[(k + 1) % p.len()] as usize];
         n[0] += (a[1] - b[1]) * (a[2] + b[2]);
         n[1] += (a[2] - b[2]) * (a[0] + b[0]);
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -59,7 +83,7 @@ fn normale_centre(s: &[[f32; 3]], p: &[u32]) -> ([f64; 3], [f64; 3]) {
 }
 
 /// Tourne chaque face vers l'extérieur d'une forme convexe centrée sur l'origine.
-fn orienter(mut f: Forme) -> Forme {
+fn orienter(mut f: Solide) -> Solide {
     for k in 0..f.faces.len() {
         let (n, c) = normale_centre(&f.sommets, &f.faces[k]);
         if n[0] * c[0] + n[1] * c[1] + n[2] * c[2] < 0.0 {
@@ -70,21 +94,21 @@ fn orienter(mut f: Forme) -> Forme {
 }
 
 /// Un pavé centré (`Manifold.cube(…, true)`).
-pub fn pave(x: f64, y: f64, z: f64) -> Forme {
-    let sommets = (0..8).map(|i| [if i & 1 == 0 { -x / 2.0 } else { x / 2.0 }, if i & 2 == 0 { -y / 2.0 } else { y / 2.0 }, if i & 4 == 0 { -z / 2.0 } else { z / 2.0 }].map(|v| v as f32)).collect();
+pub fn pave(x: f64, y: f64, z: f64) -> Solide {
+    let sommets = (0..8).map(|i| [if i & 1 == 0 { -x / 2.0 } else { x / 2.0 }, if i & 2 == 0 { -y / 2.0 } else { y / 2.0 }, if i & 4 == 0 { -z / 2.0 } else { z / 2.0 }]).collect();
     let faces = vec![vec![0, 2, 3, 1], vec![4, 5, 7, 6], vec![0, 1, 5, 4], vec![2, 6, 7, 3], vec![0, 4, 6, 2], vec![1, 3, 7, 5]];
-    orienter(Forme { sommets, faces, matieres: Vec::new() })
+    orienter(Solide { sommets, faces })
 }
 
 /// Un cylindre (ou un cône si `haut` est nul) le long de Z, centré, à `cotes` côtés
 /// (`Manifold.cylinder(h, bas, haut, cotes, true)`).
-pub fn cylindre(bas: f64, haut: f64, h: f64, cotes: usize) -> Forme {
+pub fn cylindre(bas: f64, haut: f64, h: f64, cotes: usize) -> Solide {
     let n = cotes.max(3);
     let mut sommets = Vec::with_capacity(2 * n);
-    let anneau = |r: f64, z: f64, s: &mut Vec<[f32; 3]>| {
+    let anneau = |r: f64, z: f64, s: &mut Vec<[f64; 3]>| {
         for i in 0..n {
             let (c, si) = quart(4 * i, n);
-            s.push([(r * c) as f32, (r * si) as f32, z as f32]);
+            s.push([r * c, r * si, z]);
         }
     };
     anneau(bas, -h / 2.0, &mut sommets);
@@ -97,18 +121,18 @@ pub fn cylindre(bas: f64, haut: f64, h: f64, cotes: usize) -> Forme {
             faces.push(vec![i, j, j + n as u32, i + n as u32]);
         }
     } else {
-        sommets.push([0.0, 0.0, (h / 2.0) as f32]);
+        sommets.push([0.0, 0.0, h / 2.0]);
         for i in 0..n as u32 {
             faces.push(vec![i, (i + 1) % n as u32, n as u32]);
         }
     }
-    orienter(Forme { sommets, faces, matieres: Vec::new() })
+    orienter(Solide { sommets, faces })
 }
 
 /// Un pavé arrondi centré : l'enveloppe de 8 sphères de rayon `r` placées aux coins
 /// (ce que fait rBang avec `Manifold.hull`). Faces planes, arêtes en quarts de
 /// cylindre, coins en huitièmes de sphère. Avec des côtés de `2 r`, c'est une sphère.
-pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Forme {
+pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Solide {
     let k = ((segs as f64 / 4.0).round() as usize).max(1);
     let (hx, hy, hz) = ((x / 2.0 - r).max(0.0), (y / 2.0 - r).max(0.0), (z / 2.0 - r).max(0.0));
     // Les colonnes (longitude, dans le plan XZ) et les rangées (latitude), chaque quart
@@ -130,14 +154,14 @@ pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Forme {
         rangs.push((c, -s, -1.0));
     }
     // Les points, les doublons exacts réunis (+ 0.0 : -0 et 0 se confondent)
-    let mut sommets: Vec<[f32; 3]> = Vec::new();
+    let mut sommets: Vec<[f64; 3]> = Vec::new();
     let mut index: HashMap<[u64; 3], u32> = HashMap::new();
     let mut grille = vec![vec![0u32; cols.len()]; rangs.len()];
     for (j, &(ct, st, sy)) in rangs.iter().enumerate() {
         for (i, &(cp, sp, sx, sz)) in cols.iter().enumerate() {
             let p = [sx * hx + r * ct * cp + 0.0, sy * hy + r * st + 0.0, sz * hz + r * ct * sp + 0.0];
             grille[j][i] = *index.entry(p.map(f64::to_bits)).or_insert_with(|| {
-                sommets.push(p.map(|v| v as f32));
+                sommets.push(p);
                 sommets.len() as u32 - 1
             });
         }
@@ -167,7 +191,7 @@ pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Forme {
             faces.push(p);
         }
     }
-    orienter(Forme { sommets, faces, matieres: Vec::new() })
+    orienter(Solide { sommets, faces })
 }
 
 /// Le résultat de l'évaluation d'un arbre : le volume (`None` : vide) et ce qui a été
@@ -175,6 +199,9 @@ pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Forme {
 pub struct Evaluation {
     pub volume: Option<Volume>,
     pub remarques: Vec<String>,
+    /// Le volume de chaque étape calculée, dans l'ordre de la liste : (nom, genre,
+    /// volume).
+    pub etapes: Vec<(String, String, Volume)>,
 }
 
 struct Eval<'a> {
@@ -189,8 +216,8 @@ impl Eval<'_> {
         self.remarques.push(format!("{nom} : {s}"));
     }
 
-    fn primitive(&mut self, e: &Etape, f: Forme) -> Option<Volume> {
-        match booleens::volume(&f) {
+    fn primitive(&mut self, e: &Etape, f: Solide) -> Option<Volume> {
+        match booleens::volume_f64(&f.sommets, &f.faces) {
             Ok(v) => Some(v),
             Err(x) => {
                 self.remarque(e, format!("{} non construit ({x})", e.genre));
@@ -348,7 +375,10 @@ pub fn evaluer(a: &Arbre) -> Evaluation {
             None
         }
     };
-    Evaluation { volume, remarques: ev.remarques }
+    let mut faits: Vec<(usize, Volume)> = ev.faits.into_iter().filter_map(|(i, v)| Some((i, v?))).collect();
+    faits.sort_by_key(|(i, _)| *i);
+    let etapes = faits.into_iter().map(|(i, v)| (if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
+    Evaluation { volume, remarques: ev.remarques, etapes }
 }
 
 /// Ce que la vue 3D dessine d'une brique : 11 nombres par sommet (position, normale,
@@ -393,10 +423,13 @@ pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::booleens::ferme;
 
-    fn volume(f: &Forme) -> f64 {
+    fn volume(f: &Solide) -> f64 {
         f.volume()
+    }
+
+    fn ferme(f: &Solide) -> bool {
+        booleens::volume_f64(&f.sommets, &f.faces).is_ok()
     }
 
     #[test]

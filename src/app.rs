@@ -9,6 +9,7 @@ use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
 use crate::csg::{self, Maillage};
+use crate::diagnostic::{self, Diagnostic};
 use crate::rbang::{Arbre, Catalogue, Ddl, Source};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -28,7 +29,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>, rendu";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>, rendu, diagnostic";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -61,6 +62,10 @@ pub struct Vue3d {
 pub struct Rendu {
     pub maillage: Option<Arc<Maillage>>,
     pub remarques: Vec<String>,
+    /// Le diagnostic du volume, et, s'il relève une anomalie, les étapes
+    /// intermédiaires qui en ont : (nom, genre, diagnostic).
+    pub diagnostic: Option<Diagnostic>,
+    pub etapes_en_defaut: Vec<(String, String, Diagnostic)>,
     /// La durée du calcul, en secondes.
     pub duree: f32,
 }
@@ -84,7 +89,18 @@ fn calculer(arbre: Arbre, couleur: [f32; 3]) -> Arc<Mutex<Option<Rendu>>> {
         let rendu = std::panic::catch_unwind(|| {
             let e = csg::evaluer(&arbre);
             let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, couleur))).filter(|m| m.triangles > 0);
-            Rendu { maillage, remarques: e.remarques, duree: 0.0 }
+            let diag = e.volume.as_ref().map(diagnostic::diagnostiquer);
+            // Une anomalie : chercher les étapes où elle apparaît
+            let mut etapes_en_defaut = Vec::new();
+            if diag.as_ref().is_some_and(|d| d.anomalies() > 0) {
+                for (nom, genre, v) in &e.etapes {
+                    let d = diagnostic::diagnostiquer(v);
+                    if d.anomalies() > 0 {
+                        etapes_en_defaut.push((nom.clone(), genre.clone(), d));
+                    }
+                }
+            }
+            Rendu { maillage, remarques: e.remarques, diagnostic: diag, etapes_en_defaut, duree: 0.0 }
         })
         .unwrap_or_else(|_| Rendu { remarques: vec!["le calcul a échoué".into()], ..Default::default() });
         if let Ok(mut x) = r.lock() {
@@ -495,6 +511,12 @@ impl App {
                             for x in &r.remarques {
                                 cx.note(&mut b, &format!("Remarque : {x}"));
                             }
+                            if let Some(d) = &r.diagnostic {
+                                cx.note(&mut b, &format!("Diagnostic : {}", d.resume()));
+                            }
+                            if let Some((nom, genre, _)) = r.etapes_en_defaut.first() {
+                                cx.note(&mut b, &format!("Première étape en défaut : {nom} ({genre})"));
+                            }
                         }
                         None => cx.note(&mut b, "Rendu : calcul en cours…"),
                     }
@@ -733,6 +755,17 @@ impl App {
             "recadrer" => {
                 self.cadrer();
                 Ok("vue recadrée".into())
+            }
+            "diagnostic" => {
+                let Some(r) = self.rendu_choisi() else { return Some(Err(self.etat_rendu())) };
+                let mut s = match &r.diagnostic {
+                    Some(d) => format!("brique : {}", d.resume()),
+                    None => "rien à diagnostiquer".into(),
+                };
+                for (nom, genre, d) in &r.etapes_en_defaut {
+                    s += &format!("\nétape {nom} ({genre}, {} triangles) : {}", d.triangles, d.resume());
+                }
+                Ok(s)
             }
             "rendu" => {
                 let mut r = self.etat_rendu();

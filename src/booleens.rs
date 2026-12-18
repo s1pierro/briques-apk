@@ -483,6 +483,35 @@ pub fn volume(f: &Forme) -> Result<Volume, String> {
     .unwrap_or_else(|_| Err(NON_FERME.into()))
 }
 
+/// Le volume d'un solide donné en f64 : ses sommets, et ses faces (polygones convexes
+/// dans le sens direct vu de dehors). Les primitives passent par là, sans arrondi en
+/// f32 : des faces qui doivent être coplanaires le restent exactement.
+pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, String> {
+    if faces.is_empty() {
+        return Err(NON_FERME.into());
+    }
+    let mut n = FACES.load(std::sync::atomic::Ordering::Relaxed);
+    let mut idx = Vec::with_capacity(faces.len() * 6);
+    let mut coins = Vec::with_capacity(faces.len() * 6);
+    let mut pos = Vec::with_capacity(sommets.len() * 3);
+    let mut local: HashMap<u32, usize> = HashMap::with_capacity(sommets.len());
+    for p in faces {
+        let id = n as f64;
+        n += 1;
+        for k in 1..p.len().saturating_sub(1) {
+            for i in [p[0], p[k], p[k + 1]] {
+                coins.push(Coin { face: id, matiere: 0.0 });
+                idx.push(*local.entry(i).or_insert_with(|| {
+                    pos.extend_from_slice(&sommets[i as usize]);
+                    pos.len() / 3 - 1
+                }));
+            }
+        }
+    }
+    FACES.store(n, std::sync::atomic::Ordering::Relaxed);
+    std::panic::catch_unwind(|| Manifold::new_with_values(&pos, &idx, &coins)).unwrap_or_else(|_| Err(NON_FERME.into())).map_err(|_| NON_FERME.to_string())
+}
+
 /// `a` op `b` ; `None` quand rien ne reste. Une panique de la bibliothèque devient une
 /// erreur.
 pub fn combiner(a: &Volume, b: &Volume, op: Op) -> Result<Option<Volume>, String> {
