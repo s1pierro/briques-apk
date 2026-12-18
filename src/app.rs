@@ -19,7 +19,7 @@ use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
-use crate::rbang::{Arbre, Catalogue, Ddl, Source};
+use crate::rbang::{Arbre, Brique, Catalogue, Ddl, Instance, Source};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
@@ -39,7 +39,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -67,28 +67,88 @@ const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
 const RELIRE: Id = id("relire-catalogue");
+const IMPORTER: Id = id("importer-construction");
 const LIGNES: Id = id("lignes-catalogue");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
 
-/// Une vue 3D : son rectangle à l'écran, sa matrice et ce qu'elle montre : la brique
-/// de son verse si son maillage est prêt ; le cube de démonstration si le verse n'a pas
-/// de brique.
+/// Une vue 3D : son rectangle à l'écran, sa matrice (projection × caméra) et ce
+/// qu'elle montre : les objets de son verse (maillage et place) ; le cube de
+/// démonstration si le verse est vide.
 #[derive(Clone)]
 pub struct Vue3d {
     pub rect: Rect,
     pub mvp: Mat4,
-    pub brique: Option<Arc<Maillage>>,
+    pub objets: Vec<(Arc<Maillage>, Mat4)>,
     pub cube: bool,
 }
 
-/// Un verse : un monde 3D montré par une ou plusieurs cellules. Pour l'instant, la
-/// brique qu'il montre.
+/// La place d'une brique posée : la rotation du quaternion (x, y, z, w), puis la
+/// translation. Matrice par colonnes.
+fn placement(p: [f32; 3], q: [f32; 4]) -> Mat4 {
+    let n = (q.iter().map(|x| x * x).sum::<f32>()).sqrt();
+    let [x, y, z, w] = if n > 1e-6 { q.map(|c| c / n) } else { [0.0, 0.0, 0.0, 1.0] };
+    [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + z * w), 2.0 * (x * z - y * w), 0.0,
+        2.0 * (x * y - z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + x * w), 0.0,
+        2.0 * (x * z + y * w), 2.0 * (y * z - x * w), 1.0 - 2.0 * (x * x + y * y), 0.0,
+        p[0], p[1], p[2], 1.0,
+    ]
+}
+
+/// La boîte qui englobe des objets placés : les coins de la boîte de chaque maillage,
+/// mis à leur place.
+fn boite(objets: &[(Arc<Maillage>, Mat4)]) -> Option<([f32; 3], [f32; 3])> {
+    let mut b: Option<([f32; 3], [f32; 3])> = None;
+    for (m, t) in objets {
+        for k in 0..8 {
+            let c = [if k & 1 == 0 { m.min[0] } else { m.max[0] }, if k & 2 == 0 { m.min[1] } else { m.max[1] }, if k & 4 == 0 { m.min[2] } else { m.max[2] }];
+            let p: [f32; 3] = std::array::from_fn(|i| t[i] * c[0] + t[4 + i] * c[1] + t[8 + i] * c[2] + t[12 + i]);
+            let (lo, hi) = b.get_or_insert((p, p));
+            for i in 0..3 {
+                lo[i] = lo[i].min(p[i]);
+                hi[i] = hi[i].max(p[i]);
+            }
+        }
+    }
+    b
+}
+
+/// Un verse : un monde 3D montré par une ou plusieurs cellules. Il montre une brique
+/// seule (choisie dans le catalogue), ou les briques posées d'une construction
+/// importée : un verse qui a des instances ne change pas quand on choisit une brique.
 #[derive(Clone, Debug)]
 pub struct Verse {
     pub nom: String,
     pub brique: Option<String>,
+    pub instances: Vec<Instance>,
+}
+
+impl Verse {
+    fn vide(nom: String) -> Verse {
+        Verse { nom, brique: None, instances: Vec::new() }
+    }
+
+    /// Ce que montre le verse, pour savoir si une cellule s'est déjà cadrée dessus.
+    fn contenu(&self) -> Option<String> {
+        if self.instances.is_empty() {
+            self.brique.clone()
+        } else {
+            Some(format!("construction de {} briques", self.instances.len()))
+        }
+    }
+
+    /// Les briques que le verse montre (sans doublon).
+    fn types(&self) -> Vec<String> {
+        let mut t: Vec<String> = Vec::new();
+        for b in self.brique.iter().filter(|_| self.instances.is_empty()).chain(self.instances.iter().map(|i| &i.brique)) {
+            if !t.contains(b) {
+                t.push(b.clone());
+            }
+        }
+        t
+    }
 }
 
 /// Ce qui appartient à une cellule (son mode est dans la surface) : son verse, sa
@@ -200,6 +260,9 @@ pub struct App {
     active: CelluleId,
     /// Les rendus calculés, par brique, et le calcul en cours (une brique à la fois).
     rendus: HashMap<String, Arc<Rendu>>,
+    /// La brique dont le catalogue montre le détail quand la cellule active montre une
+    /// construction.
+    detail: Option<String>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -237,10 +300,11 @@ impl App {
             catalogue: None,
             onglet_catalogue: 0,
             surface: Surface::new(0),
-            verses: vec![Verse { nom: "Verse 1".into(), brique: None }],
+            verses: vec![Verse::vide("Verse 1".into())],
             cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None })]),
             active: 1,
             rendus: HashMap::new(),
+            detail: None,
             calcul: None,
             acces: false,
             racine: None,
@@ -319,18 +383,67 @@ impl App {
         self.cellules.get(&f).and_then(|c| self.verses.get(c.verse))
     }
 
-    /// La brique choisie : celle du verse de la cellule active.
+    /// La brique choisie : celle du verse de la cellule active ; celle dont le
+    /// catalogue montre le détail si ce verse est une construction.
     fn brique_choisie(&self) -> Option<&String> {
-        self.verse_de(self.active).and_then(|v| v.brique.as_ref())
+        match self.verse_de(self.active) {
+            Some(v) if v.instances.is_empty() => v.brique.as_ref(),
+            _ => self.detail.as_ref(),
+        }
     }
 
-    /// Change la brique du verse de la cellule active.
+    /// Change la brique du verse de la cellule active ; si ce verse est une
+    /// construction, la brique dont le catalogue montre le détail, sans toucher au verse.
     fn choisir(&mut self, brique: Option<String>) {
-        if let Some(c) = self.cellules.get(&self.active) {
-            if let Some(v) = self.verses.get_mut(c.verse) {
-                v.brique = brique;
-            }
+        match self.cellules.get(&self.active).and_then(|c| self.verses.get_mut(c.verse)) {
+            Some(v) if v.instances.is_empty() => v.brique = brique,
+            _ => self.detail = brique,
         }
+    }
+
+    /// La définition d'une brique : dans le catalogue, sinon parmi celles qu'embarque
+    /// la construction lue. Seulement si elle a un arbre CSG.
+    fn definition(&self, id: &str) -> Option<&Brique> {
+        let c = self.catalogue.as_ref()?;
+        let embarquees = c.construction().map(|k| k.briques.as_slice()).unwrap_or(&[]);
+        c.briques().iter().chain(embarquees).find(|b| b.id == id && b.csg.is_some())
+    }
+
+    /// Importe la construction lue dans un nouveau verse, montré par la cellule active.
+    /// Renvoie le nom du verse.
+    fn importer(&mut self) -> Result<String, String> {
+        let k = self.catalogue.as_ref().and_then(|c| c.construction()).ok_or("aucune construction lue")?;
+        let instances = k.instances.clone();
+        let base = "Construction";
+        let mut nom = base.to_string();
+        let mut n = 1;
+        while self.verses.iter().any(|v| v.nom == nom) {
+            n += 1;
+            nom = format!("{base} {n}");
+        }
+        self.verses.push(Verse { nom: nom.clone(), brique: None, instances });
+        let i = self.verses.len() - 1;
+        if let Some(c) = self.cellules.get_mut(&self.active) {
+            c.verse = i;
+        }
+        Ok(nom)
+    }
+
+    /// Les objets du verse à dessiner : le maillage de chaque brique posée, et sa
+    /// place (rotation par le quaternion, puis translation). Une brique seule est à
+    /// l'origine. Ce qui n'est pas encore calculé, ou sans CSG, manque.
+    fn objets(&self, v: &Verse) -> Vec<(Arc<Maillage>, Mat4)> {
+        let maillage = |b: &String| self.rendus.get(b).and_then(|r| r.maillage.clone());
+        if v.instances.is_empty() {
+            return v.brique.as_ref().and_then(maillage).map(|m| (m, math::scale(1.0))).into_iter().collect();
+        }
+        v.instances.iter().filter_map(|i| Some((maillage(&i.brique)?, placement(i.position, i.rotation)))).collect()
+    }
+
+    /// Tout ce que montre le verse est calculé (ou ne peut pas l'être : sans CSG).
+    fn pret(&self, v: &Verse) -> bool {
+        let t = v.types();
+        !t.is_empty() && t.iter().all(|b| self.rendus.contains_key(b) || self.definition(b).is_none())
     }
 
     /// Le rendu de la brique choisie, s'il est calculé.
@@ -382,11 +495,15 @@ impl App {
         if self.calcul.is_some() {
             return;
         }
-        // La brique de la cellule active d'abord, puis celles des autres verses montrés
+        // La brique choisie d'abord, puis celles des verses montrés (la cellule active
+        // en premier)
         let mut voulues: Vec<String> = self.brique_choisie().cloned().into_iter().collect();
-        voulues.extend(self.cellules.values().filter_map(|c| self.verses.get(c.verse).and_then(|v| v.brique.clone())));
-        let Some(c) = self.catalogue.as_ref() else { return };
-        let Some(br) = voulues.iter().filter(|b| !self.rendus.contains_key(*b)).find_map(|id| c.briques().iter().find(|b| &b.id == id && b.csg.is_some())) else { return };
+        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
+        ids.sort_by_key(|f| (*f != self.active, *f));
+        for f in ids {
+            voulues.extend(self.verse_de(f).map(|v| v.types()).unwrap_or_default());
+        }
+        let Some(br) = voulues.iter().filter(|b| !self.rendus.contains_key(*b)).find_map(|id| self.definition(id)) else { return };
         let (id, Some(arbre)) = (br.id.clone(), br.csg.clone()) else { return };
         let couleur = br.couleur.map(|c| c as f32 / 255.0);
         self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
@@ -398,10 +515,11 @@ impl App {
         let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
         ids.sort();
         for f in ids {
-            let b = self.verse_de(f).and_then(|v| v.brique.clone());
-            if b.as_ref().is_some_and(|b| self.rendus.contains_key(b)) && self.cellules[&f].cadree != b {
+            let Some(v) = self.verse_de(f) else { continue };
+            let contenu = v.contenu();
+            if contenu.is_some() && self.pret(v) && self.cellules[&f].cadree != contenu {
                 if let Some(c) = self.cellules.get_mut(&f) {
-                    c.cadree = b;
+                    c.cadree = contenu;
                 }
                 self.cadrer(f);
             }
@@ -410,12 +528,12 @@ impl App {
 
     /// Cadre la cellule `f` sur la brique de son verse, sinon la vue de départ.
     fn cadrer(&mut self, f: CelluleId) {
-        let m = self.verse_de(f).and_then(|v| v.brique.as_ref()).and_then(|b| self.rendus.get(b)).and_then(|r| r.maillage.clone());
-        let cam = match m {
+        let objets = self.verse_de(f).map(|v| self.objets(v)).unwrap_or_default();
+        let cam = match boite(&objets) {
             None => HOME,
-            Some(m) => {
-                let centre: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
-                let rayon = (0..3).map(|i| (m.max[i] - m.min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
+            Some((min, max)) => {
+                let centre: [f32; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
+                let rayon = (0..3).map(|i| (max[i] - min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
                 // La sphère englobante tient dans le plus petit des deux angles de vue :
                 // le vertical, ou l'horizontal d'une cellule plus étroite que haute
                 let rapport = self.surface.placees().iter().find(|p| p.id == f).map_or(1.0, |p| p.contenu.w / p.contenu.h.max(1.0));
@@ -519,7 +637,7 @@ impl App {
     }
 
     /// L'espace de travail en texte (`espace.txt`) : le pavage, la cellule active,
-    /// chaque verse (son nom, sa brique) et chaque cellule (son verse, sa caméra, la
+    /// chaque verse (son nom, sa brique, ses instances : id, brique, position, quaternion) et chaque cellule (son verse, sa caméra, la
     /// brique sur laquelle elle s'est cadrée).
     pub fn ecrire_espace(&self) -> String {
         let mut s = String::from("# Espace de travail de Briques : le pavage en cellules, les verses, et ce que\n# montre chaque cellule. Réécrit par l'application, relu à son lancement et à\n# chaque retour. camera = lacet tangage distance x y z (point visé).\n\n");
@@ -529,6 +647,10 @@ impl App {
             s += &format!("\n[verse {}]\nnom = {}\n", i + 1, v.nom);
             if let Some(b) = &v.brique {
                 s += &format!("brique = {b}\n");
+            }
+            for i in &v.instances {
+                let (p, q) = (i.position, i.rotation);
+                s += &format!("instance = {} {} {} {} {} {} {} {} {}\n", i.id, i.brique, p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
             }
         }
         let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
@@ -575,8 +697,17 @@ impl App {
             match (&section, k) {
                 (Section::Aucune, "pavage") => surface = Surface::lire_avec(v, &mode_de),
                 (Section::Aucune, "active") => active = v.parse::<CelluleId>().ok(),
-                (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse { nom: String::new(), brique: None }).nom = v.to_string(),
-                (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse { nom: String::new(), brique: None }).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse::vide(String::new())).nom = v.to_string(),
+                (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse::vide(String::new())).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Verse(n), "instance") => {
+                    // id brique px py pz qx qy qz qw
+                    let m: Vec<&str> = v.split_whitespace().collect();
+                    let n7: Vec<f32> = m.iter().skip(2).filter_map(|x| x.parse().ok()).collect();
+                    if let ([id, brique, ..], [px, py, pz, qx, qy, qz, qw]) = (&m[..], &n7[..]) {
+                        let i = Instance { id: id.to_string(), brique: brique.to_string(), position: [*px, *py, *pz], rotation: [*qx, *qy, *qz, *qw] };
+                        verses.entry(*n).or_insert(Verse::vide(String::new())).instances.push(i);
+                    }
+                }
                 (Section::Cellule(f), "verse") => cellules.entry(*f).or_insert_with(neuve).0 = v.parse().unwrap_or(0),
                 (Section::Cellule(f), "camera") => {
                     let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -597,7 +728,7 @@ impl App {
             }
         }
         if verses.is_empty() {
-            verses.push(Verse { nom: "Verse 1".into(), brique: None });
+            verses.push(Verse::vide("Verse 1".into()));
         }
         let mut gardees = HashMap::new();
         let ids: Vec<CelluleId> = surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)).into_iter().map(|c| c.0).collect();
@@ -618,7 +749,7 @@ impl App {
             Choix::Element(i) if i < self.verses.len() => i,
             Choix::Element(_) => return,
             Choix::Nouveau => {
-                self.verses.push(Verse { nom: format!("Verse {}", self.verses.len() + 1), brique: None });
+                self.verses.push(Verse::vide(format!("Verse {}", self.verses.len() + 1)));
                 self.verses.len() - 1
             }
         };
@@ -727,6 +858,7 @@ impl App {
             }
         }
         let mut relire = false;
+        let mut importer = false;
         match self.onglet_catalogue {
             0 => {
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
@@ -821,7 +953,8 @@ impl App {
                 cx.note(&mut b, &origine(&c.construction, "rbang-scene-*.json"));
                 if let Some(k) = c.construction() {
                     cx.note(&mut b, &format!("{} briques posées, {} types de briques, {} liaisons", k.instances.len(), k.briques.len(), k.liaisons.len()));
-                    cx.section(&mut b, "BRIQUES POSÉES");
+                    importer = cx.section_lien(&mut b, IMPORTER, "BRIQUES POSÉES", "Importer");
+                    cx.note(&mut b, "Importer crée un verse avec ces briques posées, montré par la cellule active.");
                     for (i, (nom, n, csg)) in c.posees().iter().enumerate() {
                         let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
                         cx.row_info(&mut b, sub_id(LIGNES, 400 + i), nom, None, &info, false);
@@ -833,6 +966,11 @@ impl App {
         self.catalogue = Some(c);
         if relire {
             self.relire();
+        }
+        if importer {
+            if let Err(e) = self.importer() {
+                crate::android::log(&format!("import : {e}"));
+            }
         }
     }
 
@@ -974,7 +1112,10 @@ impl App {
         r += &format!("cellules {}\n", self.surface.ecrire());
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
-            let brique = v.and_then(|v| v.brique.as_deref()).unwrap_or("aucune brique");
+            let brique = match v {
+                Some(v) if !v.instances.is_empty() => format!("{} briques posées, {} dessinées", v.instances.len(), self.objets(v).len()),
+                _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
+            };
             let active = if f == self.active { " (active)" } else { "" };
             r += &format!("cellule {f}{active} : {}, {}, {brique}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
         }
@@ -1056,7 +1197,7 @@ impl App {
                     }
                 }
                 let v = self.verse_de(self.active).ok_or("pas de cellule active")?;
-                Ok(format!("cellule {} : {}, {}", self.active, v.nom, v.brique.as_deref().unwrap_or("aucune brique")))
+                Ok(format!("cellule {} : {}, {}", self.active, v.nom, v.contenu().unwrap_or("aucune brique".into())))
             })(),
             "diagnostic" => {
                 let Some(r) = self.rendu_choisi() else { return Some(Err(self.etat_rendu())) };
@@ -1076,6 +1217,7 @@ impl App {
                 }
                 Ok(r)
             }
+            "importer" => self.importer().map(|nom| format!("verse {nom} : {} briques posées, montré par la cellule {}", self.verse_de(self.active).map_or(0, |v| v.instances.len()), self.active)),
             "catalogue" => {
                 if m.get(1).map(|s| s.as_str()) == Some("relire") || self.catalogue.is_none() {
                     self.relire();
@@ -1126,9 +1268,8 @@ impl App {
             let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
             // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
             let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
-            let brique = self.verses.get(cel.verse).and_then(|v| v.brique.as_ref());
-            let maillage = brique.and_then(|b| self.rendus.get(b)).and_then(|r| r.maillage.clone());
-            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))), brique: maillage, cube: brique.is_none() });
+            let Some(v) = self.verses.get(cel.verse) else { continue };
+            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v), cube: v.contenu().is_none() });
         }
         let [r, g, b, _] = COULEUR_CUBE;
         Scene {

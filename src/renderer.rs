@@ -74,10 +74,12 @@ layout(location=1) in vec3 a_normal;
 layout(location=2) in vec3 a_tint;
 layout(location=3) in vec2 a_uv;
 uniform mat4 u_mvp;
+uniform mat4 u_model;
 out vec3 v_normal; out vec3 v_tint; out vec2 v_uv;
 void main() {
-  v_normal = a_normal; v_tint = a_tint; v_uv = a_uv;
-  gl_Position = u_mvp * vec4(a_pos, 1.0);
+  // La place de l'objet n'a que rotation et translation : les normales tournent avec
+  v_normal = mat3(u_model) * a_normal; v_tint = a_tint; v_uv = a_uv;
+  gl_Position = u_mvp * u_model * vec4(a_pos, 1.0);
 }";
 
 const CUBE_FS: &str = "#version 300 es
@@ -130,6 +132,7 @@ pub struct Renderer {
     u_mvp: i32,
     u_color: i32,
     u_mix: i32,
+    u_model: i32,
     cube_vao: u32,
     /// Les maillages des briques affichées : un tampon par maillage, réutilisé quand
     /// plus aucune vue ne le montre.
@@ -189,6 +192,7 @@ impl Renderer {
             let loc = |p: u32, n: &str| (gl.glGetUniformLocation)(p, cstr(n).as_ptr());
             let u_size = loc(ui_program, "u_size");
             let (u_mvp, u_color, u_mix) = (loc(cube_program, "u_mvp"), loc(cube_program, "u_color"), loc(cube_program, "u_mix"));
+            let u_model = loc(cube_program, "u_model");
 
             let (mut ui_vao, mut ui_vbo) = (0, 0);
             (gl.glGenVertexArrays)(1, &mut ui_vao);
@@ -230,7 +234,7 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao, chargees: RefCell::new(Vec::new()) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
     }
 
@@ -259,7 +263,7 @@ impl Renderer {
         if let Some(c) = ch.iter().find(|c| Arc::ptr_eq(&c.maillage, m)) {
             return (c.vao, c.n);
         }
-        let montre = |c: &Chargee| scene.vues.iter().any(|v| v.brique.as_ref().is_some_and(|b| Arc::ptr_eq(b, &c.maillage)));
+        let montre = |c: &Chargee| scene.vues.iter().any(|v| v.objets.iter().any(|(b, _)| Arc::ptr_eq(b, &c.maillage)));
         let i = match ch.iter().position(|c| !montre(c)) {
             Some(i) => i,
             None => {
@@ -300,28 +304,10 @@ impl Renderer {
             (gl.glEnable)(SCISSOR);
             (gl.glUseProgram)(self.cube_program);
             (gl.glUniform3f)(self.u_color, scene.color[0], scene.color[1], scene.color[2]);
+            const IDENTITE: [f32; 16] = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
             for v in &scene.vues {
                 let (x, y, vw, vh) = Self::gl_rect(v.rect, h);
-                if vw <= 0 || vh <= 0 {
-                    continue;
-                }
-                // Ce que montre la vue : sa brique, chargée à la demande (ses sommets
-                // portent sa couleur), sinon le cube de démonstration
-                let n = match &v.brique {
-                    Some(m) => {
-                        let (vao, n) = self.charger(m, scene);
-                        (gl.glUniform1f)(self.u_mix, 1.0);
-                        (gl.glBindVertexArray)(vao);
-                        n
-                    }
-                    None if v.cube => {
-                        (gl.glUniform1f)(self.u_mix, scene.tint);
-                        (gl.glBindVertexArray)(self.cube_vao);
-                        36
-                    }
-                    None => 0,
-                };
-                if n == 0 {
+                if vw <= 0 || vh <= 0 || (v.objets.is_empty() && !v.cube) {
                     continue;
                 }
                 (gl.glScissor)(x, y, vw, vh);
@@ -329,7 +315,23 @@ impl Renderer {
                 // Chaque vue a sa propre profondeur
                 (gl.glClear)(DEPTH_BIT);
                 (gl.glUniformMatrix4fv)(self.u_mvp, 1, 0, v.mvp.as_ptr());
-                (gl.glDrawArrays)(TRIANGLES, 0, n);
+                // Ce que montre la vue : ses objets, chacun à sa place (leurs maillages
+                // chargés à la demande, leurs sommets portent leur couleur), sinon le
+                // cube de démonstration
+                if v.objets.is_empty() {
+                    (gl.glUniform1f)(self.u_mix, scene.tint);
+                    (gl.glUniformMatrix4fv)(self.u_model, 1, 0, IDENTITE.as_ptr());
+                    (gl.glBindVertexArray)(self.cube_vao);
+                    (gl.glDrawArrays)(TRIANGLES, 0, 36);
+                    continue;
+                }
+                (gl.glUniform1f)(self.u_mix, 1.0);
+                for (m, place) in &v.objets {
+                    let (vao, n) = self.charger(m, scene);
+                    (gl.glBindVertexArray)(vao);
+                    (gl.glUniformMatrix4fv)(self.u_model, 1, 0, place.as_ptr());
+                    (gl.glDrawArrays)(TRIANGLES, 0, n);
+                }
             }
 
             // Interface, sur tout l'écran
