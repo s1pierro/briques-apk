@@ -1,0 +1,159 @@
+# Le format interne de Briques (projet, version 1)
+
+Briques travaille sur son propre stockage. rBang n'est plus qu'une source
+d'import à la demande : « Importer depuis rBang » convertit les exports de
+Download (rbang-bricks, rbang-meca, rbang-scene) et ajoute ou met à jour les
+objets par leur id. Au lancement, Briques ne lit que son stockage.
+
+## Rangement
+
+Un fichier par objet, nommé par son id (stable, sans espace) ; le nom lisible
+est dans le fichier. Le catalogue est le contenu des dossiers.
+
+    /sdcard/Briques/
+      espace.txt                     pavage, verses, cellules (existe déjà)
+      briques/<id>.brique            br-51a69db.brique
+      meca/slots/<id>.slot           st-hvq44gj.slot
+      meca/liaisons/<id>.liaison     li-qdbuh7g.liaison
+      constructions/<id>.construction
+
+## Syntaxe commune
+
+Texte UTF-8, comme espace.txt :
+
+- `# …` commentaire, lignes vides ignorées ;
+- `cle = valeur` ; une clé peut se répéter quand l'ordre compte (`paire`) ;
+- `[genre id]` ouvre une section ; une section imbriquée nomme son chemin :
+  `[slot sl-x]` dans une brique, `[brique br-y slot sl-x]` dans une
+  construction ; une section sans id se répète dans l'ordre (`[ddl]`) ;
+- vecteurs : nombres séparés par des espaces ; booléens `oui` / `non` ;
+  valeur absente : clé sans valeur (`min =`) ;
+- première ligne utile : `format = briques-<genre> 1` ; un lecteur refuse une
+  version plus récente que la sienne et ignore les clés inconnues ;
+- `source` et `modifiee` : d'où vient l'objet et quand il a changé (date de
+  rBang à l'import, puis date de la modification dans Briques).
+
+## Brique
+
+    format = briques-brique 1
+    id = br-51a69db
+    nom = system plate 1x2
+    famille = system
+    sous_famille =
+    couleur = #9e0000
+    forme = system plate 1x2 v3
+    source = rbang
+    modifiee = 2026-12-18T00:52:41.193Z
+    racine = smn6g64yl
+
+    [slot sl-y35vuzi]
+    type = st-hvq44gj
+    position = 0 0.2 0
+    quaternion = -0.5 0.5 0.5 0.5
+
+    [etape step-umo5n0o]
+    genre = cylinder
+    nom = Cylindre
+    r = 0.3
+    h = 0.22
+    segs = 64
+    deplacer = 0 0 0.29
+    tourner = -90 0 0
+    echelle = 1 1 1
+    visible = non
+
+    [etape step-wn61h9e]
+    genre = intersect
+    nom = system plot
+    a = step-umo5n0o
+    b = step-9sqg65o
+
+Les paramètres d'une étape sont ses clés libres : un nombre est un paramètre
+(`r`, `h`, `segs`, `n`, `dx`…), sinon c'est un renvoi à une autre étape (`a`,
+`b`, `src`). Les transformations s'appliquent comme dans rBang : déplacer,
+tourner (degrés), mettre à l'échelle. Une brique sans `racine` n'a pas de
+géométrie : elle est importée (ses slots servent) mais pas dessinée.
+
+Non repris de rBang : les maillages OBJ (geoLow/Medium/High) et segConfig,
+Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.
+
+## Type de slot
+
+    format = briques-slot 1
+    id = st-hvq44gj
+    nom = system stud
+
+## Liaison
+
+    format = briques-liaison 1
+    id = li-qdbuh7g
+    nom = pivot friction medium
+    genre =
+    paire = st-kv5ni7k st-h0fwzps
+    paire = st-9u1bw6t st-urpt6bo
+
+    [ddl]
+    genre = rotation
+    axe = 0 0 1
+    min =
+    max =
+    pas =
+    amortissement = 0
+
+    [ddl assemblage]
+    genre = rotation
+    axe = 0 0 1
+    min =
+    max =
+    pas =
+
+`genre = weld` pour une liaison soudée. `[ddl]` : degrés de liberté en
+simulation (dof de rBang) ; `[ddl assemblage]` : à l'assemblage (asmDof).
+
+## Construction
+
+Autonome : elle référence ses briques par id et embarque la copie de leur
+définition, ainsi que celle des types de slots et des liaisons qu'elles
+utilisent. L'application peut l'ouvrir seule ; elle signale une copie dont la
+brique du catalogue a changé depuis (`modifiee` différente).
+
+    format = briques-construction 1
+    id = co-1797555006164
+    nom = Construction 2
+    source = rbang-scene-1797555006164.json
+    modifiee = 2026-12-18T…
+
+    [instance bi-1]
+    brique = br-51a69db
+    position = -1.5 0.2 3
+    rotation = 0 0 0 1
+
+    [brique br-51a69db]
+    nom = system plate 1x2
+    …                                (les clés d'un fichier .brique)
+
+    [brique br-51a69db slot sl-y35vuzi]
+    type = st-hvq44gj
+    …
+
+    [brique br-51a69db etape step-umo5n0o]
+    …
+
+    [slot st-hvq44gj]
+    nom = system stud
+
+    [liaison li-qdbuh7g]
+    nom = pivot friction medium
+    paire = st-kv5ni7k st-h0fwzps
+
+    [liaison li-qdbuh7g ddl]
+    …
+
+Les liaisons embarquées sont celles dont une paire relie deux types de slots
+présents dans les briques de la construction.
+
+## Dans l'espace
+
+Un verse qui montre une construction l'enregistre dans
+constructions/<id>.construction ; espace.txt n'en garde que l'id
+(`construction = co-…`) au lieu des lignes `instance` actuelles.

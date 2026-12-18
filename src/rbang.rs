@@ -108,6 +108,10 @@ pub struct Brique {
     pub forme: String,
     pub slots: Vec<Slot>,
     pub csg: Option<Arbre>,
+    /// D'où vient la brique (`rbang` à l'import), et quand elle a changé pour la
+    /// dernière fois (date de rBang, puis de Briques).
+    pub source: String,
+    pub modifiee: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +129,8 @@ pub struct Ddl {
     pub min: Option<f32>,
     pub max: Option<f32>,
     pub pas: Option<f32>,
+    /// `damping` de rBang (degrés de liberté en simulation seulement).
+    pub amortissement: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,9 +169,16 @@ pub struct Instance {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Construction {
+    /// Vides pour une construction lue chez rBang, qui n'en a pas.
+    pub id: String,
+    pub nom: String,
+    pub source: String,
+    pub modifiee: String,
     pub instances: Vec<Instance>,
-    /// Les briques embarquées (seulement celles qui sont posées), et les liaisons.
+    /// Les briques embarquées (seulement celles qui sont posées), les types de
+    /// slots et les liaisons.
     pub briques: Vec<Brique>,
+    pub types: Vec<TypeSlot>,
     pub liaisons: Vec<Liaison>,
 }
 
@@ -240,12 +253,14 @@ fn brique(j: &J) -> Brique {
         forme: texte(j, "shapeRef").trim().to_string(),
         slots,
         csg: j.get("csgTree").and_then(arbre),
+        source: "rbang".into(),
+        modifiee: texte(j, "updatedAt"),
     }
 }
 
 fn ddl(j: Option<&J>) -> Vec<Ddl> {
     let n = |d: &J, k: &str| d.get(k).and_then(J::num).map(|x| x as f32);
-    j.and_then(J::liste).unwrap_or(&[]).iter().map(|d| Ddl { genre: texte(d, "type"), axe: vecteur(d.get("axis"), [0.0; 3]), min: n(d, "min"), max: n(d, "max"), pas: n(d, "step") }).collect()
+    j.and_then(J::liste).unwrap_or(&[]).iter().map(|d| Ddl { genre: texte(d, "type"), axe: vecteur(d.get("axis"), [0.0; 3]), min: n(d, "min"), max: n(d, "max"), pas: n(d, "step"), amortissement: n(d, "damping") }).collect()
 }
 
 fn liaisons(j: Option<&J>) -> Vec<Liaison> {
@@ -293,7 +308,7 @@ pub fn lire_construction(t: &str) -> Result<Construction, String> {
         .iter()
         .map(|i| Instance { id: texte(i, "id"), brique: texte(i, "brickTypeId"), position: [f(i, "px"), f(i, "py"), f(i, "pz")], rotation: [f(i, "qx"), f(i, "qy"), f(i, "qz"), f(i, "qw")] })
         .collect();
-    Ok(Construction { instances, briques: entrees(j.get("bricks")).iter().map(|(_, b)| brique(b)).collect(), liaisons: liaisons(j.get("liaisons")) })
+    Ok(Construction { instances, briques: entrees(j.get("bricks")).iter().map(|(_, b)| brique(b)).collect(), liaisons: liaisons(j.get("liaisons")), ..Default::default() })
 }
 
 /// Un fichier lu : son nom, et son contenu ou l'erreur rencontrée.

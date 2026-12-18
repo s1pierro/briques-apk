@@ -10,6 +10,8 @@
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
 //! - `json`, `rbang` : les exports de rBang (briques, méca, constructions) ;
+//! - `stock` : le format interne de Briques (docs/format-interne.md), un fichier
+//!   texte à sections par brique, type de slot, liaison ou construction ;
 //! - `booleens`, `csg` : les opérations booléennes (boolmesh) et l'évaluation des
 //!   arbres CSG de rBang ; `diagnostic` : ce qui ne va pas dans un volume ;
 //! - `surface` : le pavage de l'espace de travail en cellules (le « Full flow » de
@@ -32,6 +34,7 @@ pub mod rbang;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;
+pub mod stock;
 pub mod surface;
 pub mod text;
 pub mod ui;

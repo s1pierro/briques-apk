@@ -39,7 +39,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], format (essai du format interne dans Briques/essai-format), importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -1210,6 +1210,53 @@ impl App {
     }
 
     /// L'état de l'application, pour la commande `etat` du pilote.
+    /// Essai du format interne : écrit le catalogue, la méca et la construction lus
+    /// chez rBang dans `Briques/essai-format`, les relit, et compare.
+    fn essai_format(&self) -> Result<String, String> {
+        use crate::stock::{self, Lus};
+        let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
+        let racine = self.dossier.as_ref().ok_or("pas de dossier Briques")?.join("essai-format");
+        let _ = std::fs::remove_dir_all(&racine);
+        let st = stock::Stock::new(&racine);
+        fn bilan<T: PartialEq>(genre: &str, orig: &[T], ecrits: Vec<Result<std::path::PathBuf, String>>, lus: Lus<T>, id: fn(&T) -> &str) -> String {
+            let erreurs: Vec<String> = ecrits.into_iter().filter_map(|r| r.err()).collect();
+            let mut r = format!("{genre} : {} écrites, {} relues", orig.len() - erreurs.len(), lus.objets.len());
+            let differentes: Vec<&str> = orig.iter().filter(|o| !lus.objets.iter().any(|l| l == *o)).map(id).collect();
+            if differentes.is_empty() && erreurs.is_empty() && lus.refus.is_empty() {
+                r += ", identiques";
+            }
+            for d in differentes {
+                r += &format!("\n  différente à la relecture : {d}");
+            }
+            for e in erreurs {
+                r += &format!("\n  écriture : {e}");
+            }
+            for (f, e) in lus.refus {
+                r += &format!("\n  refusé : {f} : {e}");
+            }
+            r
+        }
+        let briques: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
+        let mut r = bilan("briques", &briques, briques.iter().map(|b| st.enregistrer_brique(b)).collect(), st.briques(), |b| &b.id);
+        if let Some(m) = c.meca() {
+            r += "\n";
+            r += &bilan("types de slots", &m.types, m.types.iter().map(|t| st.enregistrer_type_slot(t)).collect(), st.types_slots(), |t| &t.id);
+            r += "\n";
+            r += &bilan("liaisons", &m.liaisons, m.liaisons.iter().map(|l| st.enregistrer_liaison(l)).collect(), st.liaisons(), |l| &l.id);
+        }
+        if let Some(k) = c.construction() {
+            let mut k = k.clone();
+            k.id = "co-essai".into();
+            k.nom = "Essai".into();
+            k.source = "rbang".into();
+            k.types = c.meca().map(|m| m.types.clone()).unwrap_or_default();
+            let k = [k];
+            r += "\n";
+            r += &bilan("construction", &k, vec![st.enregistrer_construction(&k[0])], st.constructions(), |k| &k.id);
+        }
+        Ok(format!("{r}\ndans {}", racine.display()))
+    }
+
     pub fn decrire(&self) -> String {
         let mut r = String::new();
         for &(p, side, _, titre) in PANNEAUX.iter() {
@@ -1296,6 +1343,7 @@ impl App {
                 self.suivre_surface();
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
             }
+            "format" => self.essai_format(),
             "eclairage" => {
                 let Some(c) = self.cellules.get_mut(&self.active) else { return Some(Err("pas de cellule active".into())) };
                 if let Some(x) = m.get(1) {
