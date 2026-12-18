@@ -230,3 +230,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// Un autre fichier texte du dossier de l'application (l'espace de travail, par
+/// exemple), relu et réécrit comme celui des réglages.
+pub struct FichierTexte {
+    pub chemin: PathBuf,
+    /// Ce qu'on a lu ou écrit en dernier.
+    connu: String,
+}
+
+impl FichierTexte {
+    pub fn new(chemin: PathBuf) -> FichierTexte {
+        FichierTexte { chemin, connu: String::new() }
+    }
+
+    /// Le texte du fichier, s'il a changé depuis la dernière lecture ou écriture.
+    pub fn relire(&mut self) -> Option<String> {
+        let texte = std::fs::read_to_string(&self.chemin).ok()?;
+        if texte == self.connu {
+            return None;
+        }
+        self.connu = texte.clone();
+        Some(texte)
+    }
+
+    /// Écrit `texte` s'il a changé. Renvoie l'erreur éventuelle.
+    pub fn suivre(&mut self, texte: &str) -> Result<(), String> {
+        if texte == self.connu {
+            return Ok(());
+        }
+        if let Some(d) = self.chemin.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        // Écrit à côté puis renomme : un fichier n'est jamais à moitié écrit
+        let tmp = self.chemin.with_extension("txt~");
+        std::fs::write(&tmp, texte).and_then(|_| std::fs::rename(&tmp, &self.chemin)).map_err(|e| e.to_string())?;
+        self.connu = texte.to_string();
+        Ok(())
+    }
+}

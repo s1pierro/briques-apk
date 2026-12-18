@@ -202,25 +202,62 @@ impl Noeud {
         }
     }
 
-    fn ecrire(&self, s: &mut String) {
+    fn ecrire(&self, s: &mut String, nom: &dyn Fn(u32) -> String) {
         match self {
-            Noeud::Cellule { id, mode } => s.push_str(&format!("C{id}:{mode}")),
+            Noeud::Cellule { id, mode } => s.push_str(&format!("C{id}:{}", nom(*mode))),
             Noeud::Partage { sens, ratio, a, b } => {
                 s.push_str(if *sens == Sens::Colonnes { "colonnes" } else { "lignes" });
-                s.push_str(&format!(" {ratio:.2}("));
-                a.ecrire(s);
+                s.push_str(&format!(" {ratio:.4}("));
+                a.ecrire(s, nom);
                 s.push_str(", ");
-                b.ecrire(s);
+                b.ecrire(s, nom);
                 s.push(')');
             }
         }
+    }
+
+    /// Relit `ecrire` au début de `s`, qui avance d'autant ; rien si le texte ne se
+    /// tient pas. `mode_de` retrouve le mode d'après son nom.
+    fn lire(s: &mut &str, mode_de: &dyn Fn(&str) -> Option<u32>) -> Option<Noeud> {
+        fn mot<'a>(s: &mut &'a str, garder: fn(char) -> bool) -> &'a str {
+            *s = s.trim_start();
+            let n = s.find(|c: char| !garder(c)).unwrap_or(s.len());
+            let (m, reste) = s.split_at(n);
+            *s = reste;
+            m
+        }
+        fn signe(s: &mut &str, c: char) -> Option<()> {
+            *s = s.trim_start().strip_prefix(c)?;
+            Some(())
+        }
+        let tete = mot(s, |c| c.is_ascii_alphanumeric());
+        let sens = match tete {
+            "colonnes" => Sens::Colonnes,
+            "lignes" => Sens::Lignes,
+            _ => {
+                let id = tete.strip_prefix('C')?.parse().ok()?;
+                signe(s, ':')?;
+                let mode = mode_de(mot(s, |c| c.is_alphanumeric() || c == '-' || c == '_'))?;
+                return Some(Noeud::Cellule { id, mode });
+            }
+        };
+        let ratio = mot(s, |c| c.is_ascii_digit() || c == '.').parse::<f32>().ok()?.clamp(MIN, MAX);
+        signe(s, '(')?;
+        let a = Noeud::lire(s, mode_de)?;
+        signe(s, ',')?;
+        let b = Noeud::lire(s, mode_de)?;
+        signe(s, ')')?;
+        Some(Noeud::Partage { sens, ratio, a: Box::new(a), b: Box::new(b) })
     }
 }
 
 impl Surface {
     /// Une seule cellule, avec ce mode.
     pub fn new(mode: u32) -> Surface {
-        let racine = Noeud::Cellule { id: 1, mode };
+        Surface::de(Noeud::Cellule { id: 1, mode })
+    }
+
+    fn de(racine: Noeud) -> Surface {
         Surface { suivant: racine.max_id() + 1, racine, tirage: None, menu: None, menu_defile: (None, 0.0), rect: Rect::default(), placees: Vec::new(), changements: Vec::new(), touchee: None }
     }
 
@@ -327,11 +364,37 @@ impl Surface {
         std::mem::take(&mut self.changements)
     }
 
-    /// La disposition en texte, par exemple `colonnes 0.50(C1:0, C2:0)`.
+    /// La disposition en texte, par exemple `colonnes 0.5000(C1:0, C2:0)`.
     pub fn ecrire(&self) -> String {
+        self.ecrire_avec(&|m| m.to_string())
+    }
+
+    /// La disposition en texte, chaque mode écrit par `nom` (par exemple
+    /// `colonnes 0.5000(C1:visualisation, C2:visualisation)`).
+    pub fn ecrire_avec(&self, nom: &dyn Fn(u32) -> String) -> String {
         let mut s = String::new();
-        self.racine.ecrire(&mut s);
+        self.racine.ecrire(&mut s, nom);
         s
+    }
+
+    /// Relit `ecrire_avec` : `mode_de` retrouve le mode d'après son nom. Rien si le
+    /// texte ne se tient pas, ou si deux cellules ont le même identifiant.
+    pub fn lire_avec(texte: &str, mode_de: &dyn Fn(&str) -> Option<u32>) -> Option<Surface> {
+        let mut s = texte.trim();
+        let racine = Noeud::lire(&mut s, mode_de)?;
+        if !s.trim().is_empty() {
+            return None;
+        }
+        let mut ids: Vec<CelluleId> = Vec::new();
+        let mut out = Vec::new();
+        racine.disposer(Rect::default(), &mut out);
+        for (id, _, _) in out {
+            if id == 0 || ids.contains(&id) {
+                return None;
+            }
+            ids.push(id);
+        }
+        Some(Surface::de(racine))
     }
 
     /// Une cellule dans son cadre : sa barre en bas, le titre, la ligne d'état,
@@ -628,7 +691,9 @@ mod tests {
         let n = s.partager(1, Sens::Colonnes).unwrap();
         assert_eq!(s.nombre(), 2);
         assert_eq!(s.mode(n), Some(0));
-        assert_eq!(s.ecrire(), "colonnes 0.50(C1:0, C2:0)");
+        assert_eq!(s.ecrire(), "colonnes 0.5000(C1:0, C2:0)");
+        let relue = Surface::lire_avec(&s.ecrire(), &|t| t.parse().ok()).unwrap();
+        assert_eq!(relue.racine, s.racine);
         assert!(s.fermer(1));
         assert_eq!(s.ecrire(), "C2:0");
         assert!(!s.fermer(2));

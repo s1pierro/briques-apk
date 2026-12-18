@@ -44,6 +44,15 @@ pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <col
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
 
+/// Le fichier de l'espace de travail (pavage, verses, cellules), à côté de celui des
+/// réglages de l'interface.
+pub const FICHIER_ESPACE: &str = "espace.txt";
+
+/// Le nom d'un mode dans le fichier de l'espace : en minuscules.
+fn cle_mode(m: u32) -> String {
+    MODES.get(m as usize).map_or("?".into(), |m| m.0.to_lowercase())
+}
+
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
 
@@ -293,11 +302,15 @@ impl App {
     /// Relit les exports de rBang les plus récents ; les rendus sont à refaire.
     pub fn relire(&mut self) {
         if let Some(r) = &self.racine {
+            // Relues, les briques ont pu changer : les cellules se recadrent. Pas à la
+            // première lecture, qui garderait sinon la caméra relue dans l'espace
+            if self.catalogue.is_some() {
+                for c in self.cellules.values_mut() {
+                    c.cadree = None;
+                }
+            }
             self.catalogue = Some(Catalogue::lire(&r.join(DOSSIER_EXPORTS)));
             self.rendus.clear();
-            for c in self.cellules.values_mut() {
-                c.cadree = None;
-            }
         }
     }
 
@@ -503,6 +516,100 @@ impl App {
             self.montrer_verse(f, choix);
         }
         self.suivre_surface();
+    }
+
+    /// L'espace de travail en texte (`espace.txt`) : le pavage, la cellule active,
+    /// chaque verse (son nom, sa brique) et chaque cellule (son verse, sa caméra, la
+    /// brique sur laquelle elle s'est cadrée).
+    pub fn ecrire_espace(&self) -> String {
+        let mut s = String::from("# Espace de travail de Briques : le pavage en cellules, les verses, et ce que\n# montre chaque cellule. Réécrit par l'application, relu à son lancement et à\n# chaque retour. camera = lacet tangage distance x y z (point visé).\n\n");
+        s += &format!("pavage = {}\n", self.surface.ecrire_avec(&cle_mode));
+        s += &format!("active = {}\n", self.active);
+        for (i, v) in self.verses.iter().enumerate() {
+            s += &format!("\n[verse {}]\nnom = {}\n", i + 1, v.nom);
+            if let Some(b) = &v.brique {
+                s += &format!("brique = {b}\n");
+            }
+        }
+        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
+        ids.sort();
+        for f in ids {
+            let c = &self.cellules[&f];
+            let k = c.cam;
+            s += &format!("\n[cellule {f}]\nverse = {}\ncamera = {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n", c.verse + 1, k.yaw, k.pitch, k.dist, k.target[0], k.target[1], k.target[2]);
+            if let Some(b) = &c.cadree {
+                s += &format!("cadree = {b}\n");
+            }
+        }
+        s
+    }
+
+    /// Relit `ecrire_espace`. Un pavage illisible laisse l'espace tel quel ; une
+    /// cellule sans section garde le premier verse et la vue de départ ; un mode
+    /// inconnu devient le premier ; les verses sont pris dans l'ordre de leur numéro.
+    pub fn lire_espace(&mut self, texte: &str) {
+        enum Section {
+            Aucune,
+            Verse(usize),
+            Cellule(CelluleId),
+        }
+        let mode_de = |t: &str| Some(MODES.iter().position(|m| m.0.to_lowercase() == t).unwrap_or(0) as u32);
+        let (mut surface, mut active) = (None, None);
+        let mut verses: std::collections::BTreeMap<usize, Verse> = Default::default();
+        // Chaque cellule, avec le numéro de son verse dans le fichier
+        let mut cellules: HashMap<CelluleId, (usize, Cellule)> = HashMap::new();
+        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None });
+        let mut section = Section::Aucune;
+        for l in texte.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if let Some(t) = l.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+                let mut m = t.split_whitespace();
+                section = match (m.next(), m.next().and_then(|n| n.parse::<u64>().ok())) {
+                    (Some("verse"), Some(n)) => Section::Verse(n as usize),
+                    (Some("cellule"), Some(n)) => Section::Cellule(n),
+                    _ => Section::Aucune,
+                };
+                continue;
+            }
+            let Some((k, v)) = l.split_once('=') else { continue };
+            let (k, v) = (k.trim(), v.trim());
+            match (&section, k) {
+                (Section::Aucune, "pavage") => surface = Surface::lire_avec(v, &mode_de),
+                (Section::Aucune, "active") => active = v.parse::<CelluleId>().ok(),
+                (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse { nom: String::new(), brique: None }).nom = v.to_string(),
+                (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse { nom: String::new(), brique: None }).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Cellule(f), "verse") => cellules.entry(*f).or_insert_with(neuve).0 = v.parse().unwrap_or(0),
+                (Section::Cellule(f), "camera") => {
+                    let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    if let [yaw, pitch, dist, x, y, z] = n[..] {
+                        cellules.entry(*f).or_insert_with(neuve).1.cam = Camera { yaw, pitch: pitch.clamp(-1.5, 1.5), dist: dist.clamp(DIST.0, DIST.1), target: [x, y, z] };
+                    }
+                }
+                (Section::Cellule(f), "cadree") => cellules.entry(*f).or_insert_with(neuve).1.cadree = Some(v.to_string()).filter(|b| !b.is_empty()),
+                _ => {}
+            }
+        }
+        let Some(surface) = surface else { return };
+        let numeros: Vec<usize> = verses.keys().copied().collect();
+        let mut verses: Vec<Verse> = verses.into_values().collect();
+        for (i, v) in verses.iter_mut().enumerate() {
+            if v.nom.is_empty() {
+                v.nom = format!("Verse {}", i + 1);
+            }
+        }
+        if verses.is_empty() {
+            verses.push(Verse { nom: "Verse 1".into(), brique: None });
+        }
+        let mut gardees = HashMap::new();
+        let ids: Vec<CelluleId> = surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)).into_iter().map(|c| c.0).collect();
+        for &f in &ids {
+            let (n, mut c) = cellules.remove(&f).unwrap_or_else(neuve);
+            c.verse = numeros.iter().position(|x| *x == n).unwrap_or(0);
+            gardees.insert(f, c);
+        }
+        self.surface = surface;
+        self.verses = verses;
+        self.cellules = gardees;
+        self.active = active.filter(|a| ids.contains(a)).unwrap_or(ids[0]);
     }
 
     /// La cellule `f` montre un autre verse, ou un verse nouveau.

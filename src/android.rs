@@ -8,7 +8,7 @@
 use crate::app::App;
 use crate::draw::{DrawList, Rect};
 use crate::gles::{load_gl, Egl};
-use crate::reglages::{Fichier, DOSSIER, NOM};
+use crate::reglages::{Fichier, FichierTexte, DOSSIER, NOM};
 use crate::renderer::Renderer;
 use crate::text::Text;
 use crate::ui::{Event, Ui};
@@ -173,6 +173,8 @@ fn render_loop() -> Result<(), String> {
     let mut last = Instant::now();
     let mut again = false; // la dernière image demande à être suivie d'une autre
     let mut fichier: Option<Fichier> = None;
+    // L'espace de travail, dans le même dossier que les réglages
+    let mut espace: Option<FichierTexte> = None;
     // L'heure et la batterie de la barre : relues à chaque minute, et l'écran redessiné
     let (vm, activite) = {
         let s = SHARED.lock().unwrap();
@@ -210,6 +212,7 @@ fn render_loop() -> Result<(), String> {
         if fichier.as_ref().map(|f| &f.chemin) != chemin.as_ref() {
             // Le nouveau fichier part des réglages actuels s'il n'existe pas encore
             fichier = chemin.map(Fichier::new);
+            espace = fichier.as_ref().and_then(|f| f.chemin.parent()).map(|d| FichierTexte::new(d.join(crate::app::FICHIER_ESPACE)));
             relire = true;
         }
         again = false;
@@ -246,6 +249,9 @@ fn render_loop() -> Result<(), String> {
         if std::mem::take(&mut relire) {
             if let Some(r) = fichier.as_mut().and_then(|f| f.relire()) {
                 app.appliquer(r);
+            }
+            if let Some(t) = espace.as_mut().and_then(|f| f.relire()) {
+                app.lire_espace(&t);
             }
             app.fichier_reglages = fichier.as_ref().map(|f| f.chemin.display().to_string());
             app.acces = acces;
@@ -286,6 +292,10 @@ fn render_loop() -> Result<(), String> {
             if let Some(Err(e)) = fichier.as_mut().map(|f| f.suivre(&app.reglages())) {
                 log(&format!("réglages non enregistrés : {e}"));
                 fichier = None;
+            }
+            if let Some(Err(e)) = espace.as_mut().map(|f| f.suivre(&app.ecrire_espace())) {
+                log(&format!("espace non enregistré : {e}"));
+                espace = None;
             }
         }
         render.draw(w, h, &scene, &dl, &mut text);
