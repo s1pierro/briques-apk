@@ -1,0 +1,481 @@
+//! L'évaluation des arbres CSG de rBang, comme `evalStep` de `csg-utils.js`, par les
+//! booléens de boolmesh (réécriture de Manifold, que rBang utilise).
+//!
+//! Ce que rBang fait, et qu'on reproduit :
+//! - les étapes sont calculées dans l'ordre de la liste : un renvoi vers une étape
+//!   absente, ou plus loin dans la liste, ne trouve rien ;
+//! - une union dont un côté manque vaut l'autre côté ; une soustraction sans `b` vaut
+//!   `a` ; une intersection incomplète est vide ;
+//! - les primitives sont centrées sur l'origine ; cylindre et cône sont le long de Z ;
+//!   le pavé arrondi est l'enveloppe de 8 sphères aux coins ;
+//! - chaque étape est ensuite déplacée, puis tournée (degrés, autour de X, puis Y,
+//!   puis Z), puis mise à l'échelle.
+
+use crate::booleens::{self, Forme, Op, Volume};
+use crate::rbang::{Arbre, Etape};
+use std::collections::HashMap;
+
+/// cos et sin de `n / d` quarts de tour, exacts aux multiples d'un quart de tour (les
+/// faces restent ainsi exactement coplanaires d'une primitive à l'autre).
+fn quart(n: usize, d: usize) -> (f64, f64) {
+    if n % d == 0 {
+        match (n / d) % 4 {
+            0 => (1.0, 0.0),
+            1 => (0.0, 1.0),
+            2 => (-1.0, 0.0),
+            _ => (0.0, -1.0),
+        }
+    } else {
+        let a = n as f64 / d as f64 * std::f64::consts::FRAC_PI_2;
+        (a.cos(), a.sin())
+    }
+}
+
+/// cos et sin d'un angle en degrés, exacts aux multiples de 90° (comme Manifold).
+fn degres(a: f64) -> (f64, f64) {
+    let r = a.rem_euclid(360.0);
+    if r % 90.0 == 0.0 {
+        quart((r / 90.0) as usize, 1)
+    } else {
+        let t = r.to_radians();
+        (t.cos(), t.sin())
+    }
+}
+
+/// La normale (non normée, méthode de Newell) et le centre d'un polygone.
+fn normale_centre(s: &[[f32; 3]], p: &[u32]) -> ([f64; 3], [f64; 3]) {
+    let (mut n, mut c) = ([0.0; 3], [0.0; 3]);
+    for k in 0..p.len() {
+        let a = s[p[k] as usize].map(|x| x as f64);
+        let b = s[p[(k + 1) % p.len()] as usize].map(|x| x as f64);
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+        for i in 0..3 {
+            c[i] += a[i] / p.len() as f64;
+        }
+    }
+    (n, c)
+}
+
+/// Tourne chaque face vers l'extérieur d'une forme convexe centrée sur l'origine.
+fn orienter(mut f: Forme) -> Forme {
+    for k in 0..f.faces.len() {
+        let (n, c) = normale_centre(&f.sommets, &f.faces[k]);
+        if n[0] * c[0] + n[1] * c[1] + n[2] * c[2] < 0.0 {
+            f.faces[k].reverse();
+        }
+    }
+    f
+}
+
+/// Un pavé centré (`Manifold.cube(…, true)`).
+pub fn pave(x: f64, y: f64, z: f64) -> Forme {
+    let sommets = (0..8).map(|i| [if i & 1 == 0 { -x / 2.0 } else { x / 2.0 }, if i & 2 == 0 { -y / 2.0 } else { y / 2.0 }, if i & 4 == 0 { -z / 2.0 } else { z / 2.0 }].map(|v| v as f32)).collect();
+    let faces = vec![vec![0, 2, 3, 1], vec![4, 5, 7, 6], vec![0, 1, 5, 4], vec![2, 6, 7, 3], vec![0, 4, 6, 2], vec![1, 3, 7, 5]];
+    orienter(Forme { sommets, faces, matieres: Vec::new() })
+}
+
+/// Un cylindre (ou un cône si `haut` est nul) le long de Z, centré, à `cotes` côtés
+/// (`Manifold.cylinder(h, bas, haut, cotes, true)`).
+pub fn cylindre(bas: f64, haut: f64, h: f64, cotes: usize) -> Forme {
+    let n = cotes.max(3);
+    let mut sommets = Vec::with_capacity(2 * n);
+    let anneau = |r: f64, z: f64, s: &mut Vec<[f32; 3]>| {
+        for i in 0..n {
+            let (c, si) = quart(4 * i, n);
+            s.push([(r * c) as f32, (r * si) as f32, z as f32]);
+        }
+    };
+    anneau(bas, -h / 2.0, &mut sommets);
+    let mut faces: Vec<Vec<u32>> = vec![(0..n as u32).collect()];
+    if haut > 0.0 {
+        anneau(haut, h / 2.0, &mut sommets);
+        faces.push((n as u32..2 * n as u32).collect());
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            faces.push(vec![i, j, j + n as u32, i + n as u32]);
+        }
+    } else {
+        sommets.push([0.0, 0.0, (h / 2.0) as f32]);
+        for i in 0..n as u32 {
+            faces.push(vec![i, (i + 1) % n as u32, n as u32]);
+        }
+    }
+    orienter(Forme { sommets, faces, matieres: Vec::new() })
+}
+
+/// Un pavé arrondi centré : l'enveloppe de 8 sphères de rayon `r` placées aux coins
+/// (ce que fait rBang avec `Manifold.hull`). Faces planes, arêtes en quarts de
+/// cylindre, coins en huitièmes de sphère. Avec des côtés de `2 r`, c'est une sphère.
+pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Forme {
+    let k = ((segs as f64 / 4.0).round() as usize).max(1);
+    let (hx, hy, hz) = ((x / 2.0 - r).max(0.0), (y / 2.0 - r).max(0.0), (z / 2.0 - r).max(0.0));
+    // Les colonnes (longitude, dans le plan XZ) et les rangées (latitude), chaque quart
+    // avec son coin ; les bords de quart sont doublés, la bande entre eux est plate
+    let mut cols = Vec::with_capacity(4 * (k + 1));
+    for (q, (sx, sz)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
+        for i in 0..=k {
+            let (c, s) = quart(q * k + i, k);
+            cols.push((c, s, sx, sz));
+        }
+    }
+    let mut rangs = Vec::with_capacity(2 * (k + 1));
+    for j in 0..=k {
+        let (c, s) = quart(k - j, k);
+        rangs.push((c, s, 1.0));
+    }
+    for j in 0..=k {
+        let (c, s) = quart(j, k);
+        rangs.push((c, -s, -1.0));
+    }
+    // Les points, les doublons exacts réunis (+ 0.0 : -0 et 0 se confondent)
+    let mut sommets: Vec<[f32; 3]> = Vec::new();
+    let mut index: HashMap<[u64; 3], u32> = HashMap::new();
+    let mut grille = vec![vec![0u32; cols.len()]; rangs.len()];
+    for (j, &(ct, st, sy)) in rangs.iter().enumerate() {
+        for (i, &(cp, sp, sx, sz)) in cols.iter().enumerate() {
+            let p = [sx * hx + r * ct * cp + 0.0, sy * hy + r * st + 0.0, sz * hz + r * ct * sp + 0.0];
+            grille[j][i] = *index.entry(p.map(f64::to_bits)).or_insert_with(|| {
+                sommets.push(p.map(|v| v as f32));
+                sommets.len() as u32 - 1
+            });
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for j in 0..rangs.len() - 1 {
+        for i in 0..cols.len() {
+            let i2 = (i + 1) % cols.len();
+            let (a, b, c, d) = (grille[j][i], grille[j][i2], grille[j + 1][i2], grille[j + 1][i]);
+            for t in [[a, b, c], [a, c, d]] {
+                if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
+                    faces.push(t.to_vec());
+                }
+            }
+        }
+    }
+    // Le dessus et le dessous : le rectangle des quatre pôles
+    for j in [0, rangs.len() - 1] {
+        let mut p: Vec<u32> = Vec::new();
+        for q in 0..4 {
+            let s = grille[j][q * (k + 1)];
+            if !p.contains(&s) {
+                p.push(s);
+            }
+        }
+        if p.len() >= 3 {
+            faces.push(p);
+        }
+    }
+    orienter(Forme { sommets, faces, matieres: Vec::new() })
+}
+
+/// Le résultat de l'évaluation d'un arbre : le volume (`None` : vide) et ce qui a été
+/// rencontré en chemin.
+pub struct Evaluation {
+    pub volume: Option<Volume>,
+    pub remarques: Vec<String>,
+}
+
+struct Eval<'a> {
+    arbre: &'a Arbre,
+    faits: HashMap<usize, Option<Volume>>,
+    remarques: Vec<String>,
+}
+
+impl Eval<'_> {
+    fn remarque(&mut self, e: &Etape, s: String) {
+        let nom = if e.nom.is_empty() { &e.id } else { &e.nom };
+        self.remarques.push(format!("{nom} : {s}"));
+    }
+
+    fn primitive(&mut self, e: &Etape, f: Forme) -> Option<Volume> {
+        match booleens::volume(&f) {
+            Ok(v) => Some(v),
+            Err(x) => {
+                self.remarque(e, format!("{} non construit ({x})", e.genre));
+                None
+            }
+        }
+    }
+
+    /// L'étape nommée par le paramètre `cle` de l'étape `i` : `None` si elle n'est pas
+    /// trouvée (rBang n'a encore calculé que les étapes qui précèdent), sinon son volume.
+    fn renvoi(&mut self, i: usize, cle: &str) -> Option<Option<Volume>> {
+        let arbre = self.arbre;
+        let e = &arbre.etapes[i];
+        let id = e.renvois.iter().find(|(k, _)| k == cle).map(|(_, v)| v.as_str())?;
+        match arbre.etapes.iter().position(|x| x.id == id) {
+            Some(j) if j < i => Some(self.calculer(j)),
+            Some(_) => {
+                self.remarque(e, format!("{cle} renvoie à une étape plus loin dans la liste, ignorée"));
+                None
+            }
+            None => {
+                self.remarque(e, format!("{cle} renvoie à {id}, absente"));
+                None
+            }
+        }
+    }
+
+    /// `a` op `b`, deux volumes ; une opération qui échoue est sautée (`a` reste).
+    fn operer(&mut self, e: &Etape, a: Volume, b: &Volume, op: Op) -> Option<Volume> {
+        match booleens::combiner(&a, b, op) {
+            Ok(v) => v,
+            Err(x) => {
+                self.remarque(e, format!("{} sautée ({x})", op.nom().to_lowercase()));
+                Some(a)
+            }
+        }
+    }
+
+    fn calculer(&mut self, i: usize) -> Option<Volume> {
+        if let Some(v) = self.faits.get(&i) {
+            return v.clone();
+        }
+        let arbre = self.arbre;
+        let e = &arbre.etapes[i];
+        let n = |k: &str, d: f64| e.nombre(k).unwrap_or(d);
+        let cotes = |d: f64| n("segs", d).round().max(3.0) as usize;
+        let v = match e.genre.as_str() {
+            "cube" => self.primitive(e, pave(n("x", 1.0), n("y", 1.0), n("z", 1.0))),
+            "sphere" => {
+                let r = n("r", 0.5);
+                self.primitive(e, pave_arrondi(2.0 * r, 2.0 * r, 2.0 * r, r, cotes(24.0)))
+            }
+            "cylinder" => self.primitive(e, cylindre(n("r", 0.5), n("r", 0.5), n("h", 1.0), cotes(24.0))),
+            "cone" => self.primitive(e, cylindre(n("r", 0.5), 0.0, n("h", 1.0), cotes(24.0))),
+            "roundedBox" => {
+                let (x, y, z) = (n("x", 2.0), n("y", 2.0), n("z", 2.0));
+                let r = n("r", 0.2).min(x / 2.0 - 0.001).min(y / 2.0 - 0.001).min(z / 2.0 - 0.001);
+                self.primitive(e, pave_arrondi(x, y, z, r, cotes(8.0)))
+            }
+            "union" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+                (Some(Some(a)), Some(Some(b))) => self.operer(e, a, &b, Op::Union),
+                (Some(a), Some(b)) => a.or(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => None,
+            },
+            "subtract" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+                (Some(Some(a)), Some(Some(b))) => self.operer(e, a, &b, Op::Difference),
+                (Some(a), _) => a,
+                (None, _) => None,
+            },
+            "intersect" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+                (Some(Some(a)), Some(Some(b))) => match booleens::combiner(&a, &b, Op::Intersection) {
+                    Ok(v) => v,
+                    Err(x) => {
+                        self.remarque(e, format!("intersection impossible ({x})"));
+                        None
+                    }
+                },
+                _ => None,
+            },
+            "repeat" => match self.renvoi(i, "src") {
+                Some(Some(base)) => {
+                    let fois = n("n", 2.0).round().max(1.0) as usize;
+                    let d = [n("dx", 0.0), n("dy", 0.0), n("dz", 0.0)];
+                    let mut r = Some(base.clone());
+                    for k in 1..fois {
+                        let k = k as f64;
+                        match booleens::transformer(&base, |p| [p[0] + k * d[0], p[1] + k * d[1], p[2] + k * d[2]], false) {
+                            Ok(copie) => {
+                                r = match r {
+                                    Some(a) => self.operer(e, a, &copie, Op::Union),
+                                    None => Some(copie),
+                                }
+                            }
+                            Err(x) => self.remarque(e, format!("copie {k} impossible ({x})")),
+                        }
+                    }
+                    r
+                }
+                Some(None) => None,
+                None => {
+                    self.remarque(e, "rien à répéter".into());
+                    None
+                }
+            },
+            g => {
+                self.remarque(e, format!("genre inconnu « {g} », ignoré"));
+                None
+            }
+        };
+        let v = v.and_then(|v| self.placer(e, v));
+        self.faits.insert(i, v.clone());
+        v
+    }
+
+    /// Déplacer, puis tourner (degrés : X, puis Y, puis Z), puis mettre à l'échelle.
+    fn placer(&mut self, e: &Etape, v: Volume) -> Option<Volume> {
+        let t = e.translation.map(|x| x as f64);
+        let ro = e.rotation.map(|x| x as f64);
+        let sc = e.echelle.map(|x| x as f64);
+        if t == [0.0; 3] && ro == [0.0; 3] && sc == [1.0; 3] {
+            return Some(v);
+        }
+        if sc.contains(&0.0) {
+            self.remarque(e, "échelle nulle : volume aplati, ignoré".into());
+            return None;
+        }
+        let (cx, sx) = degres(ro[0]);
+        let (cy, sy) = degres(ro[1]);
+        let (cz, sz) = degres(ro[2]);
+        let f = |p: [f64; 3]| {
+            let p = [p[0] + t[0], p[1] + t[1], p[2] + t[2]];
+            let p = [p[0], p[1] * cx - p[2] * sx, p[1] * sx + p[2] * cx];
+            let p = [p[0] * cy + p[2] * sy, p[1], -p[0] * sy + p[2] * cy];
+            let p = [p[0] * cz - p[1] * sz, p[0] * sz + p[1] * cz, p[2]];
+            [p[0] * sc[0], p[1] * sc[1], p[2] * sc[2]]
+        };
+        match booleens::transformer(&v, f, sc[0] * sc[1] * sc[2] < 0.0) {
+            Ok(v) => Some(v),
+            Err(x) => {
+                self.remarque(e, format!("placement impossible ({x})"));
+                Some(v)
+            }
+        }
+    }
+}
+
+/// Évalue l'arbre depuis sa racine.
+pub fn evaluer(a: &Arbre) -> Evaluation {
+    let mut ev = Eval { arbre: a, faits: HashMap::new(), remarques: Vec::new() };
+    let volume = match a.etapes.iter().position(|e| e.id == a.racine) {
+        Some(i) => ev.calculer(i),
+        None => {
+            ev.remarques.push(format!("racine {} absente", a.racine));
+            None
+        }
+    };
+    Evaluation { volume, remarques: ev.remarques }
+}
+
+/// Ce que la vue 3D dessine d'une brique : 11 nombres par sommet (position, normale,
+/// teinte, uv), à facettes, et sa boîte.
+#[derive(Clone, Debug, Default)]
+pub struct Maillage {
+    pub sommets: Vec<f32>,
+    pub triangles: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// Les triangles du volume, à facettes, teints de `couleur`.
+pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
+    let (ps, tris) = booleens::triangles(v);
+    let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3] };
+    for t in &tris {
+        let [a, b, c] = t.map(|i| ps[i]);
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-30);
+        let n = n.map(|x| (x / l) as f32);
+        for p in [a, b, c] {
+            let p = p.map(|x| x as f32);
+            for i in 0..3 {
+                m.min[i] = m.min[i].min(p[i]);
+                m.max[i] = m.max[i].max(p[i]);
+            }
+            m.sommets.extend_from_slice(&p);
+            m.sommets.extend_from_slice(&n);
+            m.sommets.extend_from_slice(&couleur);
+            m.sommets.extend_from_slice(&[0.5, 0.5]);
+        }
+    }
+    if tris.is_empty() {
+        (m.min, m.max) = ([0.0; 3], [0.0; 3]);
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::booleens::ferme;
+
+    fn volume(f: &Forme) -> f64 {
+        f.volume()
+    }
+
+    #[test]
+    fn les_primitives_sont_fermees_et_ont_le_bon_volume() {
+        let c = pave(1.0, 2.0, 3.0);
+        assert!(ferme(&c));
+        assert!((volume(&c) - 6.0).abs() < 1e-5);
+        let y = cylindre(0.5, 0.5, 2.0, 64);
+        assert!(ferme(&y));
+        assert!((volume(&y) - std::f64::consts::PI * 0.25 * 2.0).abs() < 0.01);
+        let k = cylindre(0.5, 0.0, 3.0, 64);
+        assert!(ferme(&k));
+        assert!((volume(&k) - std::f64::consts::PI * 0.25).abs() < 0.01);
+        let s = pave_arrondi(1.0, 1.0, 1.0, 0.5, 48);
+        assert!(ferme(&s), "sphère");
+        assert!((volume(&s) - 4.0 / 3.0 * std::f64::consts::PI * 0.125).abs() < 0.01);
+        let b = pave_arrondi(1.0, 2.0, 3.0, 0.1, 16);
+        assert!(ferme(&b), "pavé arrondi");
+        assert!(volume(&b) < 6.0 && volume(&b) > 5.9);
+    }
+
+    fn etape(id: &str, genre: &str, nombres: &[(&str, f64)], renvois: &[(&str, &str)]) -> Etape {
+        Etape {
+            id: id.into(),
+            genre: genre.into(),
+            nom: id.into(),
+            nombres: nombres.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+            renvois: renvois.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            translation: [0.0; 3],
+            rotation: [0.0; 3],
+            echelle: [1.0; 3],
+            visible: true,
+        }
+    }
+
+    fn mesure(a: &Arbre) -> (f64, Vec<String>) {
+        let e = evaluer(a);
+        (e.volume.map(|v| booleens::forme(&v).volume()).unwrap_or(0.0), e.remarques)
+    }
+
+    #[test]
+    fn soustraction_union_et_renvoi_absent() {
+        let mut trou = etape("b", "cylinder", &[("r", 0.25), ("h", 4.0), ("segs", 64.0)], &[]);
+        trou.rotation = [90.0, 0.0, 0.0];
+        let a = Arbre {
+            racine: "d".into(),
+            etapes: vec![
+                etape("a", "cube", &[("x", 1.0), ("y", 1.0), ("z", 1.0)], &[]),
+                trou,
+                etape("c", "union", &[], &[("a", "a"), ("b", "absente")]),
+                etape("d", "subtract", &[], &[("a", "c"), ("b", "b")]),
+            ],
+        };
+        let (v, r) = mesure(&a);
+        assert!((v - (1.0 - std::f64::consts::PI * 0.0625)).abs() < 0.01, "{v}");
+        assert_eq!(r.len(), 1, "{r:?}");
+    }
+
+    #[test]
+    fn repetition_et_placement() {
+        let mut cube = etape("a", "cube", &[("x", 1.0), ("y", 1.0), ("z", 1.0)], &[]);
+        cube.translation = [10.0, 0.0, 0.0];
+        cube.echelle = [-1.0, 1.0, 1.0];
+        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])] };
+        let e = evaluer(&a);
+        assert!(e.remarques.is_empty(), "{:?}", e.remarques);
+        let f = booleens::forme(e.volume.as_ref().unwrap());
+        assert!((f.volume() - 3.0).abs() < 1e-4, "{}", f.volume());
+        let (lo, hi) = f.boite().unwrap();
+        assert!((lo[0] + 10.5).abs() < 1e-4 && (hi[0] + 5.5).abs() < 1e-4, "{lo:?} {hi:?}");
+    }
+
+    #[test]
+    fn rotation_dans_l_ordre_de_manifold() {
+        // Un pavé long en X, tourné de 90° autour de Z, devient long en Y
+        let mut p = etape("a", "cube", &[("x", 4.0), ("y", 1.0), ("z", 1.0)], &[]);
+        p.rotation = [0.0, 0.0, 90.0];
+        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p] });
+        let (lo, hi) = booleens::forme(e.volume.as_ref().unwrap()).boite().unwrap();
+        assert!((hi[1] - lo[1] - 4.0).abs() < 1e-5 && (hi[0] - lo[0] - 1.0).abs() < 1e-5);
+    }
+}

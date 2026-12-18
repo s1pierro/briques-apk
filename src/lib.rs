@@ -10,12 +10,16 @@
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
 //! - `json`, `rbang` : les exports de rBang (briques, méca, constructions) ;
+//! - `booleens`, `csg` : les opérations booléennes (boolmesh) et l'évaluation des
+//!   arbres CSG de rBang ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
 pub mod android;
 pub mod app;
+pub mod booleens;
 pub mod clavier;
+pub mod csg;
 pub mod draw;
 pub mod gles;
 pub mod json;

@@ -8,7 +8,10 @@
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
-use crate::rbang::{Catalogue, Ddl, Source};
+use crate::csg::{self, Maillage};
+use crate::rbang::{Arbre, Catalogue, Ddl, Source};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::ui::{id, sub_id, Id};
@@ -25,7 +28,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>, rendu";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -53,11 +56,53 @@ pub struct Vue3d {
     pub mvp: Mat4,
 }
 
+/// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
+#[derive(Debug, Default)]
+pub struct Rendu {
+    pub maillage: Option<Arc<Maillage>>,
+    pub remarques: Vec<String>,
+    /// La durée du calcul, en secondes.
+    pub duree: f32,
+}
+
+impl Rendu {
+    /// En une ligne, pour le panneau et le pilote.
+    pub fn resume(&self) -> String {
+        match &self.maillage {
+            Some(m) => format!("{} triangles, calculés en {:.1} s", m.triangles, self.duree),
+            None => format!("rien à dessiner (calcul de {:.1} s)", self.duree),
+        }
+    }
+}
+
+/// Évalue l'arbre CSG d'une brique, dans un fil à part.
+fn calculer(arbre: Arbre, couleur: [f32; 3]) -> Arc<Mutex<Option<Rendu>>> {
+    let res = Arc::new(Mutex::new(None));
+    let r = res.clone();
+    std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let rendu = std::panic::catch_unwind(|| {
+            let e = csg::evaluer(&arbre);
+            let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, couleur))).filter(|m| m.triangles > 0);
+            Rendu { maillage, remarques: e.remarques, duree: 0.0 }
+        })
+        .unwrap_or_else(|_| Rendu { remarques: vec!["le calcul a échoué".into()], ..Default::default() });
+        if let Ok(mut x) = r.lock() {
+            *x = Some(Rendu { duree: t0.elapsed().as_secs_f32(), ..rendu });
+        }
+    });
+    res
+}
+
 /// Ce que le moteur de rendu doit dessiner sous l'interface.
 #[derive(Clone)]
 pub struct Scene {
     pub workspace: Rect,
     pub vues: Vec<Vue3d>,
+    /// La brique choisie, si son maillage est prêt. Sans brique choisie, le cube de
+    /// démonstration.
+    pub brique: Option<Arc<Maillage>>,
+    pub cube: bool,
     /// Le fond de l'écran, que la 3D laisse voir.
     pub fond: Color,
     pub color: [f32; 3],
@@ -74,6 +119,8 @@ struct Camera {
 
 const HOME: Camera = Camera { yaw: 0.65, pitch: 0.45, dist: 6.0, target: [0.0, 0.0, 0.0] };
 const FOV: f32 = 45.0;
+/// Les distances de la caméra au point visé, au plus près et au plus loin.
+const DIST: (f32, f32) = (0.2, 80.0);
 
 pub struct App {
     pub shell: Shell,
@@ -90,6 +137,11 @@ pub struct App {
     pub catalogue: Option<Catalogue>,
     onglet_catalogue: usize,
     brique_choisie: Option<String>,
+    /// Les rendus calculés, par brique, et le calcul en cours (une brique à la fois).
+    rendus: HashMap<String, Arc<Rendu>>,
+    calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
+    /// La brique sur laquelle la vue a été cadrée.
+    cadree: Option<String>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
     pub racine: Option<PathBuf>,
@@ -127,6 +179,9 @@ impl App {
             catalogue: None,
             onglet_catalogue: 0,
             brique_choisie: None,
+            rendus: HashMap::new(),
+            calcul: None,
+            cadree: None,
             acces: false,
             racine: None,
             fichier_reglages: None,
@@ -142,7 +197,7 @@ impl App {
 
     /// Vrai s'il faut redessiner sans attendre un événement.
     pub fn animating(&self) -> bool {
-        self.shell.animating() || self.clavier.anime()
+        self.shell.animating() || self.clavier.anime() || self.calcul.is_some()
     }
 
     /// Les réglages de l'interface à enregistrer.
@@ -185,11 +240,54 @@ impl App {
         panel.open = !ouvert;
     }
 
-    /// Relit les exports de rBang les plus récents.
+    /// Relit les exports de rBang les plus récents ; les rendus sont à refaire.
     pub fn relire(&mut self) {
         if let Some(r) = &self.racine {
             self.catalogue = Some(Catalogue::lire(&r.join(DOSSIER_EXPORTS)));
+            self.rendus.clear();
+            self.cadree = None;
         }
+    }
+
+    /// Le rendu de la brique choisie, s'il est calculé.
+    fn rendu_choisi(&self) -> Option<&Arc<Rendu>> {
+        self.brique_choisie.as_ref().and_then(|b| self.rendus.get(b))
+    }
+
+    /// Recueille le calcul fini, et lance celui de la brique choisie s'il manque.
+    fn suivre_calcul(&mut self) {
+        if let Some((id, res)) = &self.calcul {
+            let fini = res.lock().ok().and_then(|mut x| x.take());
+            if let Some(rendu) = fini {
+                let id = id.clone();
+                self.calcul = None;
+                self.rendus.insert(id, Arc::new(rendu));
+            }
+        }
+        // Une brique choisie dont le rendu est prêt : la vue se cadre sur elle, une fois
+        if self.brique_choisie.is_some() && self.cadree != self.brique_choisie && self.rendu_choisi().is_some() {
+            self.cadree = self.brique_choisie.clone();
+            self.cadrer();
+        }
+        if self.calcul.is_some() {
+            return;
+        }
+        let Some(id) = self.brique_choisie.clone().filter(|b| !self.rendus.contains_key(b)) else { return };
+        let Some(br) = self.catalogue.as_ref().and_then(|c| c.briques().iter().find(|b| b.id == id)) else { return };
+        let Some(arbre) = br.csg.clone() else { return };
+        let couleur = br.couleur.map(|c| c as f32 / 255.0);
+        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
+    }
+
+    /// Cadre la brique affichée, sinon la vue de départ.
+    fn cadrer(&mut self) {
+        let Some(m) = self.rendu_choisi().and_then(|r| r.maillage.clone()) else {
+            self.cam = HOME;
+            return;
+        };
+        let centre: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
+        let rayon = (0..3).map(|i| (m.max[i] - m.min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
+        self.cam = Camera { dist: (rayon / (FOV.to_radians() / 2.0).sin() * 1.15).clamp(DIST.0, DIST.1), target: centre, ..HOME };
     }
 
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
@@ -203,6 +301,7 @@ impl App {
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
+        self.suivre_calcul();
         // Les exports de rBang sont lus dès que l'accès aux fichiers est accordé
         if self.catalogue.is_none() && self.acces {
             self.relire();
@@ -242,7 +341,7 @@ impl App {
             let c = &mut self.cam;
             c.yaw -= g.orbit.0 * 0.008;
             c.pitch = (c.pitch + g.orbit.1 * 0.008).clamp(-1.5, 1.5);
-            c.dist = (c.dist / g.zoom).clamp(1.8, 24.0);
+            c.dist = (c.dist / g.zoom).clamp(DIST.0, DIST.1);
             // Déplacement à l'échelle de l'image : le cube suit les doigts
             let k = 2.0 * c.dist * (FOV.to_radians() / 2.0).tan() / r.h.max(1.0);
             let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
@@ -254,7 +353,7 @@ impl App {
         let (h, m) = (cx.commande(), cx.coin());
         let w = cx.pill_width("Recadrer");
         if r.h > 3.0 * h && r.w > w + 2.0 * m && cx.pill(RECADRER, r.cx() - w / 2.0, r.bottom() - h - m, "Recadrer", false) {
-            self.cam = HOME;
+            self.cadrer();
         }
     }
 
@@ -389,9 +488,15 @@ impl App {
                     if let Some(a) = &br.csg {
                         let compte: Vec<String> = a.compte().iter().map(|(g, n)| format!("{n} {g}")).collect();
                         cx.note(&mut b, &format!("CSG : {} étapes ({})", a.etapes.len(), compte.join(", ")));
-                        for d in a.defauts() {
-                            cx.note(&mut b, &format!("Défaut : {d}"));
+                    }
+                    match self.rendus.get(&br.id) {
+                        Some(r) => {
+                            cx.note(&mut b, &format!("Rendu : {}", r.resume()));
+                            for x in &r.remarques {
+                                cx.note(&mut b, &format!("Remarque : {x}"));
+                            }
                         }
+                        None => cx.note(&mut b, "Rendu : calcul en cours…"),
                     }
                 }
                 if !c.sans_csg.is_empty() {
@@ -573,6 +678,15 @@ impl App {
         }
     }
 
+    /// Le rendu de la brique choisie, en une ligne.
+    fn etat_rendu(&self) -> String {
+        match (&self.brique_choisie, self.rendu_choisi()) {
+            (None, _) => "aucune brique choisie".into(),
+            (Some(_), Some(r)) => r.resume(),
+            (Some(_), None) => "calcul en cours".into(),
+        }
+    }
+
     /// L'état de l'application, pour la commande `etat` du pilote.
     pub fn decrire(&self) -> String {
         let mut r = String::new();
@@ -584,6 +698,7 @@ impl App {
         r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r += &format!("catalogue onglet {}, brique {}\n", ONGLETS_CATALOGUE[self.onglet_catalogue].to_lowercase(), self.brique_choisie.as_deref().unwrap_or("aucune"));
+        r += &format!("rendu {}\n", self.etat_rendu());
         r
     }
 
@@ -610,14 +725,21 @@ impl App {
             "vue3d" => (|| {
                 if m.len() > 1 {
                     let v: Vec<f32> = (1..7).map(nombre).collect::<Result<_, _>>()?;
-                    self.cam = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(1.8, 24.0), target: [v[3], v[4], v[5]] };
+                    self.cam = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(DIST.0, DIST.1), target: [v[3], v[4], v[5]] };
                 }
                 let c = self.cam;
                 Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
             })(),
             "recadrer" => {
-                self.cam = HOME;
+                self.cadrer();
                 Ok("vue recadrée".into())
+            }
+            "rendu" => {
+                let mut r = self.etat_rendu();
+                for x in self.rendu_choisi().map(|r| r.remarques.as_slice()).unwrap_or(&[]) {
+                    r += &format!("\n{x}");
+                }
+                Ok(r)
             }
             "catalogue" => {
                 if m.get(1).map(|s| s.as_str()) == Some("relire") || self.catalogue.is_none() {
@@ -659,11 +781,20 @@ impl App {
             let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
             let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
             // Le rapport suit l'espace de travail : c'est lui qui adapte la 3D à la place
-            let proj = math::perspective(FOV.to_radians(), w.w / w.h, 0.1, 100.0);
+            let proj = math::perspective(FOV.to_radians(), w.w / w.h, 0.02, 200.0);
             vues.push(Vue3d { rect: w, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))) });
         }
         let [r, g, b, _] = COULEUR_CUBE;
-        Scene { workspace: w, vues, fond: Theme::default().couleurs().fond, color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0], tint: 0.25 }
+        let brique = self.rendu_choisi().and_then(|r| r.maillage.clone());
+        Scene {
+            workspace: w,
+            vues,
+            brique,
+            cube: self.brique_choisie.is_none(),
+            fond: Theme::default().couleurs().fond,
+            color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0],
+            tint: 0.25,
+        }
     }
 }
 

@@ -5,6 +5,8 @@ use crate::app::Scene;
 use crate::draw::{DrawList, Rect, Vertex};
 use crate::gles::GlApi;
 use crate::text::{Text, ATLAS};
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use std::ffi::{c_char, c_void, CString};
 use std::mem::{offset_of, size_of};
 
@@ -129,6 +131,12 @@ pub struct Renderer {
     u_color: i32,
     u_mix: i32,
     cube_vao: u32,
+    /// Le maillage de la brique affichée : son tampon, son nombre de sommets, et le
+    /// maillage chargé (gardé, pour reconnaître qu'il a changé).
+    brique_vao: u32,
+    brique_vbo: u32,
+    brique_n: Cell<i32>,
+    brique_chargee: RefCell<Option<Arc<crate::csg::Maillage>>>,
 }
 
 fn cstr(s: &str) -> CString {
@@ -214,9 +222,19 @@ impl Renderer {
                 (gl.glEnableVertexAttribArray)(i);
                 (gl.glVertexAttribPointer)(i, n, FLOAT, 0, 44, off as *const c_void);
             }
+            // La brique : même disposition que le cube, rempli à la demande
+            let (mut brique_vao, mut brique_vbo) = (0, 0);
+            (gl.glGenVertexArrays)(1, &mut brique_vao);
+            (gl.glGenBuffers)(1, &mut brique_vbo);
+            (gl.glBindVertexArray)(brique_vao);
+            (gl.glBindBuffer)(ARRAY_BUFFER, brique_vbo);
+            for (i, n, off) in [(0u32, 3, 0usize), (1, 3, 12), (2, 3, 24), (3, 2, 36)] {
+                (gl.glEnableVertexAttribArray)(i);
+                (gl.glVertexAttribPointer)(i, n, FLOAT, 0, 44, off as *const c_void);
+            }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao, brique_vao, brique_vbo, brique_n: Cell::new(0), brique_chargee: RefCell::new(None) })
         }
     }
 
@@ -251,9 +269,28 @@ impl Renderer {
             (gl.glEnable)(SCISSOR);
             (gl.glUseProgram)(self.cube_program);
             (gl.glUniform3f)(self.u_color, scene.color[0], scene.color[1], scene.color[2]);
-            (gl.glUniform1f)(self.u_mix, scene.tint);
-            (gl.glBindVertexArray)(self.cube_vao);
-            for v in &scene.vues {
+            // La brique, chargée quand elle change ; ses sommets portent sa couleur
+            let n = match &scene.brique {
+                Some(m) => {
+                    let deja = self.brique_chargee.borrow().as_ref().is_some_and(|c| Arc::ptr_eq(c, m));
+                    if !deja {
+                        (gl.glBindBuffer)(ARRAY_BUFFER, self.brique_vbo);
+                        (gl.glBufferData)(ARRAY_BUFFER, (m.sommets.len() * 4) as isize, m.sommets.as_ptr() as *const c_void, 0x88E4);
+                        *self.brique_chargee.borrow_mut() = Some(m.clone());
+                        self.brique_n.set((m.sommets.len() / 11) as i32);
+                    }
+                    (gl.glUniform1f)(self.u_mix, 1.0);
+                    (gl.glBindVertexArray)(self.brique_vao);
+                    self.brique_n.get()
+                }
+                None if scene.cube => {
+                    (gl.glUniform1f)(self.u_mix, scene.tint);
+                    (gl.glBindVertexArray)(self.cube_vao);
+                    36
+                }
+                None => 0,
+            };
+            for v in scene.vues.iter().filter(|_| n > 0) {
                 let (x, y, vw, vh) = Self::gl_rect(v.rect, h);
                 if vw <= 0 || vh <= 0 {
                     continue;
@@ -263,7 +300,7 @@ impl Renderer {
                 // Chaque vue a sa propre profondeur
                 (gl.glClear)(DEPTH_BIT);
                 (gl.glUniformMatrix4fv)(self.u_mvp, 1, 0, v.mvp.as_ptr());
-                (gl.glDrawArrays)(TRIANGLES, 0, 36);
+                (gl.glDrawArrays)(TRIANGLES, 0, n);
             }
 
             // Interface, sur tout l'écran
