@@ -332,8 +332,12 @@ impl App {
         for ch in self.surface.changements() {
             match ch {
                 Changement::Partagee { de, nouvelle } => {
+                    // Les deux moitiés, plus étroites, se recadrent
                     let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None });
-                    self.cellules.insert(nouvelle, c);
+                    self.cellules.insert(nouvelle, Cellule { cadree: None, ..c });
+                    if let Some(c) = self.cellules.get_mut(&de) {
+                        c.cadree = None;
+                    }
                 }
                 Changement::Fermee(f) => {
                     self.cellules.remove(&f);
@@ -362,19 +366,6 @@ impl App {
                 self.rendus.insert(id, Arc::new(rendu));
             }
         }
-        // Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu
-        // est prêt
-        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
-        ids.sort();
-        for f in ids {
-            let b = self.verse_de(f).and_then(|v| v.brique.clone());
-            if b.as_ref().is_some_and(|b| self.rendus.contains_key(b)) && self.cellules[&f].cadree != b {
-                if let Some(c) = self.cellules.get_mut(&f) {
-                    c.cadree = b;
-                }
-                self.cadrer(f);
-            }
-        }
         if self.calcul.is_some() {
             return;
         }
@@ -388,6 +379,22 @@ impl App {
         self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
     }
 
+    /// Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu est
+    /// prêt. Après `Surface::frame`, pour connaître la forme des cellules.
+    fn cadrer_cellules(&mut self) {
+        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
+        ids.sort();
+        for f in ids {
+            let b = self.verse_de(f).and_then(|v| v.brique.clone());
+            if b.as_ref().is_some_and(|b| self.rendus.contains_key(b)) && self.cellules[&f].cadree != b {
+                if let Some(c) = self.cellules.get_mut(&f) {
+                    c.cadree = b;
+                }
+                self.cadrer(f);
+            }
+        }
+    }
+
     /// Cadre la cellule `f` sur la brique de son verse, sinon la vue de départ.
     fn cadrer(&mut self, f: CelluleId) {
         let m = self.verse_de(f).and_then(|v| v.brique.as_ref()).and_then(|b| self.rendus.get(b)).and_then(|r| r.maillage.clone());
@@ -396,7 +403,12 @@ impl App {
             Some(m) => {
                 let centre: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
                 let rayon = (0..3).map(|i| (m.max[i] - m.min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
-                Camera { dist: (rayon / (FOV.to_radians() / 2.0).sin() * 1.15).clamp(DIST.0, DIST.1), target: centre, ..HOME }
+                // La sphère englobante tient dans le plus petit des deux angles de vue :
+                // le vertical, ou l'horizontal d'une cellule plus étroite que haute
+                let rapport = self.surface.placees().iter().find(|p| p.id == f).map_or(1.0, |p| p.contenu.w / p.contenu.h.max(1.0));
+                let demi_v = FOV.to_radians() / 2.0;
+                let demi = demi_v.min((demi_v.tan() * rapport).atan());
+                Camera { dist: (rayon / demi.sin() * 1.15).clamp(DIST.0, DIST.1), target: centre, ..HOME }
             }
         };
         if let Some(c) = self.cellules.get_mut(&f) {
@@ -449,12 +461,13 @@ impl App {
     }
 
     /// L'espace de travail : les cellules, chacune avec sa barre, sa vue 3D que les
-    /// gestes pilotent et sa pilule Recadrer ; puis le menu ouvert d'une barre.
+    /// gestes pilotent et son icône Recadrer ; puis le menu ouvert d'une barre.
     fn espace(&mut self, cx: &mut Cx, r: Rect) {
         self.suivre_surface();
         let (verses, cellules) = (&self.verses, &self.cellules);
         let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
         let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active));
+        self.cadrer_cellules();
         // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
         let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
@@ -473,11 +486,11 @@ impl App {
                 c.target[i] += -g.pan.0 * k * right[i] + g.pan.1 * k * up[i];
             }
         }
-        let (h, m) = (cx.commande(), cx.coin());
-        let w = cx.pill_width("Recadrer");
+        // Recadrer : une icône discrète dans le coin haut droit de chaque cellule
+        let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
         for p in &placees {
             let c = p.contenu;
-            if c.h > 3.0 * h && c.w > w + 2.0 * m && cx.pill(sub_id(RECADRER, p.id as usize), c.cx() - w / 2.0, c.bottom() - h - m, "Recadrer", false) {
+            if c.h > 2.0 * h && c.w > 2.0 * h && cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
                 self.active = p.id;
                 self.cadrer(p.id);
             }

@@ -116,6 +116,8 @@ pub enum Icon {
     /// Partager une cellule : côte à côte, l'une sur l'autre.
     ScinderColonnes,
     ScinderLignes,
+    /// Quatre coins d'un cadre : recadrer la vue.
+    Cadrer,
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -279,6 +281,14 @@ impl Cx<'_> {
                     self.dl.line(p(-10.0, 0.0), p(10.0, 0.0), 1.8 * u, color);
                 }
             }
+            Icon::Cadrer => {
+                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                    let c = p(9.0 * sx, 8.0 * sy);
+                    self.dl.line(c, p(9.0 * sx - 5.0 * sx, 8.0 * sy), 1.8 * u, color);
+                    self.dl.line(c, p(9.0 * sx, 8.0 * sy - 5.0 * sy), 1.8 * u, color);
+                }
+                self.dl.rrect(Rect::new(cx - 2.0 * u, cy - 2.0 * u, 4.0 * u, 4.0 * u), 2.0 * u, color);
+            }
             Icon::Maj => {
                 let v = [p(0.0, -9.0), p(8.0, 0.0), p(4.0, 0.0), p(4.0, 8.0), p(-4.0, 8.0), p(-4.0, 0.0), p(-8.0, 0.0)];
                 for i in 0..v.len() {
@@ -376,6 +386,18 @@ impl Cx<'_> {
         }
         let inset = (self.pad() * 0.6).min(r.w * 0.35);
         self.icon(r.inset(inset), icon, if active { c.sur_accent } else { c.accent });
+        clicked
+    }
+
+    /// Icône seule, discrète : pâle, sans fond ni ombre, un fond pâle sous le doigt.
+    pub fn icone_discrete(&mut self, id: Id, r: Rect, icon: Icon) -> bool {
+        let c = self.couleurs();
+        let clicked = self.ui.click(id, r, None);
+        if self.ui.pressed(id) {
+            let rayon = self.theme.rayon(r.h);
+            self.dl.rrect(r, rayon, c.puce);
+        }
+        self.icon(r.inset(r.w * 0.22), icon, c.pale);
         clicked
     }
 
