@@ -647,7 +647,19 @@ impl Surface {
         let (d, col) = (cx.dp, cx.couleurs());
         let ouverture = self.menu;
         let lignes = elements.len() + fixes.len();
-        let (w, lh) = ((MENU_LARGE * d * cx.theme.texte).min(self.rect.w), (MENU_LIGNE * cx.commande()).round());
+        let lh = (MENU_LIGNE * cx.commande()).round();
+        // Assez large pour la plus longue ligne, dans la limite de l'espace
+        let ic = (lh * 0.5).round();
+        let mut w = MENU_LARGE * d * cx.theme.texte;
+        for (i, (nom, icone)) in elements.iter().enumerate() {
+            let marge = if icone.is_some() { 18.0 * d + ic } else { 12.0 * d };
+            let corbeille = if corbeilles.get(i) == Some(&true) { lh } else { 12.0 * d };
+            w = w.max(8.0 * d + marge + cx.mesure(nom, 15.0) + corbeille);
+        }
+        for (nom, _) in fixes.iter().flatten() {
+            w = w.max(8.0 * d + 18.0 * d + ic + cx.mesure(nom, 15.0) + 12.0 * d);
+        }
+        let w = w.ceil().min(self.rect.w);
         let place = (p.barre.y - 2.0 * d - self.rect.y).max(lh * 2.0);
         let h = (lh * lignes as f32 + 8.0 * d).min(place);
         let x = if a_droite { p.etiquette.x + p.etiquette.w - 4.0 * d - w } else { p.titre.x + 4.0 * d };
@@ -672,7 +684,6 @@ impl Surface {
         self.menu_defile.1 = off;
         cx.dl.shadow(Rect::new(m.x, m.y + 2.0 * d, m.w, m.h), 10.0 * d, 10.0 * d, col.ombre);
         cx.dl.rrect(m, 10.0 * d, col.surface);
-        let ic = (lh * 0.5).round();
         let mut clic = None;
         for (i, (nom, icone)) in elements.iter().enumerate() {
             let l = Rect::new(m.x + 4.0 * d, liste.y + i as f32 * lh - off, m.w - 8.0 * d, lh);

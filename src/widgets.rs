@@ -209,6 +209,12 @@ impl Cx<'_> {
         self.label(x, cy, s, size, color);
     }
 
+    /// Largeur d'un texte écrit par `text_at`.
+    pub fn mesure(&mut self, s: &str, size: f32) -> f32 {
+        let px = self.px(size);
+        self.text.mesurer(s, px, false)
+    }
+
     /// Texte en police à chasse fixe (lignes d'état), centré verticalement sur `cy`.
     /// Largeur d'un texte en chasse fixe.
     pub fn mesure_mono(&mut self, s: &str, size: f32) -> f32 {
