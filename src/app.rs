@@ -17,6 +17,7 @@
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
+use crate::booleens::Volume;
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
 use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Source};
@@ -209,6 +210,57 @@ fn rangees(a: &Arbre) -> Vec<Rangee> {
         }
     }
     out
+}
+
+/// Une boîte en clair, sans coupure entre un axe et ses bornes :
+/// « x -0,2…2,5 · y … · z … ».
+fn texte_boite(lo: [f64; 3], hi: [f64; 3]) -> String {
+    (0..3).map(|k| format!("{}\u{a0}{}…{}", ["x", "y", "z"][k], fr(lo[k]), fr(hi[k]))).collect::<Vec<_>>().join(" · ")
+}
+
+/// Les ancêtres d'une étape, du parent à la racine, par le premier chemin depuis
+/// la racine (celui de la liste des étapes). Vide pour la racine ou une étape hors
+/// de l'arbre.
+fn ancetres<'a>(a: &'a Arbre, id: &str) -> Vec<&'a Etape> {
+    fn chercher<'a>(a: &'a Arbre, i: usize, id: &str, vu: &mut [bool], chemin: &mut Vec<&'a Etape>) -> bool {
+        if std::mem::replace(&mut vu[i], true) {
+            return false;
+        }
+        let e = &a.etapes[i];
+        if e.id == id {
+            return true;
+        }
+        chemin.push(e);
+        for (_, r) in &e.renvois {
+            if let Some(j) = a.etapes.iter().position(|x| &x.id == r) {
+                if chercher(a, j, id, vu, chemin) {
+                    return true;
+                }
+            }
+        }
+        chemin.pop();
+        false
+    }
+    let mut chemin = Vec::new();
+    let mut vu = vec![false; a.etapes.len()];
+    match a.etapes.iter().position(|e| e.id == a.racine) {
+        Some(r) if chercher(a, r, id, &mut vu, &mut chemin) => {
+            chemin.reverse();
+            chemin
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Le volume d'une étape mis à sa place dans la brique : transformé par chacun de
+/// ses ancêtres, du parent à la racine.
+fn en_place(a: &Arbre, id: &str, mut v: Volume) -> Option<Volume> {
+    for anc in ancetres(a, id) {
+        if let Ok(x) = csg::placer(anc, &v) {
+            v = x?;
+        }
+    }
+    Some(v)
 }
 
 /// Un nombre à la française, sans zéros inutiles.
@@ -421,20 +473,35 @@ pub struct InfoEtape {
     pub diagnostic: Diagnostic,
     /// L'étendue de son volume (min, max), dans le repère où son parent la reçoit.
     pub boite: Option<([f64; 3], [f64; 3])>,
+    /// L'étendue de son volume à sa place dans la brique, quand un ancêtre la
+    /// transforme.
+    pub boite_brique: Option<([f64; 3], [f64; 3])>,
     /// Pour une union, une soustraction ou une intersection : les plans où les
     /// faces de ses deux opérandes coïncident.
     pub communes: Vec<diagnostic::Commune>,
 }
 
 /// Évalue l'arbre CSG d'une brique, dans un fil à part ; `toutes` : diagnostiquer
-/// aussi chaque étape (pour le modeleur).
-fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool) -> Arc<Mutex<Option<Rendu>>> {
+/// aussi chaque étape (pour le modeleur) ; `etape` : rendre seulement cette étape,
+/// à sa place dans la brique (recentrée comme la brique entière).
+fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>) -> Arc<Mutex<Option<Rendu>>> {
     let res = Arc::new(Mutex::new(None));
     let r = res.clone();
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
         let rendu = std::panic::catch_unwind(|| {
             let e = csg::evaluer(&arbre);
+            if let Some(id) = &etape {
+                let centre = e.volume.as_ref().and_then(diagnostic::boite).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
+                let vol = match e.etapes.iter().find(|x| &x.0 == id) {
+                    Some(x) => en_place(&arbre, id, x.3.clone()),
+                    // Hors de l'arbre : calculée seule
+                    None => csg::evaluer(&Arbre { racine: id.clone(), ..arbre.clone() }).volume,
+                };
+                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, couleur, centre))).filter(|m| m.triangles > 0);
+                let diag = vol.as_ref().map(diagnostic::diagnostiquer);
+                return Rendu { maillage, remarques: e.remarques, diagnostic: diag, ..Default::default() };
+            }
             let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, couleur))).filter(|m| m.triangles > 0);
             let diag = e.volume.as_ref().map(diagnostic::diagnostiquer);
             // Une anomalie : chercher les étapes où elle apparaît
@@ -456,7 +523,8 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool) -> Arc<Mutex<Option<R
                                 communes = diagnostic::faces_communes(a, b);
                             }
                         }
-                        par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), communes });
+                        let boite_brique = if ancetres(&arbre, id).iter().any(|x| transformee(x)) { en_place(&arbre, id, v.clone()).as_ref().and_then(diagnostic::boite) } else { None };
+                        par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), boite_brique, communes });
                     }
                 }
             }
@@ -739,9 +807,12 @@ impl App {
                 details.push(("déjà listée plus haut".to_string(), false));
             } else {
                 if let Some((lo, hi)) = info.and_then(|x| x.boite) {
-                    details.push(((0..3).map(|k| format!("{} {}…{}", ["x", "y", "z"][k], fr(lo[k]), fr(hi[k]))).collect::<Vec<_>>().join(" · "), false));
+                    details.push((texte_boite(lo, hi), false));
                 } else if g.hors {
                     details.push(("pas calculée".to_string(), false));
+                }
+                if let Some((lo, hi)) = info.and_then(|x| x.boite_brique) {
+                    details.push((format!("dans la brique : {}", texte_boite(lo, hi)), false));
                 }
                 let t = transformations(et);
                 if !t.is_empty() {
@@ -768,7 +839,7 @@ impl App {
                     details.push(("Déplacée, puis tournée autour de l'origine (ordre de rBang) : la rotation déplace aussi.".to_string(), false));
                 }
                 if let Some(p) = &g.transforme_par {
-                    details.push((format!("Un parent la transforme aussi : {p}. La boîte est celle que reçoit son parent."), false));
+                    details.push((format!("Un parent la transforme aussi : {p}. La première boîte est celle que reçoit son parent, la seconde sa place dans la brique."), false));
                 }
                 match (info, g.hors) {
                     (Some(x), _) => details.push((x.diagnostic.resume(), defaut)),
@@ -898,16 +969,11 @@ impl App {
     /// Ce qu'il faut calculer pour une clé de rendu : l'arbre (pour une étape du
     /// modeleur, l'arbre évalué à partir d'elle), la couleur, et s'il faut
     /// diagnostiquer chaque étape.
-    fn a_calculer(&self, c: &str) -> Option<(Arbre, [u8; 4], bool)> {
+    fn a_calculer(&self, c: &str) -> Option<(Arbre, [u8; 4], bool, Option<String>)> {
         if let Some((e, etape)) = self.edition_de(c) {
-            let mut a = e.brique.csg.clone()?;
-            let toutes = etape.is_none();
-            if let Some(x) = etape {
-                a.racine = x;
-            }
-            return Some((a, e.brique.couleur, toutes));
+            return Some((e.brique.csg.clone()?, e.brique.couleur, etape.is_none(), etape));
         }
-        self.definition(c).and_then(|b| Some((b.csg.clone()?, b.couleur, false)))
+        self.definition(c).and_then(|b| Some((b.csg.clone()?, b.couleur, false, None)))
     }
 
     fn definition(&self, c: &str) -> Option<&Brique> {
@@ -1051,9 +1117,9 @@ impl App {
         for f in ids {
             voulues.extend(self.verse_de(f).map(|v| self.cles(v)).unwrap_or_default());
         }
-        let Some((id, (arbre, couleur, toutes))) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x))) else { return };
+        let Some((id, (arbre, couleur, toutes, etape))) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x))) else { return };
         let couleur = couleur.map(|c| c as f32 / 255.0);
-        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes)));
+        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes, etape)));
     }
 
     /// Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu est
@@ -1822,7 +1888,10 @@ impl App {
                     let role = if g.role.is_empty() { String::new() } else { format!("{} ", g.role) };
                     r += &format!("{} {role}{} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, resume_etape(et));
                     if let Some((lo, hi)) = info.and_then(|x| x.boite) {
-                        r += &format!("    boîte {}\n", (0..3).map(|k| format!("{} {}…{}", ["x", "y", "z"][k], fr(lo[k]), fr(hi[k]))).collect::<Vec<_>>().join(" · "));
+                        r += &format!("    boîte {}\n", texte_boite(lo, hi));
+                    }
+                    if let Some((lo, hi)) = info.and_then(|x| x.boite_brique) {
+                        r += &format!("    dans la brique {}\n", texte_boite(lo, hi));
                     }
                     let t = transformations(et);
                     if !t.is_empty() {

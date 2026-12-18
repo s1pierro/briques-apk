@@ -335,15 +335,32 @@ impl Eval<'_> {
 
     /// Déplacer, puis tourner (degrés : X, puis Y, puis Z), puis mettre à l'échelle.
     fn placer(&mut self, e: &Etape, v: Volume) -> Option<Volume> {
+        match placer(e, &v) {
+            Ok(None) => {
+                self.remarque(e, "échelle nulle : volume aplati, ignoré".into());
+                None
+            }
+            Ok(x) => x,
+            Err(x) => {
+                self.remarque(e, format!("placement impossible ({x})"));
+                Some(v)
+            }
+        }
+    }
+}
+
+/// Le volume `v` transformé par une étape : déplacer, puis tourner (degrés : X, puis
+/// Y, puis Z), puis mettre à l'échelle. `Ok(None)` : une échelle nulle l'aplatit.
+pub fn placer(e: &Etape, v: &Volume) -> Result<Option<Volume>, String> {
+    {
         let t = e.translation.map(|x| x as f64);
         let ro = e.rotation.map(|x| x as f64);
         let sc = e.echelle.map(|x| x as f64);
         if t == [0.0; 3] && ro == [0.0; 3] && sc == [1.0; 3] {
-            return Some(v);
+            return Ok(Some(v.clone()));
         }
         if sc.contains(&0.0) {
-            self.remarque(e, "échelle nulle : volume aplati, ignoré".into());
-            return None;
+            return Ok(None);
         }
         let (cx, sx) = degres(ro[0]);
         let (cy, sy) = degres(ro[1]);
@@ -355,13 +372,7 @@ impl Eval<'_> {
             let p = [p[0] * cz - p[1] * sz, p[0] * sz + p[1] * cz, p[2]];
             [p[0] * sc[0], p[1] * sc[1], p[2] * sc[2]]
         };
-        match booleens::transformer(&v, f, sc[0] * sc[1] * sc[2] < 0.0) {
-            Ok(v) => Some(v),
-            Err(x) => {
-                self.remarque(e, format!("placement impossible ({x})"));
-                Some(v)
-            }
-        }
+        booleens::transformer(v, f, sc[0] * sc[1] * sc[2] < 0.0).map(Some)
     }
 }
 
@@ -394,6 +405,12 @@ pub struct Maillage {
 /// Les triangles du volume, à facettes, teints de `couleur`, recentrés sur
 /// le centre de leur boîte.
 pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
+    maillage_centre(v, couleur, None)
+}
+
+/// Comme `maillage`, recentré sur `centre` s'il est donné (le centre de la brique
+/// entière, pour une étape du modeleur montrée à sa place) au lieu du sien.
+pub fn maillage_centre(v: &Volume, couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
     let (ps, tris) = booleens::triangles(v);
     let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3] };
     for t in &tris {
@@ -421,7 +438,7 @@ pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
     // Comme rBang (AsmVerse.spawnBrick) : la géométrie est recentrée sur le
     // centre de sa boîte. C'est le repère des poses d'une construction et des
     // slots (repère centré de la Forge).
-    let c: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
+    let c: [f32; 3] = centre.unwrap_or_else(|| std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0));
     for s in m.sommets.chunks_exact_mut(11) {
         for i in 0..3 {
             s[i] -= c[i];

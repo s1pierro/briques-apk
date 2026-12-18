@@ -111,7 +111,8 @@ impl Text {
     pub fn wrap(&mut self, s: &str, px: f32, w: f32) -> Vec<String> {
         let mut lines = Vec::new();
         let mut line = String::new();
-        for word in s.split_whitespace() {
+        // Les espaces insécables ne coupent pas
+        for word in s.split([' ', '\n', '\t']).filter(|w| !w.is_empty()) {
             let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
             if self.measure(&candidate, px) > w && !line.is_empty() {
                 lines.push(std::mem::replace(&mut line, word.to_string()));
