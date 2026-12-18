@@ -19,7 +19,7 @@ use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
-use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Instance, Source};
+use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Source};
 use crate::stock::{self, Stock};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -27,7 +27,7 @@ use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::surface::{CelluleId, Changement, Choix, Sens, Surface};
 use crate::ui::{id, sub_id, Id};
-use crate::widgets::{Cx, Icon, Scrolls, Theme, ACCENTS};
+use crate::widgets::{Cx, Icon, LigneArbre, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
 
 /// Les panneaux de l'application.
@@ -147,26 +147,106 @@ fn placement(p: [f32; 3], q: [f32; 4]) -> Mat4 {
     ]
 }
 
-/// Les étapes d'un arbre CSG dans l'ordre où le modeleur les liste : depuis la
-/// racine, en profondeur (rang dans `etapes`, profondeur), puis celles que la racine
-/// n'atteint pas (profondeur `None`).
-fn ordre_etapes(a: &Arbre) -> Vec<(usize, Option<usize>)> {
-    let mut vu = vec![false; a.etapes.len()];
-    let mut out = Vec::new();
-    let mut pile: Vec<(String, usize)> = vec![(a.racine.clone(), 0)];
-    while let Some((id, p)) = pile.pop() {
-        let Some(i) = a.etapes.iter().position(|e| e.id == id) else { continue };
-        if std::mem::replace(&mut vu[i], true) {
-            continue;
-        }
-        out.push((i, Some(p)));
-        // a avant b : empilés à l'envers
-        for (_, r) in a.etapes[i].renvois.iter().rev() {
-            pile.push((r.clone(), p + 1));
+/// Une ligne de l'arbre des étapes.
+struct Rangee {
+    i: usize,
+    niveau: usize,
+    guides: Vec<bool>,
+    dernier: bool,
+    enfants: bool,
+    role: String,
+    /// Déjà listée plus haut (renvoyée deux fois) : ses enfants ne sont pas répétés.
+    deja: bool,
+    /// Hors de l'arbre : la racine ne l'atteint pas.
+    hors: bool,
+    /// Le plus proche ancêtre qui la déplace, la tourne ou la met à l'échelle.
+    transforme_par: Option<String>,
+}
+
+/// Le rôle d'une étape dans son parent.
+fn role(parent: &str, cle: &str) -> String {
+    match (parent, cle) {
+        ("subtract", "a") => "base",
+        ("subtract", "b") => "retire",
+        ("union", _) => "ajoute",
+        ("intersect", _) => "garde",
+        ("repeat", _) => "motif",
+        _ => cle,
+    }
+    .to_string()
+}
+
+fn transformee(e: &Etape) -> bool {
+    e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3]
+}
+
+/// Les lignes de l'arbre des étapes : depuis la racine, en profondeur, puis celles
+/// que la racine n'atteint pas.
+fn rangees(a: &Arbre) -> Vec<Rangee> {
+    #[allow(clippy::too_many_arguments)]
+    fn visite(a: &Arbre, i: usize, niveau: usize, guides: Vec<bool>, dernier: bool, role_: String, par: Option<String>, vu: &mut [bool], out: &mut Vec<Rangee>) {
+        let deja = std::mem::replace(&mut vu[i], true);
+        let e = &a.etapes[i];
+        let enfants: Vec<(usize, &str)> = if deja { Vec::new() } else { e.renvois.iter().filter_map(|(k, r)| Some((a.etapes.iter().position(|x| &x.id == r)?, k.as_str()))).collect() };
+        out.push(Rangee { i, niveau, guides: guides.clone(), dernier, enfants: !enfants.is_empty(), role: role_, deja, hors: false, transforme_par: par.clone() });
+        let nom = if e.nom.is_empty() { e.id.clone() } else { e.nom.clone() };
+        let par = if transformee(e) { Some(nom) } else { par };
+        let sous: Vec<bool> = if niveau == 0 { Vec::new() } else { guides.iter().copied().chain([!dernier]).collect() };
+        let n = enfants.len();
+        for (k, (j, cle)) in enfants.into_iter().enumerate() {
+            visite(a, j, niveau + 1, sous.clone(), k + 1 == n, role(&e.genre, cle), par.clone(), vu, out);
         }
     }
-    out.extend((0..a.etapes.len()).filter(|i| !vu[*i]).map(|i| (i, None)));
+    let mut vu = vec![false; a.etapes.len()];
+    let mut out = Vec::new();
+    if let Some(r) = a.etapes.iter().position(|e| e.id == a.racine) {
+        visite(a, r, 0, Vec::new(), true, String::new(), None, &mut vu, &mut out);
+    }
+    for i in 0..a.etapes.len() {
+        if !vu[i] {
+            vu[i] = true;
+            out.push(Rangee { i, niveau: 0, guides: Vec::new(), dernier: true, enfants: false, role: String::new(), deja: false, hors: true, transforme_par: None });
+        }
+    }
     out
+}
+
+/// Un nombre à la française, sans zéros inutiles.
+fn fr(x: f64) -> String {
+    court(x).replace('.', ",")
+}
+
+/// Les transformations propres d'une étape, en clair (vide si aucune).
+fn transformations(e: &Etape) -> String {
+    let t = |v: [f32; 3]| v.iter().map(|x| fr(*x as f64)).collect::<Vec<_>>().join(" ");
+    let mut l = Vec::new();
+    if e.translation != [0.0; 3] {
+        l.push(format!("déplacée {}", t(e.translation)));
+    }
+    if e.rotation != [0.0; 3] {
+        l.push(format!("tournée {} (degrés)", t(e.rotation)));
+    }
+    if e.echelle != [1.0; 3] {
+        l.push(format!("échelle {}", t(e.echelle)));
+    }
+    l.join(" · ")
+}
+
+/// Le résumé d'une étape à droite de sa ligne : les dimensions d'une primitive, le
+/// nombre et le pas d'une répétition, le genre d'une opération.
+fn resume_etape(e: &Etape) -> String {
+    let n = |k: &str, d: f64| fr(e.nombres.iter().find(|x| x.0 == k).map_or(d, |x| x.1));
+    match e.genre.as_str() {
+        "cube" => format!("{} × {} × {}", n("x", 1.0), n("y", 1.0), n("z", 1.0)),
+        "roundedBox" => format!("{} × {} × {} · arrondi {}", n("x", 2.0), n("y", 2.0), n("z", 2.0), n("r", 0.2)),
+        "sphere" => format!("r {}", n("r", 0.5)),
+        "cylinder" | "cone" => format!("r {} · h {}", n("r", 0.5), n("h", 1.0)),
+        "repeat" => {
+            let pas: Vec<String> = ["dx", "dy", "dz"].iter().filter(|k| e.nombres.iter().any(|x| x.0 == **k && x.1 != 0.0)).map(|k| format!("{} {}", &k[1..], n(k, 0.0))).collect();
+            if pas.is_empty() { format!("× {}", n("n", 2.0)) } else { format!("× {} · pas {}", n("n", 2.0), pas.join(" ")) }
+        }
+        g => genre_fr(g).to_string(),
+    }
 }
 
 /// Le genre d'une étape, en français.
@@ -190,10 +270,6 @@ fn court(x: f64) -> String {
     let s = format!("{x:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
-}
-
-fn triplet(t: [f32; 3]) -> String {
-    t.iter().map(|x| court(*x as f64)).collect::<Vec<_>>().join(" ")
 }
 
 /// Le nom d'une étape pour l'interface : son nom, sinon son id.
@@ -321,9 +397,9 @@ pub struct Rendu {
     /// intermédiaires qui en ont : (nom, genre, diagnostic).
     pub diagnostic: Option<Diagnostic>,
     pub etapes_en_defaut: Vec<(String, String, Diagnostic)>,
-    /// Pour une copie de travail du modeleur : le diagnostic de chaque étape
-    /// calculée, par id.
-    pub par_etape: Vec<(String, Diagnostic)>,
+    /// Pour une copie de travail du modeleur : ce que l'on sait de chaque étape
+    /// calculée.
+    pub par_etape: Vec<InfoEtape>,
     /// La durée du calcul, en secondes.
     pub duree: f32,
 }
@@ -336,6 +412,18 @@ impl Rendu {
             None => format!("rien à dessiner (calcul de {:.1} s)", self.duree),
         }
     }
+}
+
+/// Ce que le modeleur sait d'une étape calculée.
+#[derive(Debug)]
+pub struct InfoEtape {
+    pub id: String,
+    pub diagnostic: Diagnostic,
+    /// L'étendue de son volume (min, max), dans le repère où son parent la reçoit.
+    pub boite: Option<([f64; 3], [f64; 3])>,
+    /// Pour une union, une soustraction ou une intersection : les plans où les
+    /// faces de ses deux opérandes coïncident.
+    pub communes: Vec<diagnostic::Commune>,
 }
 
 /// Évalue l'arbre CSG d'une brique, dans un fil à part ; `toutes` : diagnostiquer
@@ -353,13 +441,22 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool) -> Arc<Mutex<Option<R
             let mut etapes_en_defaut = Vec::new();
             let mut par_etape = Vec::new();
             if toutes || diag.as_ref().is_some_and(|d| d.anomalies() > 0) {
+                let volume = |id: &str| e.etapes.iter().find(|x| x.0 == id).map(|x| &x.3);
                 for (id, nom, genre, v) in &e.etapes {
                     let d = diagnostic::diagnostiquer(v);
                     if d.anomalies() > 0 {
                         etapes_en_defaut.push((nom.clone(), genre.clone(), d.clone()));
                     }
                     if toutes {
-                        par_etape.push((id.clone(), d));
+                        let mut communes = Vec::new();
+                        let et = arbre.etapes.iter().find(|x| &x.id == id);
+                        if let Some(et) = et.filter(|x| matches!(x.genre.as_str(), "union" | "subtract" | "intersect")) {
+                            let renvoi = |k: &str| et.renvois.iter().find(|r| r.0 == k).and_then(|r| volume(&r.1));
+                            if let (Some(a), Some(b)) = (renvoi("a"), renvoi("b")) {
+                                communes = diagnostic::faces_communes(a, b);
+                            }
+                        }
+                        par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), communes });
                     }
                 }
             }
@@ -625,63 +722,74 @@ impl App {
             },
             None => "Brique : calcul en cours…".into(),
         });
-        let par_etape: HashMap<&str, &Diagnostic> = rendu.map(|r| r.par_etape.iter().map(|(i, d)| (i.as_str(), d)).collect()).unwrap_or_default();
-        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let infos: HashMap<&str, &InfoEtape> = rendu.map(|r| r.par_etape.iter().map(|x| (x.id.as_str(), x)).collect()).unwrap_or_default();
         let mut choix = None;
         let mut hors = false;
-        for (rang, (i, prof)) in ordre_etapes(a).into_iter().enumerate() {
-            let et = &a.etapes[i];
-            if prof.is_none() && !hors {
+        for (rang, g) in rangees(a).into_iter().enumerate() {
+            let et = &a.etapes[g.i];
+            if g.hors && !hors {
                 hors = true;
                 cx.section(&mut b, "HORS DE L'ARBRE");
             }
             let est = e.choisie.as_deref() == Some(et.id.as_str());
-            let nom = if et.nom.is_empty() { et.id.clone() } else { et.nom.clone() };
-            let retrait = "   ".repeat(prof.unwrap_or(0));
-            let racine = if et.id == a.racine { " (racine)" } else { "" };
-            let diag = par_etape.get(et.id.as_str());
-            let defaut = diag.is_some_and(|d| d.anomalies() > 0);
-            let mut info = genre_fr(&et.genre).to_string();
-            if !et.visible {
-                info += ", masquée";
+            let info = infos.get(et.id.as_str());
+            let defaut = info.is_some_and(|x| x.diagnostic.anomalies() > 0);
+            let mut details = Vec::new();
+            if g.deja {
+                details.push(("déjà listée plus haut".to_string(), false));
+            } else {
+                if let Some((lo, hi)) = info.and_then(|x| x.boite) {
+                    details.push(((0..3).map(|k| format!("{} {}…{}", ["x", "y", "z"][k], fr(lo[k]), fr(hi[k]))).collect::<Vec<_>>().join(" · "), false));
+                } else if g.hors {
+                    details.push(("pas calculée".to_string(), false));
+                }
+                let t = transformations(et);
+                if !t.is_empty() {
+                    details.push((t, false));
+                }
+                if let Some(x) = info.filter(|x| !x.communes.is_empty()) {
+                    let l: Vec<String> = x.communes.iter().map(|c| c.texte().replace('.', ",")).collect();
+                    details.push((format!("faces confondues entre a et b : {}", l.join(", ")), true));
+                }
             }
-            if defaut {
-                info += &format!(", {} anomalies", diag.map_or(0, |d| d.anomalies()));
+            if est {
+                let masquee = if et.visible { "" } else { " · masquée dans rBang" };
+                details.push((format!("{} · {}{masquee}", et.id, genre_fr(&et.genre)), false));
+                if !et.nombres.is_empty() {
+                    details.push((et.nombres.iter().map(|(k, x)| format!("{k} = {}", fr(*x))).collect::<Vec<_>>().join(", "), false));
+                }
+                if !et.renvois.is_empty() {
+                    details.push((et.renvois.iter().map(|(k, x)| format!("{k} : {}", nom_etape(a, x))).collect::<Vec<_>>().join(", "), false));
+                }
+                if et.renvois.is_empty() {
+                    details.push(("Primitive centrée sur l'origine.".to_string(), false));
+                }
+                if et.translation != [0.0; 3] && et.rotation != [0.0; 3] {
+                    details.push(("Déplacée, puis tournée autour de l'origine (ordre de rBang) : la rotation déplace aussi.".to_string(), false));
+                }
+                if let Some(p) = &g.transforme_par {
+                    details.push((format!("Un parent la transforme aussi : {p}. La boîte est celle que reçoit son parent."), false));
+                }
+                match (info, g.hors) {
+                    (Some(x), _) => details.push((x.diagnostic.resume(), defaut)),
+                    (None, false) if rendu.is_none() => details.push(("Diagnostic : calcul en cours…".to_string(), false)),
+                    _ => {}
+                }
             }
-            if cx.row_info(&mut b, sub_id(LIGNES_ETAPES, f as usize * 10_000 + rang), &format!("{retrait}{nom}{racine}"), defaut.then_some(rouge), &info, est) {
+            let l = LigneArbre {
+                niveau: g.niveau,
+                guides: g.guides.clone(),
+                dernier: g.dernier,
+                enfants: g.enfants,
+                role: g.role.clone(),
+                nom: if et.nom.is_empty() { et.id.clone() } else { et.nom.clone() },
+                resume: resume_etape(et),
+                defaut,
+                choisie: est,
+                details,
+            };
+            if cx.ligne_arbre(&mut b, sub_id(LIGNES_ETAPES, f as usize * 10_000 + rang), &l) {
                 choix = Some(if est { None } else { Some(et.id.clone()) });
-            }
-            if !est {
-                continue;
-            }
-            let mut l = vec![format!("{} · {}", et.id, genre_fr(&et.genre))];
-            if !et.nombres.is_empty() {
-                l.push(et.nombres.iter().map(|(k, x)| format!("{k} = {}", court(*x))).collect::<Vec<_>>().join(", "));
-            }
-            if !et.renvois.is_empty() {
-                l.push(et.renvois.iter().map(|(k, x)| format!("{k} → {}", nom_etape(a, x))).collect::<Vec<_>>().join(", "));
-            }
-            let mut t = Vec::new();
-            if et.translation != [0.0; 3] {
-                t.push(format!("déplacer {}", triplet(et.translation)));
-            }
-            if et.rotation != [0.0; 3] {
-                t.push(format!("tourner {}", triplet(et.rotation)));
-            }
-            if et.echelle != [1.0; 3] {
-                t.push(format!("échelle {}", triplet(et.echelle)));
-            }
-            if !t.is_empty() {
-                l.push(t.join(" · "));
-            }
-            l.push(match (diag, prof) {
-                (Some(d), _) => d.resume(),
-                (None, None) => "Hors de l'arbre : pas calculée.".into(),
-                (None, _) if rendu.is_none() => "Diagnostic : calcul en cours…".into(),
-                (None, _) => "Pas de volume.".into(),
-            });
-            for x in l {
-                cx.note(&mut b, &x);
             }
         }
         cx.body_end(b, &mut self.scrolls);
@@ -1705,12 +1813,24 @@ impl App {
                 let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
                 let rendu = self.rendus.get(&e.cle());
                 let mut r = format!("{} {} : {} étapes, racine {}\n", e.brique.id, e.brique.nom, a.etapes.len(), a.racine);
-                for (n, (i, prof)) in ordre_etapes(a).into_iter().enumerate() {
-                    let et = &a.etapes[i];
-                    let d = rendu.and_then(|r| r.par_etape.iter().find(|x| x.0 == et.id)).map_or("pas calculée".into(), |x| x.1.resume());
+                for (n, g) in rangees(a).into_iter().enumerate() {
+                    let et = &a.etapes[g.i];
+                    let info = rendu.and_then(|r| r.par_etape.iter().find(|x| x.id == et.id));
+                    let d = info.map_or("pas calculée".into(), |x| x.diagnostic.resume());
                     let choisie = if e.choisie.as_ref() == Some(&et.id) { " *" } else { "" };
-                    let place = prof.map_or("hors de l'arbre".into(), |p| format!("niveau {p}"));
-                    r += &format!("{} {} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, genre_fr(&et.genre));
+                    let place = if g.hors { "hors de l'arbre".to_string() } else { format!("niveau {}", g.niveau) };
+                    let role = if g.role.is_empty() { String::new() } else { format!("{} ", g.role) };
+                    r += &format!("{} {role}{} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, resume_etape(et));
+                    if let Some((lo, hi)) = info.and_then(|x| x.boite) {
+                        r += &format!("    boîte {}\n", (0..3).map(|k| format!("{} {}…{}", ["x", "y", "z"][k], fr(lo[k]), fr(hi[k]))).collect::<Vec<_>>().join(" · "));
+                    }
+                    let t = transformations(et);
+                    if !t.is_empty() {
+                        r += &format!("    {t}\n");
+                    }
+                    if let Some(x) = info.filter(|x| !x.communes.is_empty()) {
+                        r += &format!("    faces confondues entre a et b : {}\n", x.communes.iter().map(|c| c.texte().replace('.', ",")).collect::<Vec<_>>().join(", "));
+                    }
                 }
                 Ok(r)
             })(),
@@ -1724,7 +1844,7 @@ impl App {
                     return Ok("aucune étape choisie".into());
                 }
                 let n: usize = quoi.parse().map_err(|_| format!("etape <n|aucune> : {quoi}"))?;
-                let i = ordre_etapes(a).get(n.wrapping_sub(1)).map(|x| x.0).ok_or(format!("pas d'étape {n}"))?;
+                let i = rangees(a).get(n.wrapping_sub(1)).map(|x| x.i).ok_or(format!("pas d'étape {n}"))?;
                 let et = &a.etapes[i];
                 let r = format!("étape {} {} ({}) choisie", et.id, et.nom, genre_fr(&et.genre));
                 e.choisie = Some(et.id.clone());

@@ -140,6 +140,25 @@ pub struct Cx<'a> {
     pub theme: Theme,
 }
 
+/// Une ligne d'arbre pour `Cx::ligne_arbre`.
+#[derive(Clone, Debug, Default)]
+pub struct LigneArbre {
+    /// La profondeur (0 : la racine).
+    pub niveau: usize,
+    /// Pour chaque ancêtre sous la racine : si son trait continue plus bas.
+    pub guides: Vec<bool>,
+    /// Le dernier enfant de son parent.
+    pub dernier: bool,
+    /// Des enfants listés dessous.
+    pub enfants: bool,
+    pub role: String,
+    pub nom: String,
+    pub resume: String,
+    pub defaut: bool,
+    pub choisie: bool,
+    pub details: Vec<(String, bool)>,
+}
+
 /// Colonne de composants dans une zone défilante.
 pub struct Body {
     pub x: f32,
@@ -621,6 +640,75 @@ impl Cx<'_> {
             let cy = y + (b.y - y) / 2.0;
             self.text_right(b.x + b.w, cy, info, 14.0, c.pale);
         }
+        clicked
+    }
+
+    /// Une ligne d'un arbre (les étapes du modeleur) : les traits de l'arbre, le
+    /// rôle dans le parent (pâle), une pastille si l'étape est en défaut, le nom, à
+    /// droite un résumé s'il tient ; dessous, en retrait, des lignes de détail (en
+    /// rouge celles qui alertent). Renvoie vrai au toucher.
+    pub fn ligne_arbre(&mut self, b: &mut Body, id: Id, l: &LigneArbre) -> bool {
+        let (dp, k, c) = (self.dp, self.theme.texte, self.couleurs());
+        let pas = 18.0 * dp;
+        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let h1 = (34.0 * dp * k).round();
+        let hd = 19.0 * dp * k;
+        let x_nom = b.x + l.niveau as f32 * pas + if l.niveau > 0 { 4.0 * dp } else { 0.0 };
+        let x_det = b.x + (l.niveau as f32 + 1.0) * pas;
+        let px = self.px(13.5);
+        let mut details: Vec<(String, bool)> = Vec::new();
+        for (t, alerte) in &l.details {
+            for x in self.text.wrap(t, px, (b.x + b.w - x_det).max(40.0 * dp)) {
+                details.push((x, *alerte));
+            }
+        }
+        let haut = h1 + details.len() as f32 * hd + if details.is_empty() { 0.0 } else { 6.0 * dp };
+        let r = Rect::new(b.rect.x, b.y, b.rect.w, haut);
+        let clicked = self.ui.click(id, r, Some(b.id));
+        if self.ui.pressed(id) || l.choisie {
+            self.dl.rrect(r.inset(2.0 * dp), self.theme.rayon(h1) * 0.45, c.puce);
+        }
+        // Les traits : ceux des ancêtres qui continuent plus bas, puis le sien
+        let trait_ = 1.4 * dp;
+        let gris = c.pale;
+        let (haut_y, bas_y, mi) = (r.y, r.y + haut, r.y + h1 / 2.0);
+        for (i, continue_) in l.guides.iter().enumerate() {
+            if *continue_ {
+                let gx = b.x + i as f32 * pas + pas / 2.0;
+                self.dl.line([gx, haut_y], [gx, bas_y], trait_, gris);
+            }
+        }
+        if l.niveau > 0 {
+            let gx = b.x + (l.niveau as f32 - 1.0) * pas + pas / 2.0;
+            self.dl.line([gx, haut_y], [gx, if l.dernier { mi } else { bas_y }], trait_, gris);
+            self.dl.line([gx, mi], [x_nom - 3.0 * dp, mi], trait_, gris);
+        }
+        if l.enfants {
+            let gx = b.x + l.niveau as f32 * pas + pas / 2.0;
+            self.dl.line([gx, mi + 10.0 * dp * k], [gx, bas_y], trait_, gris);
+        }
+        // Le rôle, la pastille, le nom ; le résumé à droite s'il tient
+        let mut x = x_nom;
+        if !l.role.is_empty() {
+            self.label(x, mi, &l.role, 13.5, if l.choisie { c.accent } else { c.pale });
+            x += self.measure(&l.role, 13.5) + 6.0 * dp;
+        }
+        if l.defaut {
+            let s = 9.0 * dp;
+            self.dl.rrect(Rect::new(x, mi - s / 2.0, s, s), s / 2.0, rouge);
+            x += s + 6.0 * dp;
+        }
+        self.label(x, mi, &l.nom, 16.0, if l.choisie { c.accent } else { c.texte });
+        x += self.measure(&l.nom, 16.0);
+        if !l.resume.is_empty() && x + 12.0 * dp + self.measure(&l.resume, 14.0) <= b.x + b.w {
+            self.text_right(b.x + b.w, mi, &l.resume, 14.0, c.pale);
+        }
+        let mut y = r.y + h1;
+        for (t, alerte) in details {
+            self.label(x_det, y + hd / 2.0 - 2.0 * dp, &t, 13.5, if alerte { rouge } else { c.pale });
+            y += hd;
+        }
+        b.y += haut;
         clicked
     }
 

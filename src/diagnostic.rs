@@ -211,6 +211,97 @@ pub fn diagnostiquer(v: &Volume) -> Diagnostic {
     d
 }
 
+/// La boîte d'un volume : (min, max) sur chaque axe.
+pub fn boite(v: &Volume) -> Option<([f64; 3], [f64; 3])> {
+    let (ps, _) = booleens::triangles(v);
+    let mut b: Option<([f64; 3], [f64; 3])> = None;
+    for p in ps {
+        let (lo, hi) = b.get_or_insert((p, p));
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    b
+}
+
+/// Un plan où une face de `a` et une face de `b` coïncident sur une aire non nulle :
+/// sa normale (orientée vers les coordonnées positives), sa distance à l'origine, et
+/// si les deux faces regardent du même côté.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commune {
+    pub normale: [f64; 3],
+    pub distance: f64,
+    pub meme_sens: bool,
+}
+
+impl Commune {
+    /// En clair : « z = 0.5 (même sens) », ou le plan par sa normale.
+    pub fn texte(&self) -> String {
+        let court = |x: f64| {
+            let s = format!("{x:.3}");
+            let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+            if s == "-0" { "0".to_string() } else { s }
+        };
+        let sens = if self.meme_sens { "même sens" } else { "face à face" };
+        let n = self.normale;
+        match (0..3).find(|&i| n[i].abs() > 0.999999) {
+            Some(i) => format!("{} = {} ({sens})", ["x", "y", "z"][i], court(self.distance * n[i].signum())),
+            None => format!("plan de normale {} {} {} à {} ({sens})", court(n[0]), court(n[1]), court(n[2]), court(self.distance)),
+        }
+    }
+}
+
+/// Les plans où les faces des deux opérandes d'une opération coïncident : là où le
+/// calcul doit trancher entre deux surfaces confondues.
+pub fn faces_communes(a: &Volume, b: &Volume) -> Vec<Commune> {
+    let plans = |v: &Volume| -> (Vec<[f64; 3]>, Vec<([usize; 3], [f64; 3], f64)>) {
+        let (ps, tris) = booleens::triangles(v);
+        let mut out = Vec::new();
+        for t in tris {
+            let [p, q, r] = t.map(|i| ps[i]);
+            let n = cross(sub(q, p), sub(r, p));
+            let l = dot(n, n).sqrt();
+            if l >= 1e-12 {
+                let n = n.map(|x| x / l);
+                out.push((t, n, dot(n, p)));
+            }
+        }
+        (ps, out)
+    };
+    let ((pa, ta), (pb, tb)) = (plans(a), plans(b));
+    let mut out: Vec<Commune> = Vec::new();
+    for (ti, ni, di) in &ta {
+        let e = if ni[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let u = cross(*ni, e);
+        let u = u.map(|x| x / dot(u, u).sqrt());
+        let w = cross(*ni, u);
+        let plat = |ps: &[[f64; 3]], t: &[usize; 3]| t.map(|k| [dot(ps[k], u), dot(ps[k], w)]);
+        for (tj, nj, dj) in &tb {
+            let c = dot(*ni, *nj);
+            let (meme, ecart) = if c > 0.999999 {
+                (true, (di - dj).abs())
+            } else if c < -0.999999 {
+                (false, (di + dj).abs())
+            } else {
+                continue;
+            };
+            if ecart > CONFONDUS || !recouvrement(&plat(&pa, ti), &plat(&pb, tj)) {
+                continue;
+            }
+            // La normale orientée vers les coordonnées positives, pour regrouper
+            let k = (0..3).max_by(|&x, &y| ni[x].abs().total_cmp(&ni[y].abs())).unwrap_or(0);
+            let s = if ni[k] < 0.0 { -1.0 } else { 1.0 };
+            let (n, d) = (ni.map(|x| x * s), di * s);
+            let deja = out.iter().any(|c| c.meme_sens == meme && (c.distance - d).abs() <= CONFONDUS && dot(c.normale, n) > 0.999999);
+            if !deja {
+                out.push(Commune { normale: n, distance: d, meme_sens: meme });
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
