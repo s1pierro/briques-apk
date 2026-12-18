@@ -39,7 +39,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -66,6 +66,7 @@ const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
+const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
 const IMPORTER: Id = id("importer-construction");
 const LIGNES: Id = id("lignes-catalogue");
@@ -82,6 +83,46 @@ pub struct Vue3d {
     pub mvp: Mat4,
     pub objets: Vec<(Arc<Maillage>, Mat4)>,
     pub cube: bool,
+    pub eclairage: Eclairage,
+    /// La place de l'œil, pour les reflets.
+    pub oeil: [f32; 3],
+}
+
+/// L'éclairage d'une cellule, dans l'ordre des positions de son interrupteur.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Eclairage {
+    /// Ombrage doux : ciel et sol, sans reflet.
+    Doux,
+    #[default]
+    Standard,
+    /// Façon studio : lumière qui suit l'œil, reflets de plastique.
+    Brillant,
+}
+
+impl Eclairage {
+    const TOUS: [Eclairage; 3] = [Eclairage::Doux, Eclairage::Standard, Eclairage::Brillant];
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Eclairage::Doux => "doux",
+            Eclairage::Standard => "standard",
+            Eclairage::Brillant => "brillant",
+        }
+    }
+
+    fn de(nom: &str) -> Option<Eclairage> {
+        Self::TOUS.into_iter().find(|e| e.nom() == nom)
+    }
+
+    /// La position de l'interrupteur : 0 à gauche, 2 à droite.
+    fn position(self) -> u8 {
+        self as u8
+    }
+
+    /// La position suivante, de gauche à droite puis retour à gauche.
+    fn suivant(self) -> Eclairage {
+        Self::TOUS[(self as usize + 1) % 3]
+    }
 }
 
 /// La place d'une brique posée : la rotation du quaternion (x, y, z, w), puis la
@@ -158,6 +199,8 @@ struct Cellule {
     verse: usize,
     cam: Camera,
     cadree: Option<String>,
+    /// L'éclairage, choisi par l'interrupteur de la cellule.
+    eclairage: Eclairage,
 }
 
 /// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
@@ -301,7 +344,7 @@ impl App {
             onglet_catalogue: 0,
             surface: Surface::new(0),
             verses: vec![Verse::vide("Verse 1".into())],
-            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None })]),
+            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard })]),
             active: 1,
             rendus: HashMap::new(),
             detail: None,
@@ -453,7 +496,7 @@ impl App {
             match ch {
                 Changement::Partagee { de, nouvelle } => {
                     // Les deux moitiés, plus étroites, se recadrent
-                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None });
+                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard });
                     self.cellules.insert(nouvelle, Cellule { cadree: None, ..c });
                     if let Some(c) = self.cellules.get_mut(&de) {
                         c.cadree = None;
@@ -643,13 +686,24 @@ impl App {
                 c.target[i] += -g.pan.0 * k * right[i] + g.pan.1 * k * up[i];
             }
         }
-        // Recadrer : une icône discrète dans le coin haut droit de chaque cellule
+        // Recadrer, et à sa gauche l'interrupteur de l'éclairage : des icônes
+        // discrètes dans le coin haut droit de chaque cellule
         let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
         for p in &placees {
             let c = p.contenu;
-            if c.h > 2.0 * h && c.w > 2.0 * h && cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
+            if c.h <= 2.0 * h || c.w <= 3.0 * h {
+                continue;
+            }
+            if cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
                 self.active = p.id;
                 self.cadrer(p.id);
+            }
+            let e = self.cellules.get(&p.id).map_or(Eclairage::Standard, |x| x.eclairage);
+            if cx.icone_discrete(sub_id(ECLAIRAGE, p.id as usize), Rect::new(c.right() - 2.0 * h - m, c.y + m, h, h), Icon::Interrupteur(e.position())) {
+                self.active = p.id;
+                if let Some(x) = self.cellules.get_mut(&p.id) {
+                    x.eclairage = e.suivant();
+                }
             }
         }
         // Le menu ouvert d'une barre, par-dessus les cellules
@@ -696,6 +750,9 @@ impl App {
             if let Some(b) = &c.cadree {
                 s += &format!("cadree = {b}\n");
             }
+            if c.eclairage != Eclairage::Standard {
+                s += &format!("eclairage = {}\n", c.eclairage.nom());
+            }
         }
         s
     }
@@ -714,7 +771,7 @@ impl App {
         let mut verses: std::collections::BTreeMap<usize, Verse> = Default::default();
         // Chaque cellule, avec le numéro de son verse dans le fichier
         let mut cellules: HashMap<CelluleId, (usize, Cellule)> = HashMap::new();
-        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None });
+        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard });
         let mut section = Section::Aucune;
         for l in texte.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(t) = l.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
@@ -749,6 +806,7 @@ impl App {
                         cellules.entry(*f).or_insert_with(neuve).1.cam = Camera { yaw, pitch: pitch.clamp(-1.5, 1.5), dist: dist.clamp(DIST.0, DIST.1), target: [x, y, z] };
                     }
                 }
+                (Section::Cellule(f), "eclairage") => cellules.entry(*f).or_insert_with(neuve).1.eclairage = Eclairage::de(v).unwrap_or_default(),
                 (Section::Cellule(f), "cadree") => cellules.entry(*f).or_insert_with(neuve).1.cadree = Some(v.to_string()).filter(|b| !b.is_empty()),
                 _ => {}
             }
@@ -1166,7 +1224,9 @@ impl App {
                 _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
             };
             let active = if f == self.active { " (active)" } else { "" };
-            r += &format!("cellule {f}{active} : {}, {}, {brique}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
+            let e = self.cellules.get(&f).map_or(Eclairage::Standard, |c| c.eclairage);
+            let e = if e == Eclairage::Standard { String::new() } else { format!(", éclairage {}", e.nom()) };
+            r += &format!("cellule {f}{active} : {}, {}, {brique}{e}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
         }
         r += &format!("verses : {}\n", self.verses.iter().map(|v| v.nom.as_str()).collect::<Vec<_>>().join(", "));
         if let Some(c) = self.cellules.get(&self.active).map(|c| c.cam) {
@@ -1235,6 +1295,14 @@ impl App {
                 }
                 self.suivre_surface();
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
+            }
+            "eclairage" => {
+                let Some(c) = self.cellules.get_mut(&self.active) else { return Some(Err("pas de cellule active".into())) };
+                if let Some(x) = m.get(1) {
+                    let Some(e) = Eclairage::de(x) else { return Some(Err(format!("éclairage {x} inconnu : doux, standard ou brillant"))) };
+                    c.eclairage = e;
+                }
+                Ok(format!("cellule {} : éclairage {}", self.active, c.eclairage.nom()))
             }
             "menu" => {
                 match m.get(1).map(|s| s.as_str()) {
@@ -1335,7 +1403,7 @@ impl App {
             // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
             let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
             let Some(v) = self.verses.get(cel.verse) else { continue };
-            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v), cube: v.contenu().is_none() });
+            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;
         Scene {

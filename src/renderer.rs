@@ -1,7 +1,7 @@
 //! Tout OpenGL est ici : la 3D dans chaque vue de l'espace de travail, puis
 //! l'interface par-dessus, sur tout l'écran.
 
-use crate::app::Scene;
+use crate::app::{Eclairage, Scene};
 use crate::draw::{DrawList, Rect, Vertex};
 use crate::gles::GlApi;
 use crate::text::{Text, ATLAS};
@@ -75,26 +75,52 @@ layout(location=2) in vec3 a_tint;
 layout(location=3) in vec2 a_uv;
 uniform mat4 u_mvp;
 uniform mat4 u_model;
-out vec3 v_normal; out vec3 v_tint; out vec2 v_uv;
+out vec3 v_normal; out vec3 v_tint; out vec2 v_uv; out vec3 v_pos;
 void main() {
   // La place de l'objet n'a que rotation et translation : les normales tournent avec
   v_normal = mat3(u_model) * a_normal; v_tint = a_tint; v_uv = a_uv;
-  gl_Position = u_mvp * u_model * vec4(a_pos, 1.0);
+  vec4 p = u_model * vec4(a_pos, 1.0);
+  v_pos = p.xyz;
+  gl_Position = u_mvp * p;
 }";
 
 const CUBE_FS: &str = "#version 300 es
 precision highp float;
-in vec3 v_normal; in vec3 v_tint; in vec2 v_uv;
+in vec3 v_normal; in vec3 v_tint; in vec2 v_uv; in vec3 v_pos;
 uniform vec3 u_color;
 uniform float u_mix;
+// 0 : standard, 1 : doux, 2 : brillant
+uniform float u_eclairage;
+uniform vec3 u_oeil;
 out vec4 o_color;
 void main() {
   vec3 base = mix(u_color, v_tint, u_mix);
   vec3 n = normalize(v_normal);
-  float light = 0.55 + 0.45 * max(dot(n, normalize(vec3(0.4, 0.8, 0.5))), 0.0);
   vec2 e = min(v_uv, 1.0 - v_uv);
-  float edge = smoothstep(0.0, 0.035, min(e.x, e.y));
-  o_color = vec4(base * light * mix(0.72, 1.0, edge), 1.0);
+  float bord = mix(0.72, 1.0, smoothstep(0.0, 0.035, min(e.x, e.y)));
+  float dir = max(dot(n, normalize(vec3(0.4, 0.8, 0.5))), 0.0);
+  vec3 c;
+  if (u_eclairage < 0.5) {
+    c = base * (0.55 + 0.45 * dir);
+  } else if (u_eclairage < 1.5) {
+    // Ombrage doux : la lumière du ciel au-dessus, celle du sol en dessous, un
+    // soupçon de direction, sans reflet
+    c = base * mix(0.62, 1.0, 0.5 + 0.5 * n.y) * (0.92 + 0.08 * dir);
+  } else {
+    // Brillant, façon studio : une lumière principale qui suit l'œil (un peu
+    // au-dessus), l'ambiance du ciel et du sol, un reflet de plastique et un
+    // liseré à contre-jour
+    vec3 v = normalize(u_oeil - v_pos);
+    vec3 l = normalize(v + vec3(0.0, 0.6, 0.0));
+    float diffuse = max(dot(n, l), 0.0);
+    // Sans dépasser le blanc : ambiance et lumière plafonnent à 0,95 ; le reflet,
+    // étroit, ne couvre plus toute une face plane tournée vers l'œil
+    float ambiance = mix(0.20, 0.35, 0.5 + 0.5 * n.y);
+    float reflet = pow(max(dot(n, normalize(l + v)), 0.0), 140.0) * 0.35;
+    float lisere = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.25;
+    c = base * (ambiance + 0.60 * diffuse) + vec3(reflet + lisere);
+  }
+  o_color = vec4(c * bord, 1.0);
 }";
 
 fn cube_mesh() -> Vec<f32> {
@@ -132,6 +158,8 @@ pub struct Renderer {
     u_mvp: i32,
     u_color: i32,
     u_mix: i32,
+    u_eclairage: i32,
+    u_oeil: i32,
     u_model: i32,
     cube_vao: u32,
     /// Les maillages des briques affichées : un tampon par maillage, réutilisé quand
@@ -193,6 +221,7 @@ impl Renderer {
             let u_size = loc(ui_program, "u_size");
             let (u_mvp, u_color, u_mix) = (loc(cube_program, "u_mvp"), loc(cube_program, "u_color"), loc(cube_program, "u_mix"));
             let u_model = loc(cube_program, "u_model");
+            let (u_eclairage, u_oeil) = (loc(cube_program, "u_eclairage"), loc(cube_program, "u_oeil"));
 
             let (mut ui_vao, mut ui_vbo) = (0, 0);
             (gl.glGenVertexArrays)(1, &mut ui_vao);
@@ -234,7 +263,7 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_eclairage, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
     }
 
@@ -315,6 +344,13 @@ impl Renderer {
                 // Chaque vue a sa propre profondeur
                 (gl.glClear)(DEPTH_BIT);
                 (gl.glUniformMatrix4fv)(self.u_mvp, 1, 0, v.mvp.as_ptr());
+                let eclairage = match v.eclairage {
+                    Eclairage::Standard => 0.0,
+                    Eclairage::Doux => 1.0,
+                    Eclairage::Brillant => 2.0,
+                };
+                (gl.glUniform1f)(self.u_eclairage, eclairage);
+                (gl.glUniform3f)(self.u_oeil, v.oeil[0], v.oeil[1], v.oeil[2]);
                 // Ce que montre la vue : ses objets, chacun à sa place (leurs maillages
                 // chargés à la demande, leurs sommets portent leur couleur), sinon le
                 // cube de démonstration

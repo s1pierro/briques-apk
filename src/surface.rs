@@ -122,7 +122,8 @@ pub struct Surface {
     menu_defile: (Option<(CelluleId, Menu)>, f32),
     /// Dans le menu de l'étiquette, le choix qui attend sa confirmation, et ce
     /// qu'il supprimerait.
-    confirmer: Option<(Choix, String)>,
+    /// (`None` : fermer la cellule.)
+    confirmer: Option<(Option<Choix>, String)>,
     rect: Rect,
     placees: Vec<Placee>,
     changements: Vec<Changement>,
@@ -553,7 +554,7 @@ impl Surface {
     ///
     /// `liste` : le nom de chaque verse, et s'il peut être supprimé (corbeille en
     /// bout de ligne). `perte(f)` : le verse que la cellule `f` ferait disparaître
-    /// en le quittant, s'il faut le confirmer.
+    /// en le quittant ou en se fermant, s'il faut le confirmer.
     pub fn dessus(&mut self, cx: &mut Cx, modes: &[(&str, Icon)], liste: &[(String, bool)], actuel: &dyn Fn(CelluleId) -> Option<usize>, perte: &dyn Fn(CelluleId) -> Option<String>) -> Option<(CelluleId, Choix)> {
         let Some((p, quoi)) = self.menu.and_then(|(f, q)| self.placees.iter().find(|p| p.id == f).map(|p| (*p, q))) else {
             self.menu = None;
@@ -566,6 +567,28 @@ impl Surface {
             self.menu = None;
             self.confirmer = None;
             return None;
+        }
+        // La confirmation d'une suppression : la question, puis Supprimer / Annuler
+        if let Some((attente, texte)) = self.confirmer.clone() {
+            let fixes = [Some(("Supprimer", Icon::Corbeille)), Some(("Annuler", Icon::Close))];
+            return match self.menu_liste(cx, &p, quoi == Menu::Etiquette, &[(texte, None)], &[], None, &fixes) {
+                Some(Clic::Action(0)) => {
+                    self.menu = None;
+                    self.confirmer = None;
+                    match attente {
+                        Some(choix) => Some((p.id, choix)),
+                        None => {
+                            self.fermer(p.id);
+                            None
+                        }
+                    }
+                }
+                Some(Clic::Action(_)) => {
+                    self.confirmer = None;
+                    None
+                }
+                _ => None,
+            };
         }
         match quoi {
             Menu::Mode => {
@@ -586,30 +609,19 @@ impl Surface {
                         self.partager(p.id, sens);
                     }
                     Some(Clic::Action(_)) => {
-                        self.menu = None;
-                        self.fermer(p.id);
+                        // Fermer la dernière cellule d'un verse le supprime
+                        if let Some(nom) = perte(p.id) {
+                            self.confirmer = Some((None, format!("Fermer et supprimer « {nom} » ?")));
+                        } else {
+                            self.menu = None;
+                            self.fermer(p.id);
+                        }
                     }
                     _ => {}
                 }
                 None
             }
             Menu::Etiquette => {
-                // La confirmation d'une suppression : la question, puis Supprimer / Annuler
-                if let Some((choix, texte)) = self.confirmer.clone() {
-                    let fixes = [Some(("Supprimer", Icon::Corbeille)), Some(("Annuler", Icon::Close))];
-                    return match self.menu_liste(cx, &p, true, &[(texte, None)], &[], None, &fixes) {
-                        Some(Clic::Action(0)) => {
-                            self.menu = None;
-                            self.confirmer = None;
-                            Some((p.id, choix))
-                        }
-                        Some(Clic::Action(_)) => {
-                            self.confirmer = None;
-                            None
-                        }
-                        _ => None,
-                    };
-                }
                 let elements: Vec<(String, Option<Icon>)> = liste.iter().map(|(n, _)| (n.clone(), None)).collect();
                 let corbeilles: Vec<bool> = liste.iter().map(|x| x.1).collect();
                 let ici = actuel(p.id);
@@ -622,14 +634,14 @@ impl Surface {
                     Some(Clic::Action(_)) => Choix::Nouveau,
                     Some(Clic::Corbeille(i)) => {
                         let nom = liste.get(i).map_or(String::new(), |x| x.0.clone());
-                        self.confirmer = Some((Choix::Supprimer(i), format!("Supprimer « {nom} » ?")));
+                        self.confirmer = Some((Some(Choix::Supprimer(i)), format!("Supprimer « {nom} » ?")));
                         return None;
                     }
                     _ => return None,
                 };
                 // Quitter un verse que nulle autre cellule ne montre le supprime
                 if let Some(nom) = perte(p.id) {
-                    self.confirmer = Some((choix, format!("Quitter et supprimer « {nom} » ?")));
+                    self.confirmer = Some((Some(choix), format!("Quitter et supprimer « {nom} » ?")));
                     return None;
                 }
                 self.menu = None;

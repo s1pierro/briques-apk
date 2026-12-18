@@ -120,6 +120,9 @@ pub enum Icon {
     Cadrer,
     /// Une corbeille : supprimer.
     Corbeille,
+    /// Un interrupteur à trois positions : bouton à gauche (0), au milieu (1), à
+    /// droite (2).
+    Interrupteur(u8),
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -339,6 +342,15 @@ impl Cx<'_> {
                 }
             }
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
+            Icon::Interrupteur(position) => {
+                self.trace_svg(S1P_INTERRUPTEUR, r, t, color);
+                let bouton = match position {
+                    0 => S1P_BOUTON_GAUCHE,
+                    1 => S1P_BOUTON_MILIEU,
+                    _ => S1P_BOUTON_DROITE,
+                };
+                self.trace_svg(bouton, r, t, color);
+            }
             Icon::Plus => {
                 self.dl.line(p(-8.0, 0.0), p(8.0, 0.0), t, color);
                 self.dl.line(p(0.0, -8.0), p(0.0, 8.0), t, color);
@@ -684,3 +696,10 @@ impl Cx<'_> {
 
 /// Le tracé de la corbeille (dev-rust/icons/s1p--corbeille.svg, dans le style d'iconoir).
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
+
+/// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :
+/// le corps, et le bouton à gauche, au milieu ou à droite.
+const S1P_INTERRUPTEUR: &str = "M7 7H17C19.7614 7 22 9.23858 22 12C22 14.7614 19.7614 17 17 17H7C4.23858 17 2 14.7614 2 12C2 9.23858 4.23858 7 7 7Z";
+const S1P_BOUTON_GAUCHE: &str = "M7 15C8.65685 15 10 13.6569 10 12C10 10.3431 8.65685 9 7 9C5.34315 9 4 10.3431 4 12C4 13.6569 5.34315 15 7 15Z";
+const S1P_BOUTON_MILIEU: &str = "M12 15C13.6569 15 15 13.6569 15 12C15 10.3431 13.6569 9 12 9C10.3431 9 9 10.3431 9 12C9 13.6569 10.3431 15 12 15Z";
+const S1P_BOUTON_DROITE: &str = "M17 15C18.6569 15 20 13.6569 20 12C20 10.3431 18.6569 9 17 9C15.3431 9 14 10.3431 14 12C14 13.6569 15.3431 15 17 15Z";
