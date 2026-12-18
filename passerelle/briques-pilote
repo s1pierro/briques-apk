@@ -1,0 +1,22 @@
+#!/bin/bash
+# briques-pilote — envoie une commande à Briques par le bus d'Android (récepteur Pilote),
+# depuis Debian (passerelle termux-run).
+# Usage : briques-pilote ping | etat | capture [nom] | toucher x y [ms] | glisser x1 y1 x2 y2 [ms]
+#         | panneau interface [oui|non] | vue3d [lacet tangage distance x y z] | recadrer
+# Rend la réponse de l'application (première ligne ok/erreur), code 0 si ok.
+# Pour une application tirée du modèle : changer PAQUET et JETON.
+PAQUET=fr.s1pierro.briques
+JETON=/sdcard/Briques/pilote/jeton
+J=$(cat "$JETON" 2>/dev/null) || { echo "erreur"; echo "pas de jeton : armer le pilotage dans l'application"; exit 2; }
+# /system/bin/am et --user 0 : le am de Termux ne répond pas sous proot, et sans
+# --user 0 Android refuse (SecurityException user -2)
+OUT=$(termux-run /system/bin/am broadcast --user 0 -n "$PAQUET/.Pilote" -a "$PAQUET.PILOTE" --es jeton "$J" --es cmd "$*" 2>&1)
+python3 -I - "$OUT" <<'PY'
+import sys,re
+o=sys.argv[1]
+m=re.search(r'Broadcast completed: result=(-?\d+)(?:, data="(.*)")?',o,re.S)
+if not m: print("erreur\nréponse illisible :\n"+o); sys.exit(3)
+d=m.group(2) or ""
+if d.endswith('"'): d=d[:-1]
+print(d); sys.exit(0 if m.group(1)=="0" else 1)
+PY

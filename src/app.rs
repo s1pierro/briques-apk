@@ -1,0 +1,523 @@
+//! L'application : l'espace de travail (une vue 3D), les panneaux latéraux et, en bas
+//! de l'écran, la barre de l'application avec ses pastilles, l'heure et la batterie.
+//!
+//! Pour ajouter un panneau : une entrée dans `Panneau` et dans `PANNEAUX` (son côté,
+//! son icône), puis son contenu dans `App::contenu_panneau`. La barre lui donne sa
+//! pastille, la coque (`shell`) l'ouvre, le referme et partage l'écran.
+
+use crate::clavier::{self, Clavier, Disposition, Edition};
+use crate::draw::{Color, Rect};
+use crate::math::{self, Mat4};
+use crate::reglages::Reglages;
+use crate::shell::{Layout, Shell, Side};
+use crate::ui::{id, sub_id, Id};
+use crate::widgets::{Cx, Icon, Scrolls, Theme, ACCENTS};
+use std::path::PathBuf;
+
+/// Les panneaux de l'application.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Panneau {
+    /// Les réglages de l'interface : apparence, clavier, fichiers.
+    Interface,
+}
+
+/// Les commandes du pilote propres à l'application (voir `App::piloter`).
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer";
+
+/// Chaque panneau : son côté, l'icône de sa pastille, son titre.
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 1] = [(Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+
+const BARRE: Id = id("barre-application");
+const PASTILLES: Id = id("pastilles");
+const ESSAI: Id = id("essai-clavier");
+const RECADRER: Id = id("recadrer");
+
+/// La couleur du cube de démonstration.
+const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
+
+/// Une vue 3D : son rectangle à l'écran et sa matrice.
+#[derive(Clone, Copy)]
+pub struct Vue3d {
+    pub rect: Rect,
+    pub mvp: Mat4,
+}
+
+/// Ce que le moteur de rendu doit dessiner sous l'interface.
+#[derive(Clone)]
+pub struct Scene {
+    pub workspace: Rect,
+    pub vues: Vec<Vue3d>,
+    /// Le fond de l'écran, que la 3D laisse voir.
+    pub fond: Color,
+    pub color: [f32; 3],
+    pub tint: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Camera {
+    yaw: f32,
+    pitch: f32,
+    dist: f32,
+    target: [f32; 3],
+}
+
+const HOME: Camera = Camera { yaw: 0.65, pitch: 0.45, dist: 6.0, target: [0.0, 0.0, 0.0] };
+const FOV: f32 = 45.0;
+
+pub struct App {
+    pub shell: Shell,
+    /// Le panneau montré de chaque côté : [début, fin]. Il reste affiché pendant que
+    /// son côté se referme.
+    contenus: [Option<Panneau>; 2],
+    /// L'apparence de l'interface.
+    pub theme: Theme,
+    /// Le clavier virtuel, et le champ d'essai du panneau Interface.
+    pub clavier: Clavier,
+    essai: Edition,
+    onglet_interface: usize,
+    /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
+    pub acces: bool,
+    pub racine: Option<PathBuf>,
+    /// Où les réglages sont enregistrés, et leur dossier (celui du pilote aussi).
+    pub fichier_reglages: Option<String>,
+    pub dossier: Option<PathBuf>,
+    /// Le pilotage garde son armement d'un lancement à l'autre ; il était armé.
+    pub pilote_memorise: bool,
+    pub pilote_arme: bool,
+    /// L'heure (heures, minutes) et la batterie (niveau, en charge), données par le
+    /// système ; rien hors d'Android.
+    pub heure: Option<(u8, u8)>,
+    pub batterie: Option<(u8, bool)>,
+    cam: Camera,
+    scrolls: Scrolls,
+}
+
+fn cote(s: Side) -> usize {
+    if s == Side::Start {
+        0
+    } else {
+        1
+    }
+}
+
+impl App {
+    pub fn new(dp: f32) -> App {
+        App {
+            shell: Shell::new(dp),
+            contenus: [None; 2],
+            theme: Theme::default(),
+            clavier: Clavier::default(),
+            essai: Edition::default(),
+            onglet_interface: 0,
+            acces: false,
+            racine: None,
+            fichier_reglages: None,
+            dossier: None,
+            pilote_memorise: false,
+            pilote_arme: false,
+            heure: None,
+            batterie: None,
+            cam: HOME,
+            scrolls: Scrolls::new(),
+        }
+    }
+
+    /// Vrai s'il faut redessiner sans attendre un événement.
+    pub fn animating(&self) -> bool {
+        self.shell.animating() || self.clavier.anime()
+    }
+
+    /// Les réglages de l'interface à enregistrer.
+    pub fn reglages(&self) -> Reglages {
+        Reglages {
+            theme: self.theme,
+            clavier: self.clavier.reglages,
+            pilote_memorise: self.pilote_memorise,
+            pilote_arme: self.pilote_memorise && crate::pilote::arme(),
+        }
+    }
+
+    /// Applique des réglages relus.
+    pub fn appliquer(&mut self, r: Reglages) {
+        self.theme = r.theme;
+        self.clavier.reglages = r.clavier;
+        self.pilote_memorise = r.pilote_memorise;
+        self.pilote_arme = r.pilote_arme;
+    }
+
+    fn panel(&self, s: Side) -> &crate::shell::Panel {
+        if s == Side::Start {
+            &self.shell.start
+        } else {
+            &self.shell.end
+        }
+    }
+
+    /// Le panneau `p` est-il ouvert ?
+    pub fn ouvert(&self, p: Panneau) -> bool {
+        PANNEAUX.iter().find(|e| e.0 == p).is_some_and(|e| self.contenus[cote(e.1)] == Some(p) && self.panel(e.1).open)
+    }
+
+    /// Une pastille ouvre son panneau, ou referme son côté s'il le montre déjà.
+    pub fn basculer(&mut self, p: Panneau) {
+        let Some(&(_, side, _, _)) = PANNEAUX.iter().find(|e| e.0 == p) else { return };
+        let ouvert = self.ouvert(p);
+        self.contenus[cote(side)] = Some(p);
+        let panel = if side == Side::Start { &mut self.shell.start } else { &mut self.shell.end };
+        panel.open = !ouvert;
+    }
+
+    fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
+        for f in self.clavier.saisir(cx, zone, dt) {
+            // Entrée referme le clavier
+            if self.clavier.cible == Some(ESSAI) && self.essai.appliquer(f) {
+                self.clavier.fermer();
+            }
+        }
+    }
+
+    pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
+        cx.theme = self.theme;
+        // La barre de l'application, tout en bas
+        let hb = cx.commande().min(screen.h / 4.0);
+        let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
+        let screen = Rect::new(screen.x, screen.y, screen.w, screen.h - hb);
+        // Le clavier ouvert prend le bas de l'écran, ou flotte par-dessus ; ses frappes
+        // vont au champ qui a le focus
+        let (screen, zone_clavier) = self.clavier.reserver(cx, screen);
+        let flottant = self.clavier.reglages.flottant;
+        if !flottant {
+            self.frappes(cx, zone_clavier, dt);
+        }
+        let l = self.shell.layout(screen, dt);
+        self.espace(cx, l.workspace);
+        self.barre(cx, barre);
+        for side in [Side::Start, Side::End] {
+            self.panneau(cx, &l, side);
+        }
+        self.poignees(cx, &l, screen);
+        // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
+        if flottant {
+            self.frappes(cx, zone_clavier, dt);
+        }
+        self.clavier.dessiner(cx);
+        let mut scene = self.scene(l.workspace);
+        scene.fond = cx.couleurs().fond;
+        scene
+    }
+
+    /// L'espace de travail : la vue 3D, que les gestes pilotent, et la pilule Recadrer.
+    fn espace(&mut self, cx: &mut Cx, r: Rect) {
+        let g = cx.ui.take_gesture();
+        if g.at.is_some_and(|(x, y)| r.contains(x, y)) {
+            let c = &mut self.cam;
+            c.yaw -= g.orbit.0 * 0.008;
+            c.pitch = (c.pitch + g.orbit.1 * 0.008).clamp(-1.5, 1.5);
+            c.dist = (c.dist / g.zoom).clamp(1.8, 24.0);
+            // Déplacement à l'échelle de l'image : le cube suit les doigts
+            let k = 2.0 * c.dist * (FOV.to_radians() / 2.0).tan() / r.h.max(1.0);
+            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
+            let (right, up) = ([cy, 0.0, -sy], [-sy * sp, cp, -cy * sp]);
+            for i in 0..3 {
+                c.target[i] += -g.pan.0 * k * right[i] + g.pan.1 * k * up[i];
+            }
+        }
+        let (h, m) = (cx.commande(), cx.coin());
+        let w = cx.pill_width("Recadrer");
+        if r.h > 3.0 * h && r.w > w + 2.0 * m && cx.pill(RECADRER, r.cx() - w / 2.0, r.bottom() - h - m, "Recadrer", false) {
+            self.cam = HOME;
+        }
+    }
+
+    /// La barre de l'application : une pastille aplatie par panneau à gauche, l'heure
+    /// et la batterie à droite.
+    fn barre(&mut self, cx: &mut Cx, r: Rect) {
+        if r.h < 1.0 {
+            return;
+        }
+        let (d, col) = (cx.dp, cx.couleurs());
+        cx.ui.region_add(BARRE, r, crate::ui::Sense::Sink);
+        cx.dl.rrect(r, 0.0, col.surface);
+        cx.dl.rrect(Rect::new(r.x, r.y, r.w, d.max(1.0)), 0.0, col.ligne);
+        for (i, &(p, _, icone, _)) in PANNEAUX.iter().enumerate() {
+            let case = Rect::new(r.x + i as f32 * r.h, r.y, r.h, r.h);
+            if cx.pastille_plate(sub_id(PASTILLES, i), case, icone, self.ouvert(p)) {
+                self.basculer(p);
+            }
+        }
+        // À droite : la batterie, puis l'heure tout au bord
+        let mut x = r.right() - cx.pad();
+        if let Some((h, m)) = self.heure {
+            let s = format!("{h:02}:{m:02}");
+            x -= cx.measure(&s, 15.0);
+            cx.text_at(x, r.cy(), &s, 15.0, col.texte);
+            x -= cx.pad();
+        }
+        if let Some((niveau, charge)) = self.batterie {
+            let s = format!("{niveau} %");
+            x -= cx.measure(&s, 13.0);
+            cx.text_at(x, r.cy(), &s, 13.0, col.pale);
+            let ic = (r.h * 0.5).round();
+            x -= ic + 4.0 * d;
+            cx.icon(Rect::new(x, r.cy() - ic / 2.0, ic, ic), Icon::Batterie { niveau, charge }, col.texte);
+        }
+    }
+
+    /// Le panneau d'un côté : cadre, en-tête avec ✕, puis son contenu.
+    fn panneau(&mut self, cx: &mut Cx, l: &Layout, side: Side) {
+        let (panel, r) = if side == Side::Start { (&self.shell.start, l.start) } else { (&self.shell.end, l.end) };
+        let k = cote(side);
+        let Some(p) = self.contenus[k].filter(|_| panel.anim > 0.0) else { return };
+        // Le cadre, et le trait sur la frontière avec l'espace de travail
+        cx.ui.region_add(sub_id(id("panneau"), k), r, crate::ui::Sense::Sink);
+        let (d, col, h) = (cx.dp, cx.couleurs(), cx.commande());
+        cx.dl.rrect(r, 0.0, col.surface);
+        let t = d.max(1.0);
+        let bord = match (side, l.landscape) {
+            (Side::Start, true) => Rect::new(r.right() - t, r.y, t, r.h),
+            (Side::End, true) => Rect::new(r.x, r.y, t, r.h),
+            (Side::Start, false) => Rect::new(r.x, r.bottom() - t, r.w, t),
+            (Side::End, false) => Rect::new(r.x, r.y, r.w, t),
+        };
+        cx.dl.rrect(bord, 0.0, col.ligne);
+        // L'en-tête : les onglets à gauche, ✕ à droite
+        let head = h + 12.0 * d;
+        let fermer = Rect::new(r.right() - h - 6.0 * d, r.y + 6.0 * d, h, h);
+        if cx.ui.click(sub_id(id("fermer-panneau"), k), fermer, None) {
+            if side == Side::Start {
+                self.shell.start.open = false;
+            } else {
+                self.shell.end.open = false;
+            }
+        }
+        cx.dl.rrect(fermer, cx.theme.rayon(h), col.puce);
+        cx.icon(fermer.inset(h * 0.25), Icon::Close, col.texte);
+        cx.dl.rrect(Rect::new(r.x, r.y + head - d, r.w, d.max(1.0)), 0.0, col.ligne);
+        let onglets = Rect::new(r.x + 12.0 * d, r.y + 6.0 * d, r.w - h - 30.0 * d, h);
+        let corps = Rect::new(r.x, r.y + head, r.w, r.h - head);
+        self.contenu_panneau(cx, p, onglets, corps);
+    }
+
+    /// Le contenu de chaque panneau.
+    fn contenu_panneau(&mut self, cx: &mut Cx, p: Panneau, onglets: Rect, corps: Rect) {
+        match p {
+            Panneau::Interface => self.interface(cx, onglets, corps),
+        }
+    }
+
+    /// Le panneau Interface : l'apparence et le clavier, appliqués dès l'image suivante
+    /// et enregistrés dans le fichier des réglages ; l'état de l'accès aux fichiers.
+    fn interface(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
+        cx.clip(Some(onglets));
+        self.onglet_interface = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Clavier", "Système"], self.onglet_interface);
+        cx.clip(None);
+        let scroll = sub_id(id("corps-interface"), self.onglet_interface);
+        let mut b = cx.body(scroll, corps, &self.scrolls);
+        match self.onglet_interface {
+            0 => {
+                let t = &mut self.theme;
+                cx.section(&mut b, "COMMANDES");
+                let shown = format!("{:.0} dp", t.commande);
+                cx.slider(&mut b, sub_id(scroll, 0), "Taille des commandes", &shown, &mut t.commande, 36.0, 64.0);
+                t.commande = t.commande.round();
+                let shown = format!("{:.0} %", t.arrondi * 100.0);
+                cx.slider(&mut b, sub_id(scroll, 1), "Arrondi", &shown, &mut t.arrondi, 0.0, 1.0);
+                let shown = if t.marge < 0.5 { "aplati".to_string() } else { format!("{:.0} dp", t.marge) };
+                cx.slider(&mut b, sub_id(scroll, 2), "Marges", &shown, &mut t.marge, 0.0, 20.0);
+                t.marge = t.marge.round();
+                let shown = format!("{:.0} dp", t.padding);
+                cx.slider(&mut b, sub_id(scroll, 3), "Padding", &shown, &mut t.padding, 4.0, 24.0);
+                t.padding = t.padding.round();
+                cx.section(&mut b, "LECTURE");
+                let shown = format!("{:.0} %", t.texte * 100.0);
+                cx.slider(&mut b, sub_id(scroll, 4), "Taille du texte", &shown, &mut t.texte, 0.85, 1.3);
+                t.texte = (t.texte * 20.0).round() / 20.0;
+                let shown = format!("{:.0} dp", t.ligne);
+                cx.slider(&mut b, sub_id(scroll, 5), "Hauteur des lignes", &shown, &mut t.ligne, 40.0, 64.0);
+                t.ligne = t.ligne.round();
+                cx.section(&mut b, "COULEURS");
+                cx.toggle(&mut b, sub_id(scroll, 6), "Thème sombre", &mut t.sombre);
+                for (i, (nom, clair, fonce)) in ACCENTS.iter().enumerate() {
+                    let teinte = if t.sombre { *fonce } else { *clair };
+                    if cx.row(&mut b, sub_id(scroll, 10 + i), nom, Some(teinte), i == t.accent) {
+                        t.accent = i;
+                    }
+                }
+                if cx.button(&mut b, sub_id(scroll, 7), "Rétablir l'apparence") {
+                    *t = Theme::default();
+                }
+            }
+            1 => {
+                let c = &mut self.clavier.reglages;
+                cx.section(&mut b, "DISPOSITION");
+                for (i, disp) in Disposition::TOUTES.iter().enumerate() {
+                    if cx.row(&mut b, sub_id(scroll, 20 + i), disp.nom(), None, *disp == c.disposition) {
+                        c.disposition = *disp;
+                    }
+                }
+                cx.section(&mut b, "TOUCHES");
+                let shown = format!("{:.0} dp", c.touche);
+                cx.slider(&mut b, sub_id(scroll, 0), "Hauteur des touches", &shown, &mut c.touche, 40.0, 64.0);
+                c.touche = c.touche.round();
+                let shown = format!("{:.0} ms", c.appui_long * 1000.0);
+                cx.slider(&mut b, sub_id(scroll, 1), "Appui long (variantes)", &shown, &mut c.appui_long, 0.2, 0.8);
+                c.appui_long = (c.appui_long * 100.0).round() / 100.0;
+                cx.toggle(&mut b, sub_id(scroll, 2), "Aperçu des touches", &mut c.apercu);
+                cx.toggle(&mut b, sub_id(scroll, 3), "Clavier flottant", &mut c.flottant);
+                cx.section(&mut b, "ESSAI");
+                clavier::champ(cx, &mut b, ESSAI, "Essayer le clavier…", &mut self.essai, &mut self.clavier);
+            }
+            _ => {
+                cx.section(&mut b, "ACCÈS AUX FICHIERS");
+                let acces = if self.acces {
+                    "Accordé : l'application lit et écrit dans tout le stockage partagé."
+                } else {
+                    "Non accordé : Android le demande au lancement. En attendant, les réglages restent dans le dossier de l'application."
+                };
+                cx.paragraph(&mut b, acces);
+                if let Some(r) = &self.racine {
+                    cx.paragraph(&mut b, &format!("Racine du stockage : {}", r.display()));
+                }
+                cx.section(&mut b, "RÉGLAGES");
+                let ou = match &self.fichier_reglages {
+                    Some(f) => format!("Enregistrés dans {f}, un fichier texte qu'on peut modifier à la main."),
+                    None => "Ces réglages ne sont pas enregistrés.".to_string(),
+                };
+                cx.paragraph(&mut b, &ou);
+                cx.section(&mut b, "PILOTAGE");
+                cx.paragraph(&mut b, "Laisser une autre application (Debian, par Termux) piloter celle-ci par le bus d'Android : toucher l'écran, ouvrir les panneaux, faire des captures. Chaque commande doit porter le jeton écrit dans pilote/jeton, à côté des réglages, tiré au hasard à chaque armement. Désarmé à chaque lancement, sauf si son armement est mémorisé.");
+                let mut arme = crate::pilote::arme();
+                cx.toggle(&mut b, sub_id(scroll, 40), "Piloter depuis Debian", &mut arme);
+                if arme != crate::pilote::arme() {
+                    if let Err(e) = crate::pilote::armer(arme, self.dossier.as_deref()) {
+                        crate::android::log(&format!("pilotage : {e}"));
+                    }
+                }
+                cx.toggle(&mut b, sub_id(scroll, 41), "Mémoriser l'armement", &mut self.pilote_memorise);
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+    }
+
+    /// Poignées de redimensionnement, sur la frontière de chaque panneau ouvert.
+    fn poignees(&mut self, cx: &mut Cx, l: &Layout, screen: Rect) {
+        let d = cx.dp;
+        for (side, key, shown) in [(Side::Start, id("poignee-debut"), self.shell.start.anim), (Side::End, id("poignee-fin"), self.shell.end.anim)] {
+            if shown < 1.0 {
+                continue;
+            }
+            let band = self.shell.handle(l, side);
+            if let Some(drag) = cx.ui.drag(key, band) {
+                self.shell.resize(side, screen, drag.x, drag.y);
+            }
+            if cx.ui.double_tapped(key) {
+                self.shell.reset_size(side, screen);
+            }
+            let color = if cx.ui.pressed(key) { cx.couleurs().accent } else { [0x6C, 0x6C, 0x80, 140] };
+            let (long, thick) = (52.0 * d, 5.0 * d);
+            let grip = if l.landscape {
+                Rect::new(band.cx() - thick / 2.0, band.cy() - long / 2.0, thick, long)
+            } else {
+                Rect::new(band.cx() - long / 2.0, band.cy() - thick / 2.0, long, thick)
+            };
+            cx.dl.rrect(grip, thick / 2.0, color);
+        }
+    }
+
+    /// L'état de l'application, pour la commande `etat` du pilote.
+    pub fn decrire(&self) -> String {
+        let mut r = String::new();
+        for &(p, side, _, titre) in PANNEAUX.iter() {
+            let cote = if side == Side::Start { "début" } else { "fin" };
+            r += &format!("panneau {} ({cote}) {}\n", titre.to_lowercase(), if self.ouvert(p) { "ouvert" } else { "fermé" });
+        }
+        let c = self.cam;
+        r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
+        r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
+        r
+    }
+
+    /// Les commandes du pilote propres à l'application (après ping, etat, capture,
+    /// toucher, glisser) : `None` si la commande n'est pas d'ici. Une application tirée
+    /// du modèle y ajoute les siennes, et les nomme dans `COMMANDES`.
+    pub fn piloter(&mut self, m: &[String]) -> Option<Result<String, String>> {
+        let nombre = |i: usize| -> Result<f32, String> { m.get(i).and_then(|v| v.parse().ok()).ok_or(format!("argument {i} manquant ou illisible")) };
+        Some(match m[0].as_str() {
+            "panneau" => (|| {
+                let nom = m.get(1).ok_or("panneau <nom> [oui|non]")?;
+                let &(p, ..) = PANNEAUX.iter().find(|e| e.3.eq_ignore_ascii_case(nom)).ok_or(format!("panneau inconnu : {nom}"))?;
+                let voulu = match m.get(2).map(|s| s.as_str()) {
+                    None => !self.ouvert(p),
+                    Some("oui") => true,
+                    Some("non") => false,
+                    Some(v) => return Err(format!("« {v} » : oui ou non")),
+                };
+                if voulu != self.ouvert(p) {
+                    self.basculer(p);
+                }
+                Ok(format!("panneau {nom} {}", if voulu { "ouvert" } else { "fermé" }))
+            })(),
+            "vue3d" => (|| {
+                if m.len() > 1 {
+                    let v: Vec<f32> = (1..7).map(nombre).collect::<Result<_, _>>()?;
+                    self.cam = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(1.8, 24.0), target: [v[3], v[4], v[5]] };
+                }
+                let c = self.cam;
+                Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
+            })(),
+            "recadrer" => {
+                self.cam = HOME;
+                Ok("vue recadrée".into())
+            }
+            _ => return None,
+        })
+    }
+
+    fn scene(&self, w: Rect) -> Scene {
+        let c = self.cam;
+        let mut vues = Vec::new();
+        if w.w >= 1.0 && w.h >= 1.0 {
+            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
+            let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
+            let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
+            // Le rapport suit l'espace de travail : c'est lui qui adapte la 3D à la place
+            let proj = math::perspective(FOV.to_radians(), w.w / w.h, 0.1, 100.0);
+            vues.push(Vue3d { rect: w, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))) });
+        }
+        let [r, g, b, _] = COULEUR_CUBE;
+        Scene { workspace: w, vues, fond: Theme::default().couleurs().fond, color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0], tint: 0.25 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::DrawList;
+    use crate::text::Text;
+    use crate::ui::Ui;
+
+    #[test]
+    fn la_pastille_ouvre_et_referme_son_panneau() {
+        let mut app = App::new(1.5);
+        assert!(!app.ouvert(Panneau::Interface));
+        app.basculer(Panneau::Interface);
+        assert!(app.ouvert(Panneau::Interface) && app.shell.end.open);
+        app.basculer(Panneau::Interface);
+        assert!(!app.ouvert(Panneau::Interface) && !app.shell.end.open);
+    }
+
+    #[test]
+    fn le_panneau_ouvert_reduit_l_espace() {
+        let (mut app, mut ui, mut text, mut dl) = (App::new(1.5), Ui::new(1.5), Text::new(), DrawList::default());
+        let screen = Rect::new(0., 0., 1920., 1200.);
+        app.basculer(Panneau::Interface);
+        let mut s = None;
+        for _ in 0..200 {
+            dl.clear();
+            let mut cx = Cx { ui: &mut ui, text: &mut text, dl: &mut dl, dp: 1.5, theme: Default::default() };
+            s = Some(app.frame(&mut cx, screen, 0.016));
+            ui.end_frame();
+        }
+        assert!(s.unwrap().workspace.w < 1700.);
+    }
+}
