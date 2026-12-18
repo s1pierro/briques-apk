@@ -199,9 +199,9 @@ pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Solide {
 pub struct Evaluation {
     pub volume: Option<Volume>,
     pub remarques: Vec<String>,
-    /// Le volume de chaque étape calculée, dans l'ordre de la liste : (nom, genre,
-    /// volume).
-    pub etapes: Vec<(String, String, Volume)>,
+    /// Le volume de chaque étape calculée, dans l'ordre de la liste : (id, nom,
+    /// genre, volume).
+    pub etapes: Vec<(String, String, String, Volume)>,
 }
 
 struct Eval<'a> {
@@ -377,7 +377,7 @@ pub fn evaluer(a: &Arbre) -> Evaluation {
     };
     let mut faits: Vec<(usize, Volume)> = ev.faits.into_iter().filter_map(|(i, v)| Some((i, v?))).collect();
     faits.sort_by_key(|(i, _)| *i);
-    let etapes = faits.into_iter().map(|(i, v)| (if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
+    let etapes = faits.into_iter().map(|(i, v)| (a.etapes[i].id.clone(), if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
     Evaluation { volume, remarques: ev.remarques, etapes }
 }
 

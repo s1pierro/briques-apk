@@ -120,6 +120,10 @@ pub enum Icon {
     Cadrer,
     /// Une corbeille : supprimer.
     Corbeille,
+    /// Le mode Modeleur (dev-rust/icons/iconoir--cube-cut-with-curve.svg).
+    Modeleur,
+    /// Le mode Étapes (dev-rust/icons/s1p--etapes.svg).
+    Etapes,
     /// Un interrupteur à trois positions : bouton à gauche (0), au milieu (1), à
     /// droite (2).
     Interrupteur(u8),
@@ -342,6 +346,8 @@ impl Cx<'_> {
                 }
             }
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
+            Icon::Modeleur => self.trace_svg(ICONOIR_CUBE_COUPE, r, t, color),
+            Icon::Etapes => self.trace_svg(S1P_ETAPES, r, t, color),
             Icon::Interrupteur(position) => {
                 self.trace_svg(S1P_INTERRUPTEUR, r, t, color);
                 let bouton = match position {
@@ -695,6 +701,8 @@ impl Cx<'_> {
 }
 
 /// Le tracé de la corbeille (dev-rust/icons/s1p--corbeille.svg, dans le style d'iconoir).
+const ICONOIR_CUBE_COUPE: &str = "M3.52844 7.29346L9 10.3332 M22 2L20 2 M12 12L12 10C12 6.45478 14.3061 3.44817 17.5 2.39838 M22 12L20 12 M12 22L12 20C12 16.4548 14.3061 13.4482 17.5 12.3984 M12 22L3.30861 17.1715C3.11813 17.0656 3 16.8649 3 16.647L2.99998 7.35304C2.99998 7.13514 3.11812 6.93437 3.3086 6.82855L11.7086 2.16188C11.8898 2.06121 12.1102 2.06121 12.2914 2.16188L15 3.66667 M12 11.9999L3.52842 7.29346 M12 21L12 12 M15 13.5L15 4";
+const S1P_ETAPES: &str = "M4.6 3H9.4C9.73137 3 10 3.26863 10 3.6V6.4C10 6.73137 9.73137 7 9.4 7H4.6C4.26863 7 4 6.73137 4 6.4V3.6C4 3.26863 4.26863 3 4.6 3Z M7 7V18H12 M7 12H12 M12.6 10H19.4C19.7314 10 20 10.2686 20 10.6V13.4C20 13.7314 19.7314 14 19.4 14H12.6C12.2686 14 12 13.7314 12 13.4V10.6C12 10.2686 12.2686 10 12.6 10Z M12.6 16H19.4C19.7314 16 20 16.2686 20 16.6V19.4C20 19.7314 19.7314 20 19.4 20H12.6C12.2686 20 12 19.7314 12 19.4V16.6C12 16.2686 12.2686 16 12.6 16Z";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

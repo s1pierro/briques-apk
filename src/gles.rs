@@ -82,6 +82,7 @@ api!(GlApi {
     glEnable: fn(u32);
     glDisable: fn(u32);
     glBlendFunc: fn(u32, u32);
+    glDepthMask: fn(u8);
     glClearColor: fn(f32, f32, f32, f32);
     glClear: fn(u32);
     glDrawArrays: fn(u32, i32, i32);

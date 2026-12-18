@@ -92,6 +92,8 @@ uniform float u_mix;
 // 0 : standard, 1 : doux, 2 : brillant
 uniform float u_eclairage;
 uniform vec3 u_oeil;
+// L'opacité de l'objet (1 : opaque ; moins : le fantôme du modeleur)
+uniform float u_alpha;
 out vec4 o_color;
 void main() {
   vec3 base = mix(u_color, v_tint, u_mix);
@@ -120,7 +122,7 @@ void main() {
     float lisere = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.25;
     c = base * (ambiance + 0.60 * diffuse) + vec3(reflet + lisere);
   }
-  o_color = vec4(c * bord, 1.0);
+  o_color = vec4(c * bord * u_alpha, u_alpha);
 }";
 
 fn cube_mesh() -> Vec<f32> {
@@ -159,6 +161,7 @@ pub struct Renderer {
     u_color: i32,
     u_mix: i32,
     u_eclairage: i32,
+    u_alpha: i32,
     u_oeil: i32,
     u_model: i32,
     cube_vao: u32,
@@ -222,6 +225,7 @@ impl Renderer {
             let (u_mvp, u_color, u_mix) = (loc(cube_program, "u_mvp"), loc(cube_program, "u_color"), loc(cube_program, "u_mix"));
             let u_model = loc(cube_program, "u_model");
             let (u_eclairage, u_oeil) = (loc(cube_program, "u_eclairage"), loc(cube_program, "u_oeil"));
+            let u_alpha = loc(cube_program, "u_alpha");
 
             let (mut ui_vao, mut ui_vbo) = (0, 0);
             (gl.glGenVertexArrays)(1, &mut ui_vao);
@@ -263,7 +267,7 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_eclairage, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_eclairage, u_alpha, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
     }
 
@@ -292,7 +296,7 @@ impl Renderer {
         if let Some(c) = ch.iter().find(|c| Arc::ptr_eq(&c.maillage, m)) {
             return (c.vao, c.n);
         }
-        let montre = |c: &Chargee| scene.vues.iter().any(|v| v.objets.iter().any(|(b, _)| Arc::ptr_eq(b, &c.maillage)));
+        let montre = |c: &Chargee| scene.vues.iter().any(|v| v.objets.iter().any(|(b, _, _)| Arc::ptr_eq(b, &c.maillage)));
         let i = match ch.iter().position(|c| !montre(c)) {
             Some(i) => i,
             None => {
@@ -354,6 +358,7 @@ impl Renderer {
                 // Ce que montre la vue : ses objets, chacun à sa place (leurs maillages
                 // chargés à la demande, leurs sommets portent leur couleur), sinon le
                 // cube de démonstration
+                (gl.glUniform1f)(self.u_alpha, 1.0);
                 if v.objets.is_empty() {
                     (gl.glUniform1f)(self.u_mix, scene.tint);
                     (gl.glUniformMatrix4fv)(self.u_model, 1, 0, IDENTITE.as_ptr());
@@ -362,11 +367,28 @@ impl Renderer {
                     continue;
                 }
                 (gl.glUniform1f)(self.u_mix, 1.0);
-                for (m, place) in &v.objets {
+                // Les objets opaques, puis les translucides (le fantôme du modeleur)
+                // par-dessus, mélangés sans écrire la profondeur
+                for (m, place, alpha) in v.objets.iter().filter(|o| o.2 >= 1.0) {
                     let (vao, n) = self.charger(m, scene);
+                    (gl.glUniform1f)(self.u_alpha, *alpha);
                     (gl.glBindVertexArray)(vao);
                     (gl.glUniformMatrix4fv)(self.u_model, 1, 0, place.as_ptr());
                     (gl.glDrawArrays)(TRIANGLES, 0, n);
+                }
+                if v.objets.iter().any(|o| o.2 < 1.0) {
+                    (gl.glEnable)(BLEND);
+                    (gl.glBlendFunc)(1, 0x0303);
+                    (gl.glDepthMask)(0);
+                    for (m, place, alpha) in v.objets.iter().filter(|o| o.2 < 1.0) {
+                        let (vao, n) = self.charger(m, scene);
+                        (gl.glUniform1f)(self.u_alpha, *alpha);
+                        (gl.glBindVertexArray)(vao);
+                        (gl.glUniformMatrix4fv)(self.u_model, 1, 0, place.as_ptr());
+                        (gl.glDrawArrays)(TRIANGLES, 0, n);
+                    }
+                    (gl.glDepthMask)(1);
+                    (gl.glDisable)(BLEND);
                 }
             }
 

@@ -40,10 +40,15 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
+pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
+/// Les modes, par leur rang dans `MODES`.
+const MODE_MODELEUR: u32 = 1;
+const MODE_ETAPES: u32 = 2;
+/// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
+const FANTOME: f32 = 0.22;
 
 /// Le fichier de l'espace de travail (pavage, verses, cellules), à côté de celui des
 /// réglages de l'interface.
@@ -71,6 +76,8 @@ const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
 const STOCKER: Id = id("importer-rbang");
 const LIGNES: Id = id("lignes-catalogue");
+const ETAPES: Id = id("etapes");
+const LIGNES_ETAPES: Id = id("lignes-etapes");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -82,7 +89,8 @@ const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
 pub struct Vue3d {
     pub rect: Rect,
     pub mvp: Mat4,
-    pub objets: Vec<(Arc<Maillage>, Mat4)>,
+    /// Chaque objet : son maillage, sa place, son opacité.
+    pub objets: Vec<(Arc<Maillage>, Mat4, f32)>,
     pub cube: bool,
     pub eclairage: Eclairage,
     /// La place de l'œil, pour les reflets.
@@ -139,11 +147,65 @@ fn placement(p: [f32; 3], q: [f32; 4]) -> Mat4 {
     ]
 }
 
+/// Les étapes d'un arbre CSG dans l'ordre où le modeleur les liste : depuis la
+/// racine, en profondeur (rang dans `etapes`, profondeur), puis celles que la racine
+/// n'atteint pas (profondeur `None`).
+fn ordre_etapes(a: &Arbre) -> Vec<(usize, Option<usize>)> {
+    let mut vu = vec![false; a.etapes.len()];
+    let mut out = Vec::new();
+    let mut pile: Vec<(String, usize)> = vec![(a.racine.clone(), 0)];
+    while let Some((id, p)) = pile.pop() {
+        let Some(i) = a.etapes.iter().position(|e| e.id == id) else { continue };
+        if std::mem::replace(&mut vu[i], true) {
+            continue;
+        }
+        out.push((i, Some(p)));
+        // a avant b : empilés à l'envers
+        for (_, r) in a.etapes[i].renvois.iter().rev() {
+            pile.push((r.clone(), p + 1));
+        }
+    }
+    out.extend((0..a.etapes.len()).filter(|i| !vu[*i]).map(|i| (i, None)));
+    out
+}
+
+/// Le genre d'une étape, en français.
+fn genre_fr(g: &str) -> &str {
+    match g {
+        "cube" => "cube",
+        "sphere" => "sphère",
+        "cylinder" => "cylindre",
+        "cone" => "cône",
+        "roundedBox" => "boîte arrondie",
+        "union" => "union",
+        "subtract" => "soustraction",
+        "intersect" => "intersection",
+        "repeat" => "répétition",
+        _ => g,
+    }
+}
+
+/// Un nombre sans zéros inutiles.
+fn court(x: f64) -> String {
+    let s = format!("{x:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+fn triplet(t: [f32; 3]) -> String {
+    t.iter().map(|x| court(*x as f64)).collect::<Vec<_>>().join(" ")
+}
+
+/// Le nom d'une étape pour l'interface : son nom, sinon son id.
+fn nom_etape(a: &Arbre, id: &str) -> String {
+    a.etapes.iter().find(|e| e.id == id).map_or(format!("{id} (absente)"), |e| if e.nom.is_empty() { e.id.clone() } else { e.nom.clone() })
+}
+
 /// La boîte qui englobe des objets placés : les coins de la boîte de chaque maillage,
 /// mis à leur place.
-fn boite(objets: &[(Arc<Maillage>, Mat4)]) -> Option<([f32; 3], [f32; 3])> {
+fn boite(objets: &[(Arc<Maillage>, Mat4, f32)]) -> Option<([f32; 3], [f32; 3])> {
     let mut b: Option<([f32; 3], [f32; 3])> = None;
-    for (m, t) in objets {
+    for (m, t, _) in objets {
         for k in 0..8 {
             let c = [if k & 1 == 0 { m.min[0] } else { m.max[0] }, if k & 2 == 0 { m.min[1] } else { m.max[1] }, if k & 4 == 0 { m.min[2] } else { m.max[2] }];
             let p: [f32; 3] = std::array::from_fn(|i| t[i] * c[0] + t[4 + i] * c[1] + t[8 + i] * c[2] + t[12 + i]);
@@ -173,11 +235,44 @@ pub struct Verse {
     /// Les briques posées d'un espace.txt d'avant la 0.9, à convertir une fois en
     /// construction du stockage.
     anciennes: Vec<Instance>,
+    /// La copie de travail du modeleur, quand une cellule de ce verse est en mode
+    /// Modeleur ou Étapes : toutes ses cellules la montrent.
+    pub edition: Option<Copie>,
+}
+
+/// La copie de travail d'une brique dans le modeleur. Elle ne touche jamais le
+/// catalogue.
+#[derive(Clone, Debug)]
+pub struct Copie {
+    /// Unique dans le lancement, pour les clés de rendu.
+    pub uid: u64,
+    /// Augmente à chaque modification ; 0 : identique à la brique d'origine.
+    pub revision: u32,
+    pub brique: Brique,
+    /// L'étape choisie, que la cellule Étapes désigne et que la cellule Modeleur
+    /// montre.
+    pub choisie: Option<String>,
+}
+
+impl Copie {
+    /// La clé de rendu de la brique entière.
+    fn cle(&self) -> String {
+        format!("ed{}.{}", self.uid, self.revision)
+    }
+
+    /// La clé de rendu du volume d'une étape (l'arbre évalué à partir d'elle).
+    fn cle_etape(&self, e: &str) -> String {
+        format!("{}/{e}", self.cle())
+    }
+
+    fn racine(&self) -> Option<&str> {
+        self.brique.csg.as_ref().map(|a| a.racine.as_str())
+    }
 }
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new() }
+        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None }
     }
 
     fn est_construction(&self) -> bool {
@@ -226,6 +321,9 @@ pub struct Rendu {
     /// intermédiaires qui en ont : (nom, genre, diagnostic).
     pub diagnostic: Option<Diagnostic>,
     pub etapes_en_defaut: Vec<(String, String, Diagnostic)>,
+    /// Pour une copie de travail du modeleur : le diagnostic de chaque étape
+    /// calculée, par id.
+    pub par_etape: Vec<(String, Diagnostic)>,
     /// La durée du calcul, en secondes.
     pub duree: f32,
 }
@@ -240,8 +338,9 @@ impl Rendu {
     }
 }
 
-/// Évalue l'arbre CSG d'une brique, dans un fil à part.
-fn calculer(arbre: Arbre, couleur: [f32; 3]) -> Arc<Mutex<Option<Rendu>>> {
+/// Évalue l'arbre CSG d'une brique, dans un fil à part ; `toutes` : diagnostiquer
+/// aussi chaque étape (pour le modeleur).
+fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool) -> Arc<Mutex<Option<Rendu>>> {
     let res = Arc::new(Mutex::new(None));
     let r = res.clone();
     std::thread::spawn(move || {
@@ -252,15 +351,19 @@ fn calculer(arbre: Arbre, couleur: [f32; 3]) -> Arc<Mutex<Option<Rendu>>> {
             let diag = e.volume.as_ref().map(diagnostic::diagnostiquer);
             // Une anomalie : chercher les étapes où elle apparaît
             let mut etapes_en_defaut = Vec::new();
-            if diag.as_ref().is_some_and(|d| d.anomalies() > 0) {
-                for (nom, genre, v) in &e.etapes {
+            let mut par_etape = Vec::new();
+            if toutes || diag.as_ref().is_some_and(|d| d.anomalies() > 0) {
+                for (id, nom, genre, v) in &e.etapes {
                     let d = diagnostic::diagnostiquer(v);
                     if d.anomalies() > 0 {
-                        etapes_en_defaut.push((nom.clone(), genre.clone(), d));
+                        etapes_en_defaut.push((nom.clone(), genre.clone(), d.clone()));
+                    }
+                    if toutes {
+                        par_etape.push((id.clone(), d));
                     }
                 }
             }
-            Rendu { maillage, remarques: e.remarques, diagnostic: diag, etapes_en_defaut, duree: 0.0 }
+            Rendu { maillage, remarques: e.remarques, diagnostic: diag, etapes_en_defaut, par_etape, duree: 0.0 }
         })
         .unwrap_or_else(|_| Rendu { remarques: vec!["le calcul a échoué".into()], ..Default::default() });
         if let Ok(mut x) = r.lock() {
@@ -325,6 +428,8 @@ pub struct App {
     /// La conversion des briques posées d'un ancien espace.txt a échoué : ne pas la
     /// retenter à chaque image.
     conversion_echouee: bool,
+    /// Le numéro de la prochaine copie de travail du modeleur.
+    prochaine_edition: u64,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -369,6 +474,7 @@ impl App {
             detail: None,
             bilan_import: None,
             conversion_echouee: false,
+            prochaine_edition: 1,
             calcul: None,
             acces: false,
             racine: None,
@@ -475,6 +581,152 @@ impl App {
         }
     }
 
+    /// Si la cellule `f` montre de la 3D : pas en mode Étapes, ni en mode Modeleur
+    /// sans copie de travail.
+    fn en_3d(&self, f: CelluleId) -> bool {
+        match self.mode(f) {
+            MODE_ETAPES => false,
+            MODE_MODELEUR => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
+            _ => true,
+        }
+    }
+
+    /// Ce que montre une cellule du modeleur sans 3D : la liste des étapes (mode
+    /// Étapes), ou pourquoi il n'y a rien à modeler.
+    fn contenu_modeleur(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
+        let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
+        let mut b = cx.body(sub_id(ETAPES, f as usize), r, &self.scrolls);
+        let v = &self.verses[vi];
+        let Some(e) = &v.edition else {
+            cx.section(&mut b, "MODELEUR");
+            let pourquoi = if v.est_construction() {
+                "Ce verse montre une construction : le modeleur travaille sur un verse d'une seule brique."
+            } else if v.brique.is_some() {
+                "Cette brique n'a pas d'arbre CSG : rien à modeler."
+            } else {
+                "Le modeleur travaille sur un verse d'une seule brique : choisis-en une dans le Catalogue."
+            };
+            cx.note(&mut b, pourquoi);
+            cx.body_end(b, &mut self.scrolls);
+            return;
+        };
+        let Some(a) = &e.brique.csg else {
+            cx.body_end(b, &mut self.scrolls);
+            return;
+        };
+        let rendu = self.rendus.get(&e.cle());
+        cx.section(&mut b, &format!("ÉTAPES · {}", e.brique.nom.to_uppercase()));
+        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, révision {}", e.revision) };
+        cx.note(&mut b, &format!("{} · {etat}", e.brique.id));
+        cx.note(&mut b, &match rendu {
+            Some(r) => match &r.diagnostic {
+                Some(d) => format!("Brique : {} ; {}", r.resume(), d.resume()),
+                None => format!("Brique : {}", r.resume()),
+            },
+            None => "Brique : calcul en cours…".into(),
+        });
+        let par_etape: HashMap<&str, &Diagnostic> = rendu.map(|r| r.par_etape.iter().map(|(i, d)| (i.as_str(), d)).collect()).unwrap_or_default();
+        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let mut choix = None;
+        let mut hors = false;
+        for (rang, (i, prof)) in ordre_etapes(a).into_iter().enumerate() {
+            let et = &a.etapes[i];
+            if prof.is_none() && !hors {
+                hors = true;
+                cx.section(&mut b, "HORS DE L'ARBRE");
+            }
+            let est = e.choisie.as_deref() == Some(et.id.as_str());
+            let nom = if et.nom.is_empty() { et.id.clone() } else { et.nom.clone() };
+            let retrait = "   ".repeat(prof.unwrap_or(0));
+            let racine = if et.id == a.racine { " (racine)" } else { "" };
+            let diag = par_etape.get(et.id.as_str());
+            let defaut = diag.is_some_and(|d| d.anomalies() > 0);
+            let mut info = genre_fr(&et.genre).to_string();
+            if !et.visible {
+                info += ", masquée";
+            }
+            if defaut {
+                info += &format!(", {} anomalies", diag.map_or(0, |d| d.anomalies()));
+            }
+            if cx.row_info(&mut b, sub_id(LIGNES_ETAPES, f as usize * 10_000 + rang), &format!("{retrait}{nom}{racine}"), defaut.then_some(rouge), &info, est) {
+                choix = Some(if est { None } else { Some(et.id.clone()) });
+            }
+            if !est {
+                continue;
+            }
+            let mut l = vec![format!("{} · {}", et.id, genre_fr(&et.genre))];
+            if !et.nombres.is_empty() {
+                l.push(et.nombres.iter().map(|(k, x)| format!("{k} = {}", court(*x))).collect::<Vec<_>>().join(", "));
+            }
+            if !et.renvois.is_empty() {
+                l.push(et.renvois.iter().map(|(k, x)| format!("{k} → {}", nom_etape(a, x))).collect::<Vec<_>>().join(", "));
+            }
+            let mut t = Vec::new();
+            if et.translation != [0.0; 3] {
+                t.push(format!("déplacer {}", triplet(et.translation)));
+            }
+            if et.rotation != [0.0; 3] {
+                t.push(format!("tourner {}", triplet(et.rotation)));
+            }
+            if et.echelle != [1.0; 3] {
+                t.push(format!("échelle {}", triplet(et.echelle)));
+            }
+            if !t.is_empty() {
+                l.push(t.join(" · "));
+            }
+            l.push(match (diag, prof) {
+                (Some(d), _) => d.resume(),
+                (None, None) => "Hors de l'arbre : pas calculée.".into(),
+                (None, _) if rendu.is_none() => "Diagnostic : calcul en cours…".into(),
+                (None, _) => "Pas de volume.".into(),
+            });
+            for x in l {
+                cx.note(&mut b, &x);
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+        if let Some(c) = choix {
+            if let Some(e) = self.verses[vi].edition.as_mut() {
+                e.choisie = c;
+            }
+        }
+    }
+
+    /// Le mode de la cellule `f`.
+    fn mode(&self, f: CelluleId) -> u32 {
+        self.surface.mode(f).unwrap_or(0)
+    }
+
+    /// Les copies de travail du modeleur : un verse d'une seule brique en reçoit une
+    /// dès qu'une de ses cellules passe en mode Modeleur ou Étapes ; une copie non
+    /// modifiée s'en va quand plus aucune cellule n'est dans ces modes, ou quand le
+    /// verse change de brique.
+    fn suivre_editions(&mut self) {
+        let mut modeleur = vec![false; self.verses.len()];
+        for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
+            if let (Some(c), true) = (self.cellules.get(&f), mode == MODE_MODELEUR || mode == MODE_ETAPES) {
+                if let Some(x) = modeleur.get_mut(c.verse) {
+                    *x = true;
+                }
+            }
+        }
+        for (i, voulu) in modeleur.into_iter().enumerate() {
+            let v = &self.verses[i];
+            let a_jour = v.edition.as_ref().is_some_and(|e| v.brique.as_ref() == Some(&e.brique.id));
+            if v.edition.as_ref().is_some_and(|e| e.revision == 0 && (!voulu || !a_jour)) {
+                self.verses[i].edition = None;
+            }
+            let v = &self.verses[i];
+            if !voulu || v.edition.is_some() || v.est_construction() {
+                continue;
+            }
+            let Some(b) = v.brique.as_deref().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some()).cloned() else { continue };
+            let uid = self.prochaine_edition;
+            self.prochaine_edition += 1;
+            self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None });
+        }
+    }
+
     /// Une brique par son id : dans le catalogue, sinon parmi celles qu'embarquent
     /// les constructions des verses.
     fn brique_par_id(&self, id: &str) -> Option<&Brique> {
@@ -483,6 +735,10 @@ impl App {
 
     /// Les clés de rendu de ce que montre le verse (sans doublon).
     fn cles(&self, v: &Verse) -> Vec<String> {
+        if let Some(e) = &v.edition {
+            let etape = e.choisie.as_deref().filter(|c| Some(*c) != e.racine());
+            return std::iter::once(e.cle()).chain(etape.map(|x| e.cle_etape(x))).collect();
+        }
         match &v.construction {
             Some(k) => {
                 let mut t: Vec<String> = Vec::new();
@@ -524,6 +780,28 @@ impl App {
 
     /// La brique d'une clé de rendu : dans le catalogue, sinon parmi celles
     /// qu'embarquent les constructions des verses. Seulement si elle a un arbre CSG.
+    /// La copie de travail et l'étape (sinon la brique entière) d'une clé de rendu du
+    /// modeleur.
+    fn edition_de(&self, c: &str) -> Option<(&Copie, Option<String>)> {
+        let (k, etape) = c.split_once('/').map_or((c, None), |(k, e)| (k, Some(e.to_string())));
+        self.verses.iter().filter_map(|v| v.edition.as_ref()).find(|e| e.cle() == k).map(|e| (e, etape))
+    }
+
+    /// Ce qu'il faut calculer pour une clé de rendu : l'arbre (pour une étape du
+    /// modeleur, l'arbre évalué à partir d'elle), la couleur, et s'il faut
+    /// diagnostiquer chaque étape.
+    fn a_calculer(&self, c: &str) -> Option<(Arbre, [u8; 4], bool)> {
+        if let Some((e, etape)) = self.edition_de(c) {
+            let mut a = e.brique.csg.clone()?;
+            let toutes = etape.is_none();
+            if let Some(x) = etape {
+                a.racine = x;
+            }
+            return Some((a, e.brique.couleur, toutes));
+        }
+        self.definition(c).and_then(|b| Some((b.csg.clone()?, b.couleur, false)))
+    }
+
     fn definition(&self, c: &str) -> Option<&Brique> {
         let catalogue = self.catalogue.as_ref().map(|c| c.briques()).unwrap_or(&[]);
         let embarquees = self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques);
@@ -549,19 +827,31 @@ impl App {
     /// Les objets du verse à dessiner : le maillage de chaque brique posée, et sa
     /// place (rotation par le quaternion, puis translation). Une brique seule est à
     /// l'origine. Ce qui n'est pas encore calculé, ou sans CSG, manque.
-    fn objets(&self, v: &Verse) -> Vec<(Arc<Maillage>, Mat4)> {
+    /// En mode Modeleur, l'étape choisie de la copie de travail en couleur pleine,
+    /// la brique entière en fantôme autour. La transparence de chaque objet est le
+    /// troisième terme (1 : opaque).
+    fn objets(&self, v: &Verse, mode: u32) -> Vec<(Arc<Maillage>, Mat4, f32)> {
         let maillage = |c: &String| self.rendus.get(c).and_then(|r| r.maillage.clone());
+        let un = math::scale(1.0);
+        if let Some(e) = &v.edition {
+            let entiere = maillage(&e.cle());
+            let etape = e.choisie.as_deref().filter(|c| mode == MODE_MODELEUR && Some(*c) != e.racine());
+            let Some(etape) = etape else { return entiere.map(|m| (m, un, 1.0)).into_iter().collect() };
+            let mut o: Vec<(Arc<Maillage>, Mat4, f32)> = maillage(&e.cle_etape(etape)).map(|m| (m, un, 1.0)).into_iter().collect();
+            o.extend(entiere.map(|m| (m, un, FANTOME)));
+            return o;
+        }
         let Some(k) = &v.construction else {
-            return self.cles(v).first().and_then(maillage).map(|m| (m, math::scale(1.0))).into_iter().collect();
+            return self.cles(v).first().and_then(maillage).map(|m| (m, un, 1.0)).into_iter().collect();
         };
         let cles: HashMap<&str, String> = k.briques.iter().map(|b| (b.id.as_str(), cle(b))).collect();
-        k.instances.iter().filter_map(|i| Some((maillage(cles.get(i.brique.as_str())?)?, placement(i.position, i.rotation)))).collect()
+        k.instances.iter().filter_map(|i| Some((maillage(cles.get(i.brique.as_str())?)?, placement(i.position, i.rotation), 1.0))).collect()
     }
 
     /// Tout ce que montre le verse est calculé (ou ne peut pas l'être : sans CSG).
     fn pret(&self, v: &Verse) -> bool {
         let t = self.cles(v);
-        !t.is_empty() && t.iter().all(|c| self.rendus.contains_key(c) || self.definition(c).is_none())
+        !t.is_empty() && t.iter().all(|c| self.rendus.contains_key(c) || (self.definition(c).is_none() && self.edition_de(c).is_none()))
     }
 
     /// Le rendu de la brique choisie, s'il est calculé.
@@ -653,10 +943,9 @@ impl App {
         for f in ids {
             voulues.extend(self.verse_de(f).map(|v| self.cles(v)).unwrap_or_default());
         }
-        let Some((id, br)) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.definition(c).map(|b| (c.clone(), b))) else { return };
-        let Some(arbre) = br.csg.clone() else { return };
-        let couleur = br.couleur.map(|c| c as f32 / 255.0);
-        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
+        let Some((id, (arbre, couleur, toutes))) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x))) else { return };
+        let couleur = couleur.map(|c| c as f32 / 255.0);
+        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes)));
     }
 
     /// Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu est
@@ -678,7 +967,7 @@ impl App {
 
     /// Cadre la cellule `f` sur la brique de son verse, sinon la vue de départ.
     fn cadrer(&mut self, f: CelluleId) {
-        let objets = self.verse_de(f).map(|v| self.objets(v)).unwrap_or_default();
+        let objets = self.verse_de(f).map(|v| self.objets(v, 0)).unwrap_or_default();
         let cam = match boite(&objets) {
             None => HOME,
             Some((min, max)) => {
@@ -714,6 +1003,7 @@ impl App {
             self.relire();
         }
         self.suivre_constructions();
+        self.suivre_editions();
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
@@ -753,7 +1043,7 @@ impl App {
         // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
         let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
-        if let Some((f, contenu)) = cible.filter(|(f, _)| self.cellules.contains_key(f)) {
+        if let Some((f, contenu)) = cible.filter(|(f, _)| self.cellules.contains_key(f) && self.en_3d(*f)) {
             self.active = f;
             let r = contenu;
             let c = &mut self.cellules.get_mut(&f).unwrap().cam;
@@ -773,6 +1063,10 @@ impl App {
         let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
         for p in &placees {
             let c = p.contenu;
+            if !self.en_3d(p.id) {
+                self.contenu_modeleur(cx, p.id, c);
+                continue;
+            }
             if c.h <= 2.0 * h || c.w <= 3.0 * h {
                 continue;
             }
@@ -1343,9 +1637,13 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
             let brique = match v {
-                Some(Verse { construction: Some(k), .. }) => format!("construction {}, {} briques posées, {} dessinées", k.id, k.instances.len(), v.map_or(0, |v| self.objets(v).len())),
+                Some(Verse { construction: Some(k), .. }) => format!("construction {}, {} briques posées, {} dessinées", k.id, k.instances.len(), v.map_or(0, |v| self.objets(v, 0).len())),
                 Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
                 Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
+                Some(Verse { edition: Some(e), .. }) => {
+                    let etape = e.choisie.as_ref().map_or(String::new(), |c| format!(", étape {c}"));
+                    format!("{} (copie de travail, révision {}{etape})", e.brique.id, e.revision)
+                }
                 _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
             };
             let active = if f == self.active { " (active)" } else { "" };
@@ -1395,6 +1693,43 @@ impl App {
                 self.cadrer(self.active);
                 Ok("vue recadrée".into())
             }
+            "mode" => (|| {
+                let nom = m.get(1).ok_or("mode <visualisation|modeleur|etapes>")?;
+                let simple = |s: &str| s.to_lowercase().replace('é', "e").replace('É', "e");
+                let i = MODES.iter().position(|x| simple(x.0) == simple(nom)).ok_or(format!("mode inconnu : {nom}"))?;
+                self.surface.changer_mode(self.active, i as u32);
+                Ok(format!("cellule {} en mode {}", self.active, MODES[i].0))
+            })(),
+            "etapes" => (|| {
+                let e = self.verse_de(self.active).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+                let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
+                let rendu = self.rendus.get(&e.cle());
+                let mut r = format!("{} {} : {} étapes, racine {}\n", e.brique.id, e.brique.nom, a.etapes.len(), a.racine);
+                for (n, (i, prof)) in ordre_etapes(a).into_iter().enumerate() {
+                    let et = &a.etapes[i];
+                    let d = rendu.and_then(|r| r.par_etape.iter().find(|x| x.0 == et.id)).map_or("pas calculée".into(), |x| x.1.resume());
+                    let choisie = if e.choisie.as_ref() == Some(&et.id) { " *" } else { "" };
+                    let place = prof.map_or("hors de l'arbre".into(), |p| format!("niveau {p}"));
+                    r += &format!("{} {} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, genre_fr(&et.genre));
+                }
+                Ok(r)
+            })(),
+            "etape" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+                let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
+                let quoi = m.get(1).ok_or("etape <n|aucune>")?;
+                if quoi == "aucune" {
+                    e.choisie = None;
+                    return Ok("aucune étape choisie".into());
+                }
+                let n: usize = quoi.parse().map_err(|_| format!("etape <n|aucune> : {quoi}"))?;
+                let i = ordre_etapes(a).get(n.wrapping_sub(1)).map(|x| x.0).ok_or(format!("pas d'étape {n}"))?;
+                let et = &a.etapes[i];
+                let r = format!("étape {} {} ({}) choisie", et.id, et.nom, genre_fr(&et.genre));
+                e.choisie = Some(et.id.clone());
+                Ok(r)
+            })(),
             "cellule" => (|| {
                 let f = nombre(1)? as CelluleId;
                 if !self.cellules.contains_key(&f) {
@@ -1538,7 +1873,10 @@ impl App {
             // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
             let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
             let Some(v) = self.verses.get(cel.verse) else { continue };
-            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
+            if !self.en_3d(p.id) {
+                continue;
+            }
+            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v, self.mode(p.id)), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;
         Scene {
