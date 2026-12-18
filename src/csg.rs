@@ -391,7 +391,8 @@ pub struct Maillage {
     pub max: [f32; 3],
 }
 
-/// Les triangles du volume, à facettes, teints de `couleur`.
+/// Les triangles du volume, à facettes, teints de `couleur`, recentrés sur
+/// le centre de leur boîte.
 pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
     let (ps, tris) = booleens::triangles(v);
     let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3] };
@@ -416,6 +417,19 @@ pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
     }
     if tris.is_empty() {
         (m.min, m.max) = ([0.0; 3], [0.0; 3]);
+    }
+    // Comme rBang (AsmVerse.spawnBrick) : la géométrie est recentrée sur le
+    // centre de sa boîte. C'est le repère des poses d'une construction et des
+    // slots (repère centré de la Forge).
+    let c: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
+    for s in m.sommets.chunks_exact_mut(11) {
+        for i in 0..3 {
+            s[i] -= c[i];
+        }
+    }
+    for i in 0..3 {
+        m.min[i] -= c[i];
+        m.max[i] -= c[i];
     }
     m
 }
