@@ -537,3 +537,152 @@ fn lire_dossier<T>(dossier: &Path, ext: &str, lire: fn(&str) -> Result<T, String
     }
     lus
 }
+
+// ── Import depuis rBang ─────────────────────────────────────────────────────
+
+/// Ce qu'un import a fait d'un genre d'objets.
+#[derive(Clone, Debug, Default)]
+pub struct Compte {
+    pub nouveaux: usize,
+    pub mis_a_jour: usize,
+    pub inchanges: usize,
+    pub erreurs: Vec<String>,
+}
+
+impl Compte {
+    fn texte(&self, genre: &str) -> String {
+        let mut s = format!("{genre} : {} nouveaux, {} mis à jour, {} inchangés", self.nouveaux, self.mis_a_jour, self.inchanges);
+        for e in &self.erreurs {
+            s += &format!("\n  {e}");
+        }
+        s
+    }
+}
+
+/// Range `objets` dans le stockage : écrit ceux qui manquent ou qui diffèrent de
+/// leur fichier, laisse les autres.
+fn ranger<T: PartialEq>(existants: &Lus<T>, objets: &[T], id: fn(&T) -> &str, ecrire: impl Fn(&T) -> Result<PathBuf, String>) -> Compte {
+    let mut c = Compte::default();
+    for o in objets {
+        let ancien = existants.objets.iter().find(|x| id(*x) == id(o));
+        if ancien == Some(o) {
+            c.inchanges += 1;
+            continue;
+        }
+        match ecrire(o) {
+            Ok(_) if ancien.is_some() => c.mis_a_jour += 1,
+            Ok(_) => c.nouveaux += 1,
+            Err(e) => c.erreurs.push(e),
+        }
+    }
+    c
+}
+
+/// Une date ISO 8601 (UTC) depuis des millisecondes Unix.
+pub fn date_iso(ms: u64) -> String {
+    let (s, jours) = (ms / 1000, (ms / 1000 / 86_400) as i64);
+    // Jours depuis 1970 en année, mois, jour (calendrier grégorien)
+    let z = jours + 719_468;
+    let ere = z.div_euclid(146_097);
+    let j = z - ere * 146_097;
+    let a = (j - j / 1460 + j / 36_524 - j / 146_096) / 365;
+    let jour_an = j - (365 * a + a / 4 - a / 100);
+    let m = (5 * jour_an + 2) / 153;
+    let jour = jour_an - (153 * m + 2) / 5 + 1;
+    let mois = if m < 10 { m + 3 } else { m - 9 };
+    let annee = a + ere * 400 + if mois <= 2 { 1 } else { 0 };
+    let t = s % 86_400;
+    format!("{annee:04}-{mois:02}-{jour:02}T{:02}:{:02}:{:02}Z", t / 3600, t / 60 % 60, t % 60)
+}
+
+/// La construction autonome tirée d'une scène rBang : ses briques posées (la copie
+/// embarquée dans la scène, sinon celle du catalogue), les types de slots de ces
+/// briques et les liaisons qui les relient. Rend aussi les types de slots utilisés
+/// mais absents de la méca.
+pub fn construction_de_scene(scene: &Construction, fichier: &str, catalogue: &[Brique], meca: Option<&crate::rbang::Meca>) -> (Construction, Vec<String>) {
+    let nom_fichier = Path::new(fichier).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fichier.to_string());
+    let horodatage: String = nom_fichier.chars().filter(|c| c.is_ascii_digit()).collect();
+    let date = horodatage.parse::<u64>().ok().map(date_iso).unwrap_or_default();
+    let mut k = Construction {
+        id: format!("co-{}", if horodatage.is_empty() { "rbang" } else { &horodatage }),
+        nom: format!("Construction du {}", date.get(..10).unwrap_or("?")),
+        source: nom_fichier,
+        modifiee: date,
+        instances: scene.instances.clone(),
+        ..Default::default()
+    };
+    // Les briques posées, une fois chacune, dans l'ordre de leur première pose
+    for i in &scene.instances {
+        if k.briques.iter().any(|b| b.id == i.brique) {
+            continue;
+        }
+        if let Some(b) = scene.briques.iter().chain(catalogue).find(|b| b.id == i.brique) {
+            k.briques.push(b.clone());
+        }
+    }
+    // Les types de slots de ces briques
+    let mut utilises: Vec<&str> = Vec::new();
+    for s in k.briques.iter().flat_map(|b| &b.slots) {
+        if !utilises.contains(&s.type_id.as_str()) {
+            utilises.push(&s.type_id);
+        }
+    }
+    let types = meca.map(|m| m.types.as_slice()).unwrap_or(&[]);
+    let mut absents = Vec::new();
+    for t in &utilises {
+        match types.iter().find(|x| x.id == *t) {
+            Some(x) => k.types.push(x.clone()),
+            None => absents.push(t.to_string()),
+        }
+    }
+    // Les liaisons dont une paire relie deux de ces types
+    let liaisons = if scene.liaisons.is_empty() { meca.map(|m| m.liaisons.as_slice()).unwrap_or(&[]) } else { scene.liaisons.as_slice() };
+    k.liaisons = liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| utilises.contains(&a.as_str()) && utilises.contains(&b.as_str()))).cloned().collect();
+    (k, absents)
+}
+
+/// Importe les derniers exports de rBang dans le stockage : briques (avec ou sans
+/// CSG), types de slots, liaisons, et la construction. Rend le bilan, une ligne
+/// par genre.
+pub fn importer_rbang(st: &Stock, c: &crate::rbang::Catalogue) -> String {
+    let mut r = Vec::new();
+    let briques: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
+    if c.briques.is_some() {
+        r.push(ranger(&st.briques(), &briques, |b| &b.id, |b| st.enregistrer_brique(b)).texte("briques"));
+    } else {
+        r.push("briques : aucun export rbang-bricks dans Download".into());
+    }
+    let meca = c.meca();
+    match meca {
+        Some(m) => {
+            r.push(ranger(&st.types_slots(), &m.types, |t| &t.id, |t| st.enregistrer_type_slot(t)).texte("types de slots"));
+            r.push(ranger(&st.liaisons(), &m.liaisons, |l| &l.id, |l| st.enregistrer_liaison(l)).texte("liaisons"));
+            // Les types que citent les liaisons sans que la méca les définisse
+            let mut cites: Vec<&str> = Vec::new();
+            for (a, b) in m.liaisons.iter().flat_map(|l| &l.paires) {
+                for t in [a.as_str(), b.as_str()] {
+                    if !m.types.iter().any(|x| x.id == t) && !cites.contains(&t) {
+                        cites.push(t);
+                    }
+                }
+            }
+            if !cites.is_empty() {
+                r.push(format!("  types cités par les liaisons mais absents de la méca : {}", cites.join(", ")));
+            }
+        }
+        None => r.push("méca : aucun export rbang-meca dans Download".into()),
+    }
+    match (&c.construction, c.construction()) {
+        (Some(src), Some(scene)) => {
+            let (k, absents) = construction_de_scene(scene, &src.fichier, &briques, meca);
+            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |k| st.enregistrer_construction(k)).texte("construction");
+            s += &format!("\n  {} ({}) : {} briques posées, {} types de briques, {} types de slots, {} liaisons", k.nom, k.id, k.instances.len(), k.briques.len(), k.types.len(), k.liaisons.len());
+            if !absents.is_empty() {
+                s += &format!("\n  types de slots de ses briques absents de la méca : {}", absents.join(", "));
+            }
+            r.push(s);
+        }
+        _ => r.push("construction : aucun export rbang-scene dans Download".into()),
+    }
+    r.join("\n")
+}

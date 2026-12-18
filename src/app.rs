@@ -39,7 +39,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], format (essai du format interne dans Briques/essai-format), importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], format (essai du format interne dans Briques/essai-format), importer-rbang (exports rBang vers le stockage), importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -69,6 +69,7 @@ const RECADRER: Id = id("recadrer");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
 const IMPORTER: Id = id("importer-construction");
+const STOCKER: Id = id("importer-rbang");
 const LIGNES: Id = id("lignes-catalogue");
 
 /// La couleur du cube de démonstration.
@@ -306,6 +307,8 @@ pub struct App {
     /// La brique dont le catalogue montre le détail quand la cellule active montre une
     /// construction.
     detail: Option<String>,
+    /// Le bilan du dernier import de rBang dans le stockage de Briques.
+    bilan_import: Option<String>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -348,6 +351,7 @@ impl App {
             active: 1,
             rendus: HashMap::new(),
             detail: None,
+            bilan_import: None,
             calcul: None,
             acces: false,
             racine: None,
@@ -966,8 +970,14 @@ impl App {
         }
         let mut relire = false;
         let mut importer = false;
+        let mut stocker = false;
         match self.onglet_catalogue {
             0 => {
+                stocker = cx.section_lien(&mut b, STOCKER, "STOCKAGE", "Importer depuis rBang");
+                let bilan = self.bilan_import.as_deref().unwrap_or("Range ces exports dans le dossier Briques (briques, méca, construction), au format de Briques.");
+                for ligne in bilan.lines() {
+                    cx.note(&mut b, ligne.trim());
+                }
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
                 cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
                 for (i, br) in c.briques().iter().enumerate() {
@@ -1071,6 +1081,9 @@ impl App {
         }
         cx.body_end(b, &mut self.scrolls);
         self.catalogue = Some(c);
+        if stocker {
+            self.bilan_import = Some(self.importer_rbang().unwrap_or_else(|e| e));
+        }
         if relire {
             self.relire();
         }
@@ -1210,6 +1223,15 @@ impl App {
     }
 
     /// L'état de l'application, pour la commande `etat` du pilote.
+    /// Importe les derniers exports de rBang dans le stockage de Briques.
+    fn importer_rbang(&mut self) -> Result<String, String> {
+        let c = self.catalogue.as_ref().ok_or("exports de rBang non lus")?;
+        let st = crate::stock::Stock::new(self.dossier.as_ref().ok_or("pas de dossier Briques")?);
+        let bilan = crate::stock::importer_rbang(&st, c);
+        self.bilan_import = Some(bilan.clone());
+        Ok(bilan)
+    }
+
     /// Essai du format interne : écrit le catalogue, la méca et la construction lus
     /// chez rBang dans `Briques/essai-format`, les relit, et compare.
     fn essai_format(&self) -> Result<String, String> {
@@ -1344,6 +1366,7 @@ impl App {
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
             }
             "format" => self.essai_format(),
+            "importer-rbang" => self.importer_rbang(),
             "eclairage" => {
                 let Some(c) = self.cellules.get_mut(&self.active) else { return Some(Err("pas de cellule active".into())) };
                 if let Some(x) = m.get(1) {
