@@ -111,6 +111,11 @@ pub enum Icon {
     Dossier,
     Fichier,
     Haut,
+    /// Un cube en perspective : la vue 3D.
+    Cube,
+    /// Partager une cellule : côte à côte, l'une sur l'autre.
+    ScinderColonnes,
+    ScinderLignes,
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -250,6 +255,28 @@ impl Cx<'_> {
             Icon::Menu => {
                 for y in [-6.5, 0.0, 6.5] {
                     self.dl.rrect(Rect::new(cx - 1.7 * u, cy + (y - 1.7) * u, 3.4 * u, 3.4 * u), 1.7 * u, color);
+                }
+            }
+            Icon::Cube => {
+                let (a, b) = (8.7, 5.0);
+                let v = [p(0.0, -10.0), p(a, -b), p(a, b), p(0.0, 10.0), p(-a, b), p(-a, -b)];
+                for i in 0..6 {
+                    self.dl.line(v[i], v[(i + 1) % 6], 1.8 * u, color);
+                }
+                // Les arêtes vues depuis le coin le plus proche
+                let o = p(0.0, 0.0);
+                for k in [1, 3, 5] {
+                    self.dl.line(o, v[k], 1.8 * u, color);
+                }
+            }
+            Icon::ScinderColonnes | Icon::ScinderLignes => {
+                let b = Rect::new(cx - 10.0 * u, cy - 8.0 * u, 20.0 * u, 16.0 * u);
+                self.dl.rrect(b, 2.5 * u, color);
+                self.dl.rrect(b.inset(1.8 * u), 1.2 * u, self.theme.couleurs().surface);
+                if icon == Icon::ScinderColonnes {
+                    self.dl.line(p(0.0, -8.0), p(0.0, 8.0), 1.8 * u, color);
+                } else {
+                    self.dl.line(p(-10.0, 0.0), p(10.0, 0.0), 1.8 * u, color);
                 }
             }
             Icon::Maj => {

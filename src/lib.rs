@@ -12,6 +12,8 @@
 //! - `json`, `rbang` : les exports de rBang (briques, méca, constructions) ;
 //! - `booleens`, `csg` : les opérations booléennes (boolmesh) et l'évaluation des
 //!   arbres CSG de rBang ; `diagnostic` : ce qui ne va pas dans un volume ;
+//! - `surface` : le pavage de l'espace de travail en cellules (le « Full flow » de
+//!   Flow) ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -30,6 +32,7 @@ pub mod rbang;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;
+pub mod surface;
 pub mod text;
 pub mod ui;
 pub mod widgets;

@@ -5,7 +5,7 @@ use crate::app::Scene;
 use crate::draw::{DrawList, Rect, Vertex};
 use crate::gles::GlApi;
 use crate::text::{Text, ATLAS};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::ffi::{c_char, c_void, CString};
 use std::mem::{offset_of, size_of};
@@ -131,12 +131,18 @@ pub struct Renderer {
     u_color: i32,
     u_mix: i32,
     cube_vao: u32,
-    /// Le maillage de la brique affichée : son tampon, son nombre de sommets, et le
-    /// maillage chargé (gardé, pour reconnaître qu'il a changé).
-    brique_vao: u32,
-    brique_vbo: u32,
-    brique_n: Cell<i32>,
-    brique_chargee: RefCell<Option<Arc<crate::csg::Maillage>>>,
+    /// Les maillages des briques affichées : un tampon par maillage, réutilisé quand
+    /// plus aucune vue ne le montre.
+    chargees: RefCell<Vec<Chargee>>,
+}
+
+/// Un maillage chargé : son tampon, son nombre de sommets, et le maillage (gardé, pour
+/// le reconnaître à son adresse).
+struct Chargee {
+    vao: u32,
+    vbo: u32,
+    n: i32,
+    maillage: Arc<crate::csg::Maillage>,
 }
 
 fn cstr(s: &str) -> CString {
@@ -222,19 +228,9 @@ impl Renderer {
                 (gl.glEnableVertexAttribArray)(i);
                 (gl.glVertexAttribPointer)(i, n, FLOAT, 0, 44, off as *const c_void);
             }
-            // La brique : même disposition que le cube, rempli à la demande
-            let (mut brique_vao, mut brique_vbo) = (0, 0);
-            (gl.glGenVertexArrays)(1, &mut brique_vao);
-            (gl.glGenBuffers)(1, &mut brique_vbo);
-            (gl.glBindVertexArray)(brique_vao);
-            (gl.glBindBuffer)(ARRAY_BUFFER, brique_vbo);
-            for (i, n, off) in [(0u32, 3, 0usize), (1, 3, 12), (2, 3, 24), (3, 2, 36)] {
-                (gl.glEnableVertexAttribArray)(i);
-                (gl.glVertexAttribPointer)(i, n, FLOAT, 0, 44, off as *const c_void);
-            }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao, brique_vao, brique_vbo, brique_n: Cell::new(0), brique_chargee: RefCell::new(None) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
     }
 
@@ -254,6 +250,41 @@ impl Renderer {
         px
     }
 
+    /// Le tampon du maillage `m`, chargé s'il ne l'est pas : à la place d'un maillage
+    /// qu'aucune vue de `scene` ne montre plus, sinon dans un tampon neuf (même
+    /// disposition que le cube). Renvoie son VAO et son nombre de sommets.
+    unsafe fn charger(&self, m: &Arc<crate::csg::Maillage>, scene: &Scene) -> (u32, i32) {
+        let gl = &self.gl;
+        let mut ch = self.chargees.borrow_mut();
+        if let Some(c) = ch.iter().find(|c| Arc::ptr_eq(&c.maillage, m)) {
+            return (c.vao, c.n);
+        }
+        let montre = |c: &Chargee| scene.vues.iter().any(|v| v.brique.as_ref().is_some_and(|b| Arc::ptr_eq(b, &c.maillage)));
+        let i = match ch.iter().position(|c| !montre(c)) {
+            Some(i) => i,
+            None => {
+                let (mut vao, mut vbo) = (0, 0);
+                (gl.glGenVertexArrays)(1, &mut vao);
+                (gl.glGenBuffers)(1, &mut vbo);
+                (gl.glBindVertexArray)(vao);
+                (gl.glBindBuffer)(ARRAY_BUFFER, vbo);
+                for (i, n, off) in [(0u32, 3, 0usize), (1, 3, 12), (2, 3, 24), (3, 2, 36)] {
+                    (gl.glEnableVertexAttribArray)(i);
+                    (gl.glVertexAttribPointer)(i, n, FLOAT, 0, 44, off as *const c_void);
+                }
+                ch.push(Chargee { vao, vbo, n: 0, maillage: m.clone() });
+                ch.len() - 1
+            }
+        };
+        let c = &mut ch[i];
+        (gl.glBindVertexArray)(c.vao);
+        (gl.glBindBuffer)(ARRAY_BUFFER, c.vbo);
+        (gl.glBufferData)(ARRAY_BUFFER, (m.sommets.len() * 4) as isize, m.sommets.as_ptr() as *const c_void, 0x88E4);
+        c.maillage = m.clone();
+        c.n = (m.sommets.len() / 11) as i32;
+        (c.vao, c.n)
+    }
+
     pub fn draw(&self, w: f32, h: f32, scene: &Scene, dl: &DrawList, text: &mut Text) {
         let gl = &self.gl;
         unsafe {
@@ -269,30 +300,28 @@ impl Renderer {
             (gl.glEnable)(SCISSOR);
             (gl.glUseProgram)(self.cube_program);
             (gl.glUniform3f)(self.u_color, scene.color[0], scene.color[1], scene.color[2]);
-            // La brique, chargée quand elle change ; ses sommets portent sa couleur
-            let n = match &scene.brique {
-                Some(m) => {
-                    let deja = self.brique_chargee.borrow().as_ref().is_some_and(|c| Arc::ptr_eq(c, m));
-                    if !deja {
-                        (gl.glBindBuffer)(ARRAY_BUFFER, self.brique_vbo);
-                        (gl.glBufferData)(ARRAY_BUFFER, (m.sommets.len() * 4) as isize, m.sommets.as_ptr() as *const c_void, 0x88E4);
-                        *self.brique_chargee.borrow_mut() = Some(m.clone());
-                        self.brique_n.set((m.sommets.len() / 11) as i32);
-                    }
-                    (gl.glUniform1f)(self.u_mix, 1.0);
-                    (gl.glBindVertexArray)(self.brique_vao);
-                    self.brique_n.get()
-                }
-                None if scene.cube => {
-                    (gl.glUniform1f)(self.u_mix, scene.tint);
-                    (gl.glBindVertexArray)(self.cube_vao);
-                    36
-                }
-                None => 0,
-            };
-            for v in scene.vues.iter().filter(|_| n > 0) {
+            for v in &scene.vues {
                 let (x, y, vw, vh) = Self::gl_rect(v.rect, h);
                 if vw <= 0 || vh <= 0 {
+                    continue;
+                }
+                // Ce que montre la vue : sa brique, chargée à la demande (ses sommets
+                // portent sa couleur), sinon le cube de démonstration
+                let n = match &v.brique {
+                    Some(m) => {
+                        let (vao, n) = self.charger(m, scene);
+                        (gl.glUniform1f)(self.u_mix, 1.0);
+                        (gl.glBindVertexArray)(vao);
+                        n
+                    }
+                    None if v.cube => {
+                        (gl.glUniform1f)(self.u_mix, scene.tint);
+                        (gl.glBindVertexArray)(self.cube_vao);
+                        36
+                    }
+                    None => 0,
+                };
+                if n == 0 {
                     continue;
                 }
                 (gl.glScissor)(x, y, vw, vh);

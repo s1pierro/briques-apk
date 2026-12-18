@@ -1,5 +1,14 @@
-//! L'application : l'espace de travail (une vue 3D), les panneaux latéraux et, en bas
-//! de l'écran, la barre de l'application avec ses pastilles, l'heure et la batterie.
+//! L'application : l'espace de travail, les panneaux latéraux et, en bas de l'écran,
+//! la barre de l'application avec ses pastilles, l'heure et la batterie.
+//!
+//! L'espace de travail est pavé de cellules (`surface`, le « Full flow » de Flow).
+//! Chaque cellule a un mode de travail (`MODES`) et montre un **verse** : un monde 3D,
+//! à la manière d'une scène de three.js. Une cellule montre un seul verse ; un verse
+//! peut être montré par plusieurs cellules, chacune avec sa caméra. Au départ, une
+//! cellule et un verse ; une cellule née d'un partage montre le même verse, dans le
+//! même mode. Le nom du verse, dans la barre de la cellule, ouvre le choix du verse.
+//! La cellule active (la dernière touchée, marquée d'un trait d'accent quand il y en a
+//! plusieurs) reçoit la brique choisie dans le catalogue.
 //!
 //! Pour ajouter un panneau : une entrée dans `Panneau` et dans `PANNEAUX` (son côté,
 //! son icône), puis son contenu dans `App::contenu_panneau`. La barre lui donne sa
@@ -15,6 +24,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
+use crate::surface::{CelluleId, Changement, Choix, Sens, Surface};
 use crate::ui::{id, sub_id, Id};
 use crate::widgets::{Cx, Icon, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
@@ -29,7 +39,10 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>, rendu, diagnostic";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+
+/// Les modes de travail d'une cellule : nom et icône.
+pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
@@ -50,11 +63,32 @@ const LIGNES: Id = id("lignes-catalogue");
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
 
-/// Une vue 3D : son rectangle à l'écran et sa matrice.
-#[derive(Clone, Copy)]
+/// Une vue 3D : son rectangle à l'écran, sa matrice et ce qu'elle montre : la brique
+/// de son verse si son maillage est prêt ; le cube de démonstration si le verse n'a pas
+/// de brique.
+#[derive(Clone)]
 pub struct Vue3d {
     pub rect: Rect,
     pub mvp: Mat4,
+    pub brique: Option<Arc<Maillage>>,
+    pub cube: bool,
+}
+
+/// Un verse : un monde 3D montré par une ou plusieurs cellules. Pour l'instant, la
+/// brique qu'il montre.
+#[derive(Clone, Debug)]
+pub struct Verse {
+    pub nom: String,
+    pub brique: Option<String>,
+}
+
+/// Ce qui appartient à une cellule (son mode est dans la surface) : son verse, sa
+/// caméra, et la brique sur laquelle elle s'est cadrée.
+#[derive(Clone)]
+struct Cellule {
+    verse: usize,
+    cam: Camera,
+    cadree: Option<String>,
 }
 
 /// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
@@ -114,11 +148,8 @@ fn calculer(arbre: Arbre, couleur: [f32; 3]) -> Arc<Mutex<Option<Rendu>>> {
 #[derive(Clone)]
 pub struct Scene {
     pub workspace: Rect,
+    /// Une vue par cellule.
     pub vues: Vec<Vue3d>,
-    /// La brique choisie, si son maillage est prêt. Sans brique choisie, le cube de
-    /// démonstration.
-    pub brique: Option<Arc<Maillage>>,
-    pub cube: bool,
     /// Le fond de l'écran, que la 3D laisse voir.
     pub fond: Color,
     pub color: [f32; 3],
@@ -149,15 +180,18 @@ pub struct App {
     pub clavier: Clavier,
     essai: Edition,
     onglet_interface: usize,
-    /// Les exports de rBang lus, l'onglet du panneau Catalogue et la brique choisie.
+    /// Les exports de rBang lus et l'onglet du panneau Catalogue.
     pub catalogue: Option<Catalogue>,
     onglet_catalogue: usize,
-    brique_choisie: Option<String>,
+    /// Le pavage en cellules, les verses (jamais retirés : un indice reste valable),
+    /// ce qui appartient à chaque cellule, et la cellule active.
+    surface: Surface,
+    pub verses: Vec<Verse>,
+    cellules: HashMap<CelluleId, Cellule>,
+    active: CelluleId,
     /// Les rendus calculés, par brique, et le calcul en cours (une brique à la fois).
     rendus: HashMap<String, Arc<Rendu>>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
-    /// La brique sur laquelle la vue a été cadrée.
-    cadree: Option<String>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
     pub racine: Option<PathBuf>,
@@ -171,7 +205,6 @@ pub struct App {
     /// système ; rien hors d'Android.
     pub heure: Option<(u8, u8)>,
     pub batterie: Option<(u8, bool)>,
-    cam: Camera,
     scrolls: Scrolls,
 }
 
@@ -194,10 +227,12 @@ impl App {
             onglet_interface: 0,
             catalogue: None,
             onglet_catalogue: 0,
-            brique_choisie: None,
+            surface: Surface::new(0),
+            verses: vec![Verse { nom: "Verse 1".into(), brique: None }],
+            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None })]),
+            active: 1,
             rendus: HashMap::new(),
             calcul: None,
-            cadree: None,
             acces: false,
             racine: None,
             fichier_reglages: None,
@@ -206,7 +241,6 @@ impl App {
             pilote_arme: false,
             heure: None,
             batterie: None,
-            cam: HOME,
             scrolls: Scrolls::new(),
         }
     }
@@ -261,13 +295,61 @@ impl App {
         if let Some(r) = &self.racine {
             self.catalogue = Some(Catalogue::lire(&r.join(DOSSIER_EXPORTS)));
             self.rendus.clear();
-            self.cadree = None;
+            for c in self.cellules.values_mut() {
+                c.cadree = None;
+            }
+        }
+    }
+
+    /// Le verse de la cellule `f`.
+    fn verse_de(&self, f: CelluleId) -> Option<&Verse> {
+        self.cellules.get(&f).and_then(|c| self.verses.get(c.verse))
+    }
+
+    /// La brique choisie : celle du verse de la cellule active.
+    fn brique_choisie(&self) -> Option<&String> {
+        self.verse_de(self.active).and_then(|v| v.brique.as_ref())
+    }
+
+    /// Change la brique du verse de la cellule active.
+    fn choisir(&mut self, brique: Option<String>) {
+        if let Some(c) = self.cellules.get(&self.active) {
+            if let Some(v) = self.verses.get_mut(c.verse) {
+                v.brique = brique;
+            }
         }
     }
 
     /// Le rendu de la brique choisie, s'il est calculé.
     fn rendu_choisi(&self) -> Option<&Arc<Rendu>> {
-        self.brique_choisie.as_ref().and_then(|b| self.rendus.get(b))
+        self.brique_choisie().and_then(|b| self.rendus.get(b))
+    }
+
+    /// Ce que les cellules ont changé dans le pavage : une cellule née d'un partage
+    /// reprend le verse et la caméra de celle d'où elle vient ; une cellule fermée
+    /// emporte les siens. Puis la cellule dont on a touché la barre devient active.
+    fn suivre_surface(&mut self) {
+        for ch in self.surface.changements() {
+            match ch {
+                Changement::Partagee { de, nouvelle } => {
+                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None });
+                    self.cellules.insert(nouvelle, c);
+                }
+                Changement::Fermee(f) => {
+                    self.cellules.remove(&f);
+                }
+                Changement::Mode { .. } => {}
+            }
+        }
+        if let Some(f) = self.surface.touchee.take() {
+            self.active = f;
+        }
+        // La cellule active a pu se fermer : la première prend sa place
+        if !self.cellules.contains_key(&self.active) {
+            if let Some((f, _, _)) = self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)).first() {
+                self.active = *f;
+            }
+        }
     }
 
     /// Recueille le calcul fini, et lance celui de la brique choisie s'il manque.
@@ -280,30 +362,46 @@ impl App {
                 self.rendus.insert(id, Arc::new(rendu));
             }
         }
-        // Une brique choisie dont le rendu est prêt : la vue se cadre sur elle, une fois
-        if self.brique_choisie.is_some() && self.cadree != self.brique_choisie && self.rendu_choisi().is_some() {
-            self.cadree = self.brique_choisie.clone();
-            self.cadrer();
+        // Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu
+        // est prêt
+        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
+        ids.sort();
+        for f in ids {
+            let b = self.verse_de(f).and_then(|v| v.brique.clone());
+            if b.as_ref().is_some_and(|b| self.rendus.contains_key(b)) && self.cellules[&f].cadree != b {
+                if let Some(c) = self.cellules.get_mut(&f) {
+                    c.cadree = b;
+                }
+                self.cadrer(f);
+            }
         }
         if self.calcul.is_some() {
             return;
         }
-        let Some(id) = self.brique_choisie.clone().filter(|b| !self.rendus.contains_key(b)) else { return };
-        let Some(br) = self.catalogue.as_ref().and_then(|c| c.briques().iter().find(|b| b.id == id)) else { return };
-        let Some(arbre) = br.csg.clone() else { return };
+        // La brique de la cellule active d'abord, puis celles des autres verses montrés
+        let mut voulues: Vec<String> = self.brique_choisie().cloned().into_iter().collect();
+        voulues.extend(self.cellules.values().filter_map(|c| self.verses.get(c.verse).and_then(|v| v.brique.clone())));
+        let Some(c) = self.catalogue.as_ref() else { return };
+        let Some(br) = voulues.iter().filter(|b| !self.rendus.contains_key(*b)).find_map(|id| c.briques().iter().find(|b| &b.id == id && b.csg.is_some())) else { return };
+        let (id, Some(arbre)) = (br.id.clone(), br.csg.clone()) else { return };
         let couleur = br.couleur.map(|c| c as f32 / 255.0);
         self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
     }
 
-    /// Cadre la brique affichée, sinon la vue de départ.
-    fn cadrer(&mut self) {
-        let Some(m) = self.rendu_choisi().and_then(|r| r.maillage.clone()) else {
-            self.cam = HOME;
-            return;
+    /// Cadre la cellule `f` sur la brique de son verse, sinon la vue de départ.
+    fn cadrer(&mut self, f: CelluleId) {
+        let m = self.verse_de(f).and_then(|v| v.brique.as_ref()).and_then(|b| self.rendus.get(b)).and_then(|r| r.maillage.clone());
+        let cam = match m {
+            None => HOME,
+            Some(m) => {
+                let centre: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
+                let rayon = (0..3).map(|i| (m.max[i] - m.min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
+                Camera { dist: (rayon / (FOV.to_radians() / 2.0).sin() * 1.15).clamp(DIST.0, DIST.1), target: centre, ..HOME }
+            }
         };
-        let centre: [f32; 3] = std::array::from_fn(|i| (m.min[i] + m.max[i]) / 2.0);
-        let rayon = (0..3).map(|i| (m.max[i] - m.min[i]) / 2.0).map(|x| x * x).sum::<f32>().sqrt().max(0.05);
-        self.cam = Camera { dist: (rayon / (FOV.to_radians() / 2.0).sin() * 1.15).clamp(DIST.0, DIST.1), target: centre, ..HOME };
+        if let Some(c) = self.cellules.get_mut(&f) {
+            c.cam = cam;
+        }
     }
 
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
@@ -350,11 +448,20 @@ impl App {
         scene
     }
 
-    /// L'espace de travail : la vue 3D, que les gestes pilotent, et la pilule Recadrer.
+    /// L'espace de travail : les cellules, chacune avec sa barre, sa vue 3D que les
+    /// gestes pilotent et sa pilule Recadrer ; puis le menu ouvert d'une barre.
     fn espace(&mut self, cx: &mut Cx, r: Rect) {
+        self.suivre_surface();
+        let (verses, cellules) = (&self.verses, &self.cellules);
+        let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
+        let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active));
+        // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
-        if g.at.is_some_and(|(x, y)| r.contains(x, y)) {
-            let c = &mut self.cam;
+        let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
+        if let Some((f, contenu)) = cible.filter(|(f, _)| self.cellules.contains_key(f)) {
+            self.active = f;
+            let r = contenu;
+            let c = &mut self.cellules.get_mut(&f).unwrap().cam;
             c.yaw -= g.orbit.0 * 0.008;
             c.pitch = (c.pitch + g.orbit.1 * 0.008).clamp(-1.5, 1.5);
             c.dist = (c.dist / g.zoom).clamp(DIST.0, DIST.1);
@@ -368,9 +475,37 @@ impl App {
         }
         let (h, m) = (cx.commande(), cx.coin());
         let w = cx.pill_width("Recadrer");
-        if r.h > 3.0 * h && r.w > w + 2.0 * m && cx.pill(RECADRER, r.cx() - w / 2.0, r.bottom() - h - m, "Recadrer", false) {
-            self.cadrer();
+        for p in &placees {
+            let c = p.contenu;
+            if c.h > 3.0 * h && c.w > w + 2.0 * m && cx.pill(sub_id(RECADRER, p.id as usize), c.cx() - w / 2.0, c.bottom() - h - m, "Recadrer", false) {
+                self.active = p.id;
+                self.cadrer(p.id);
+            }
         }
+        // Le menu ouvert d'une barre, par-dessus les cellules
+        let noms: Vec<String> = self.verses.iter().map(|v| v.nom.clone()).collect();
+        let cellules = &self.cellules;
+        let choix = self.surface.dessus(cx, &MODES, &noms, &|f| cellules.get(&f).map(|c| c.verse));
+        if let Some((f, choix)) = choix {
+            self.montrer_verse(f, choix);
+        }
+        self.suivre_surface();
+    }
+
+    /// La cellule `f` montre un autre verse, ou un verse nouveau.
+    fn montrer_verse(&mut self, f: CelluleId, choix: Choix) {
+        let i = match choix {
+            Choix::Element(i) if i < self.verses.len() => i,
+            Choix::Element(_) => return,
+            Choix::Nouveau => {
+                self.verses.push(Verse { nom: format!("Verse {}", self.verses.len() + 1), brique: None });
+                self.verses.len() - 1
+            }
+        };
+        if let Some(c) = self.cellules.get_mut(&f) {
+            c.verse = i;
+        }
+        self.active = f;
     }
 
     /// La barre de l'application : une pastille aplatie par panneau à gauche, l'heure
@@ -477,10 +612,10 @@ impl App {
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
                 cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
                 for (i, br) in c.briques().iter().enumerate() {
-                    let choisie = self.brique_choisie.as_deref() == Some(br.id.as_str());
+                    let choisie = self.brique_choisie() == Some(&br.id);
                     let info = format!("{} slots", br.slots.len());
                     if cx.row_info(&mut b, sub_id(LIGNES, i), &br.nom, Some(br.couleur), &info, choisie) {
-                        self.brique_choisie = if choisie { None } else { Some(br.id.clone()) };
+                        self.choisir(if choisie { None } else { Some(br.id.clone()) });
                     }
                     if !choisie {
                         continue;
@@ -702,7 +837,7 @@ impl App {
 
     /// Le rendu de la brique choisie, en une ligne.
     fn etat_rendu(&self) -> String {
-        match (&self.brique_choisie, self.rendu_choisi()) {
+        match (self.brique_choisie(), self.rendu_choisi()) {
             (None, _) => "aucune brique choisie".into(),
             (Some(_), Some(r)) => r.resume(),
             (Some(_), None) => "calcul en cours".into(),
@@ -716,10 +851,19 @@ impl App {
             let cote = if side == Side::Start { "début" } else { "fin" };
             r += &format!("panneau {} ({cote}) {}\n", titre.to_lowercase(), if self.ouvert(p) { "ouvert" } else { "fermé" });
         }
-        let c = self.cam;
-        r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
+        r += &format!("cellules {}\n", self.surface.ecrire());
+        for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
+            let v = self.verse_de(f);
+            let brique = v.and_then(|v| v.brique.as_deref()).unwrap_or("aucune brique");
+            let active = if f == self.active { " (active)" } else { "" };
+            r += &format!("cellule {f}{active} : {}, {}, {brique}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
+        }
+        r += &format!("verses : {}\n", self.verses.iter().map(|v| v.nom.as_str()).collect::<Vec<_>>().join(", "));
+        if let Some(c) = self.cellules.get(&self.active).map(|c| c.cam) {
+            r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
+        }
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
-        r += &format!("catalogue onglet {}, brique {}\n", ONGLETS_CATALOGUE[self.onglet_catalogue].to_lowercase(), self.brique_choisie.as_deref().unwrap_or("aucune"));
+        r += &format!("catalogue onglet {}, brique {}\n", ONGLETS_CATALOGUE[self.onglet_catalogue].to_lowercase(), self.brique_choisie().map_or("aucune", |b| b.as_str()));
         r += &format!("rendu {}\n", self.etat_rendu());
         r
     }
@@ -745,17 +889,55 @@ impl App {
                 Ok(format!("panneau {nom} {}", if voulu { "ouvert" } else { "fermé" }))
             })(),
             "vue3d" => (|| {
+                let c = &mut self.cellules.get_mut(&self.active).ok_or("pas de cellule active")?.cam;
                 if m.len() > 1 {
                     let v: Vec<f32> = (1..7).map(nombre).collect::<Result<_, _>>()?;
-                    self.cam = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(DIST.0, DIST.1), target: [v[3], v[4], v[5]] };
+                    *c = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(DIST.0, DIST.1), target: [v[3], v[4], v[5]] };
                 }
-                let c = self.cam;
                 Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
             })(),
             "recadrer" => {
-                self.cadrer();
+                self.cadrer(self.active);
                 Ok("vue recadrée".into())
             }
+            "cellule" => (|| {
+                let f = nombre(1)? as CelluleId;
+                if !self.cellules.contains_key(&f) {
+                    return Err(format!("pas de cellule {f}"));
+                }
+                self.active = f;
+                Ok(format!("cellule {f} active"))
+            })(),
+            "partager" => (|| {
+                let sens = match m.get(1).map(|s| s.as_str()) {
+                    Some("colonnes") => Sens::Colonnes,
+                    Some("lignes") => Sens::Lignes,
+                    _ => return Err("partager <colonnes|lignes>".into()),
+                };
+                let n = self.surface.partager(self.active, sens).ok_or("cellule active introuvable")?;
+                self.suivre_surface();
+                Ok(format!("cellule {n} née de la cellule {}", self.active))
+            })(),
+            "fermer" => {
+                let f = self.active;
+                if !self.surface.fermer(f) {
+                    return Some(Err("la dernière cellule ne se ferme pas".into()));
+                }
+                self.suivre_surface();
+                Ok(format!("cellule {f} fermée, cellule {} active", self.active))
+            }
+            "verse" => (|| {
+                match m.get(1).map(|s| s.as_str()) {
+                    None => {}
+                    Some("nouveau") => self.montrer_verse(self.active, Choix::Nouveau),
+                    Some(n) => {
+                        let i = n.parse::<usize>().ok().filter(|i| (1..=self.verses.len()).contains(i)).ok_or(format!("verse 1 à {}", self.verses.len()))?;
+                        self.montrer_verse(self.active, Choix::Element(i - 1));
+                    }
+                }
+                let v = self.verse_de(self.active).ok_or("pas de cellule active")?;
+                Ok(format!("cellule {} : {}, {}", self.active, v.nom, v.brique.as_deref().unwrap_or("aucune brique")))
+            })(),
             "diagnostic" => {
                 let Some(r) = self.rendu_choisi() else { return Some(Err(self.etat_rendu())) };
                 let mut s = match &r.diagnostic {
@@ -791,6 +973,10 @@ impl App {
             })(),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
+                if quoi == "aucune" {
+                    self.choisir(None);
+                    return Ok("aucune brique".into());
+                }
                 let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
                 let br = match quoi.parse::<usize>() {
                     Ok(n) => c.briques().get(n),
@@ -798,7 +984,8 @@ impl App {
                 }
                 .ok_or(format!("brique introuvable : {quoi}"))?;
                 let r = format!("brique {} ({}), {} slots", br.nom, br.id, br.slots.len());
-                self.brique_choisie = Some(br.id.clone());
+                let id = br.id.clone();
+                self.choisir(Some(id));
                 self.onglet_catalogue = 0;
                 Ok(r)
             })(),
@@ -807,23 +994,26 @@ impl App {
     }
 
     fn scene(&self, w: Rect) -> Scene {
-        let c = self.cam;
         let mut vues = Vec::new();
-        if w.w >= 1.0 && w.h >= 1.0 {
+        for p in self.surface.placees() {
+            let (r, Some(cel)) = (p.contenu, self.cellules.get(&p.id)) else { continue };
+            if r.w < 1.0 || r.h < 1.0 {
+                continue;
+            }
+            let c = cel.cam;
             let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
             let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
             let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
-            // Le rapport suit l'espace de travail : c'est lui qui adapte la 3D à la place
-            let proj = math::perspective(FOV.to_radians(), w.w / w.h, 0.02, 200.0);
-            vues.push(Vue3d { rect: w, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))) });
+            // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
+            let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
+            let brique = self.verses.get(cel.verse).and_then(|v| v.brique.as_ref());
+            let maillage = brique.and_then(|b| self.rendus.get(b)).and_then(|r| r.maillage.clone());
+            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &math::mul(&view, &math::scale(1.0))), brique: maillage, cube: brique.is_none() });
         }
         let [r, g, b, _] = COULEUR_CUBE;
-        let brique = self.rendu_choisi().and_then(|r| r.maillage.clone());
         Scene {
             workspace: w,
             vues,
-            brique,
-            cube: self.brique_choisie.is_none(),
             fond: Theme::default().couleurs().fond,
             color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0],
             tint: 0.25,
