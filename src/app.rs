@@ -8,6 +8,7 @@
 use crate::clavier::{self, Clavier, Disposition, Edition};
 use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
+use crate::rbang::{Catalogue, Ddl, Source};
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::ui::{id, sub_id, Id};
@@ -17,20 +18,30 @@ use std::path::PathBuf;
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Panneau {
+    /// Ce qu'on a lu des exports de rBang : briques, méca, construction.
+    Catalogue,
     /// Les réglages de l'interface : apparence, clavier, fichiers.
     Interface,
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro>";
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 1] = [(Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+
+/// Les onglets du panneau Catalogue.
+const ONGLETS_CATALOGUE: [&str; 3] = ["Briques", "Méca", "Construction"];
+
+/// Le dossier, sous la racine du stockage, où le navigateur dépose les exports de rBang.
+pub const DOSSIER_EXPORTS: &str = "Download";
 
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
+const RELIRE: Id = id("relire-catalogue");
+const LIGNES: Id = id("lignes-catalogue");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -75,6 +86,10 @@ pub struct App {
     pub clavier: Clavier,
     essai: Edition,
     onglet_interface: usize,
+    /// Les exports de rBang lus, l'onglet du panneau Catalogue et la brique choisie.
+    pub catalogue: Option<Catalogue>,
+    onglet_catalogue: usize,
+    brique_choisie: Option<String>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
     pub racine: Option<PathBuf>,
@@ -109,6 +124,9 @@ impl App {
             clavier: Clavier::default(),
             essai: Edition::default(),
             onglet_interface: 0,
+            catalogue: None,
+            onglet_catalogue: 0,
+            brique_choisie: None,
             acces: false,
             racine: None,
             fichier_reglages: None,
@@ -167,6 +185,13 @@ impl App {
         panel.open = !ouvert;
     }
 
+    /// Relit les exports de rBang les plus récents.
+    pub fn relire(&mut self) {
+        if let Some(r) = &self.racine {
+            self.catalogue = Some(Catalogue::lire(&r.join(DOSSIER_EXPORTS)));
+        }
+    }
+
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
         for f in self.clavier.saisir(cx, zone, dt) {
             // Entrée referme le clavier
@@ -178,6 +203,10 @@ impl App {
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
+        // Les exports de rBang sont lus dès que l'accès aux fichiers est accordé
+        if self.catalogue.is_none() && self.acces {
+            self.relire();
+        }
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
@@ -302,6 +331,126 @@ impl App {
     fn contenu_panneau(&mut self, cx: &mut Cx, p: Panneau, onglets: Rect, corps: Rect) {
         match p {
             Panneau::Interface => self.interface(cx, onglets, corps),
+            Panneau::Catalogue => self.panneau_catalogue(cx, onglets, corps),
+        }
+    }
+
+    /// Le panneau Catalogue : les briques (celles qui ont leur arbre CSG), la méca et la
+    /// construction, lues dans les derniers exports de rBang.
+    fn panneau_catalogue(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
+        cx.clip(Some(onglets));
+        self.onglet_catalogue = cx.tabs(id("onglets-catalogue"), onglets.x, onglets.y, &ONGLETS_CATALOGUE, self.onglet_catalogue);
+        cx.clip(None);
+        let scroll = sub_id(id("corps-catalogue"), self.onglet_catalogue);
+        let mut b = cx.body(scroll, corps, &self.scrolls);
+        let Some(c) = self.catalogue.take() else {
+            cx.paragraph(&mut b, "Rien n'est lu tant que l'accès à tous les fichiers n'est pas accordé (panneau Interface › Système).");
+            cx.body_end(b, &mut self.scrolls);
+            return;
+        };
+        // Le fichier lu, ou pourquoi il ne l'est pas
+        fn origine<T>(s: &Option<Source<T>>, motif: &str) -> String {
+            match s {
+                None => format!("Aucun fichier {motif} dans le dossier."),
+                Some(Source { fichier, lu: Ok(_) }) => fichier.clone(),
+                Some(Source { fichier, lu: Err(e) }) => format!("{fichier} : {e}"),
+            }
+        }
+        let mut relire = false;
+        match self.onglet_catalogue {
+            0 => {
+                relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
+                cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
+                for (i, br) in c.briques().iter().enumerate() {
+                    let choisie = self.brique_choisie.as_deref() == Some(br.id.as_str());
+                    let info = format!("{} slots", br.slots.len());
+                    if cx.row_info(&mut b, sub_id(LIGNES, i), &br.nom, Some(br.couleur), &info, choisie) {
+                        self.brique_choisie = if choisie { None } else { Some(br.id.clone()) };
+                    }
+                    if !choisie {
+                        continue;
+                    }
+                    let famille = [br.famille.as_str(), br.sous_famille.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+                    if !famille.is_empty() {
+                        cx.note(&mut b, &format!("Famille : {famille}"));
+                    }
+                    if br.forme != br.nom {
+                        cx.note(&mut b, &format!("Forme : {}", br.forme));
+                    }
+                    let mut types: Vec<(&str, usize)> = Vec::new();
+                    for s in &br.slots {
+                        match types.iter_mut().find(|t| t.0 == s.type_id) {
+                            Some(t) => t.1 += 1,
+                            None => types.push((s.type_id.as_str(), 1)),
+                        }
+                    }
+                    let types: Vec<String> = types.iter().map(|(t, n)| format!("{n} × {}", c.nom_type(t))).collect();
+                    cx.note(&mut b, &format!("Slots : {}", if types.is_empty() { "aucun".into() } else { types.join(", ") }));
+                    if let Some(a) = &br.csg {
+                        let compte: Vec<String> = a.compte().iter().map(|(g, n)| format!("{n} {g}")).collect();
+                        cx.note(&mut b, &format!("CSG : {} étapes ({})", a.etapes.len(), compte.join(", ")));
+                        for d in a.defauts() {
+                            cx.note(&mut b, &format!("Défaut : {d}"));
+                        }
+                    }
+                }
+                if !c.sans_csg.is_empty() {
+                    cx.section(&mut b, "MISES DE CÔTÉ, SANS CSG");
+                    let noms: Vec<&str> = c.sans_csg.iter().map(|x| x.nom.as_str()).collect();
+                    cx.note(&mut b, &noms.join(", "));
+                }
+            }
+            1 => {
+                relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
+                cx.note(&mut b, &origine(&c.meca, "rbang-meca*.json"));
+                if let Some(m) = c.meca() {
+                    cx.section(&mut b, "TYPES DE SLOTS");
+                    for (i, t) in m.types.iter().enumerate() {
+                        let n = c.briques().iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).count();
+                        cx.row_info(&mut b, sub_id(LIGNES, 100 + i), &t.nom, None, &format!("{n} briques"), false);
+                    }
+                    let inconnus = c.types_inconnus();
+                    if !inconnus.is_empty() {
+                        cx.section(&mut b, "TYPES ABSENTS DE LA MÉCA");
+                        for (i, (t, briques)) in inconnus.iter().enumerate() {
+                            cx.row_info(&mut b, sub_id(LIGNES, 200 + i), t, None, "", false);
+                            if !briques.is_empty() {
+                                cx.note(&mut b, &format!("Utilisé par {}", briques.join(", ")));
+                            }
+                        }
+                    }
+                    cx.section(&mut b, "LIAISONS");
+                    for (i, l) in m.liaisons.iter().enumerate() {
+                        let genre = if l.genre == "weld" { "soudée".to_string() } else { format!("{} ddl", l.ddl.len()) };
+                        cx.row_info(&mut b, sub_id(LIGNES, 300 + i), &l.nom, None, &genre, false);
+                        let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{} + {}", c.nom_type(a), c.nom_type(z))).collect();
+                        cx.note(&mut b, &format!("Emboîte : {}", paires.join(" ; ")));
+                        if !l.ddl.is_empty() {
+                            cx.note(&mut b, &format!("Simulation : {}", ddls(&l.ddl)));
+                        }
+                        if !l.ddl_assemblage.is_empty() {
+                            cx.note(&mut b, &format!("Assemblage : {}", ddls(&l.ddl_assemblage)));
+                        }
+                    }
+                }
+            }
+            _ => {
+                relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTION", "Relire");
+                cx.note(&mut b, &origine(&c.construction, "rbang-scene-*.json"));
+                if let Some(k) = c.construction() {
+                    cx.note(&mut b, &format!("{} briques posées, {} types de briques, {} liaisons", k.instances.len(), k.briques.len(), k.liaisons.len()));
+                    cx.section(&mut b, "BRIQUES POSÉES");
+                    for (i, (nom, n, csg)) in c.posees().iter().enumerate() {
+                        let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
+                        cx.row_info(&mut b, sub_id(LIGNES, 400 + i), nom, None, &info, false);
+                    }
+                }
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+        self.catalogue = Some(c);
+        if relire {
+            self.relire();
         }
     }
 
@@ -434,6 +583,7 @@ impl App {
         let c = self.cam;
         r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
+        r += &format!("catalogue onglet {}, brique {}\n", ONGLETS_CATALOGUE[self.onglet_catalogue].to_lowercase(), self.brique_choisie.as_deref().unwrap_or("aucune"));
         r
     }
 
@@ -469,6 +619,34 @@ impl App {
                 self.cam = HOME;
                 Ok("vue recadrée".into())
             }
+            "catalogue" => {
+                if m.get(1).map(|s| s.as_str()) == Some("relire") || self.catalogue.is_none() {
+                    self.relire();
+                }
+                match &self.catalogue {
+                    Some(c) => Ok(c.resume()),
+                    None => Err("pas de racine du stockage".into()),
+                }
+            }
+            "onglet" => (|| {
+                let nom = m.get(1).ok_or("onglet <briques|meca|construction>")?;
+                let simple = |s: &str| s.to_lowercase().replace('é', "e");
+                self.onglet_catalogue = ONGLETS_CATALOGUE.iter().position(|o| simple(o) == simple(nom)).ok_or(format!("onglet inconnu : {nom}"))?;
+                Ok(format!("onglet {}", ONGLETS_CATALOGUE[self.onglet_catalogue]))
+            })(),
+            "brique" => (|| {
+                let quoi = m[1..].join(" ");
+                let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
+                let br = match quoi.parse::<usize>() {
+                    Ok(n) => c.briques().get(n),
+                    Err(_) => c.briques().iter().find(|b| b.nom.eq_ignore_ascii_case(&quoi) || b.id == quoi),
+                }
+                .ok_or(format!("brique introuvable : {quoi}"))?;
+                let r = format!("brique {} ({}), {} slots", br.nom, br.id, br.slots.len());
+                self.brique_choisie = Some(br.id.clone());
+                self.onglet_catalogue = 0;
+                Ok(r)
+            })(),
             _ => return None,
         })
     }
@@ -487,6 +665,36 @@ impl App {
         let [r, g, b, _] = COULEUR_CUBE;
         Scene { workspace: w, vues, fond: Theme::default().couleurs().fond, color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0], tint: 0.25 }
     }
+}
+
+/// Des degrés de liberté en clair : « rotation +z, translation [0, 0.7, 0.7] ».
+fn ddls(d: &[Ddl]) -> String {
+    let axe = |a: [f32; 3]| -> String {
+        for (i, nom) in ["x", "y", "z"].iter().enumerate() {
+            let mut u = [0.0; 3];
+            for s in [1.0, -1.0] {
+                u[i] = s;
+                if a == u {
+                    return format!("{}{nom}", if s > 0.0 { "+" } else { "-" });
+                }
+            }
+        }
+        format!("[{}, {}, {}]", a[0], a[1], a[2])
+    };
+    let borne = |x: Option<f32>| x.map(|v| format!("{v}")).unwrap_or("…".into());
+    d.iter()
+        .map(|x| {
+            let mut s = format!("{} {}", x.genre, axe(x.axe));
+            if x.min.is_some() || x.max.is_some() {
+                s += &format!(" de {} à {}", borne(x.min), borne(x.max));
+            }
+            if let Some(p) = x.pas {
+                s += &format!(" par pas de {p}");
+            }
+            s
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]

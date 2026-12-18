@@ -445,6 +445,41 @@ impl Cx<'_> {
         clicked
     }
 
+    /// Ligne de liste avec, à droite, une indication pâle (un nombre, un état).
+    pub fn row_info(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, info: &str, selected: bool) -> bool {
+        let (y, c) = (b.y, self.couleurs());
+        let clicked = self.row(b, id, label, swatch, selected);
+        if !info.is_empty() {
+            let cy = y + (b.y - y) / 2.0;
+            self.text_right(b.x + b.w, cy, info, 14.0, c.pale);
+        }
+        clicked
+    }
+
+    /// Titre de section avec, à droite, un lien texte. Renvoie vrai à l'appui du lien.
+    pub fn section_lien(&mut self, b: &mut Body, id: Id, title: &str, lien: &str) -> bool {
+        let y0 = b.y;
+        self.section(b, title);
+        let c = self.couleurs();
+        let w = self.measure(lien, 14.0);
+        let cy = y0 + (10.0 + 12.0 * self.theme.texte) * self.dp;
+        let zone = Rect::new(b.x + b.w - w - 12.0 * self.dp, cy - 18.0 * self.dp, w + 24.0 * self.dp, 36.0 * self.dp);
+        let clicked = self.ui.click(id, zone, Some(b.id));
+        self.text_right(b.x + b.w, cy, lien, 14.0, if self.ui.pressed(id) { c.texte } else { c.accent });
+        clicked
+    }
+
+    /// Texte pâle et plus petit, en retrait : le détail d'une ligne.
+    pub fn note(&mut self, b: &mut Body, s: &str) {
+        let (px, c, k) = (self.px(13.5), self.couleurs(), self.theme.texte);
+        let retrait = 12.0 * self.dp;
+        for line in self.text.wrap(s, px, b.w - retrait) {
+            self.label(b.x + retrait, b.y + 9.0 * self.dp * k, &line, 13.5, c.pale);
+            b.y += 19.0 * self.dp * k;
+        }
+        b.y += 4.0 * self.dp;
+    }
+
     pub fn toggle(&mut self, b: &mut Body, id: Id, label: &str, value: &mut bool) {
         let r = Rect::new(b.x, b.y, b.w, (self.theme.ligne * self.dp).round());
         let c = self.couleurs();

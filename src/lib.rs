@@ -1,4 +1,5 @@
-//! Briques : modèle d'application Android en Rust, tiré de Rustine.
+//! Briques : lire et exploiter les formats de rBang (assemblage de briques), application
+//! Android en Rust tirée de Templapp.
 //!
 //! - `gles`, `renderer`, `android` : ce qui touche à OpenGL ES et à Android ;
 //! - `acces` : l'accès à tous les fichiers, demandé par JNI ;
@@ -8,6 +9,7 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
+//! - `json`, `rbang` : les exports de rBang (briques, méca, constructions) ;
 //! - `app` : l'application elle-même, à adapter.
 
 pub mod acces;
@@ -16,8 +18,10 @@ pub mod app;
 pub mod clavier;
 pub mod draw;
 pub mod gles;
+pub mod json;
 pub mod math;
 pub mod pilote;
+pub mod rbang;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;
