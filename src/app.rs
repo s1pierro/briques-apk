@@ -39,7 +39,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -414,13 +414,7 @@ impl App {
     fn importer(&mut self) -> Result<String, String> {
         let k = self.catalogue.as_ref().and_then(|c| c.construction()).ok_or("aucune construction lue")?;
         let instances = k.instances.clone();
-        let base = "Construction";
-        let mut nom = base.to_string();
-        let mut n = 1;
-        while self.verses.iter().any(|v| v.nom == nom) {
-            n += 1;
-            nom = format!("{base} {n}");
-        }
+        let nom = self.nom_libre(|n| if n == 1 { "Construction".into() } else { format!("Construction {n}") });
         self.verses.push(Verse { nom: nom.clone(), brique: None, instances });
         let i = self.verses.len() - 1;
         if let Some(c) = self.cellules.get_mut(&self.active) {
@@ -465,8 +459,19 @@ impl App {
                         c.cadree = None;
                     }
                 }
-                Changement::Fermee(f) => {
-                    self.cellules.remove(&f);
+                Changement::Fermee { id, grandies } => {
+                    // Le verse que plus aucune cellule ne montre disparaît avec elle
+                    if let Some(c) = self.cellules.remove(&id) {
+                        if !self.cellules.values().any(|x| x.verse == c.verse) {
+                            self.oublier_verse(c.verse);
+                        }
+                    }
+                    // Les cellules qui ont pris sa place, plus grandes, se recadrent
+                    for g in grandies {
+                        if let Some(c) = self.cellules.get_mut(&g) {
+                            c.cadree = None;
+                        }
+                    }
                 }
                 Changement::Mode { .. } => {}
             }
@@ -480,6 +485,27 @@ impl App {
                 self.active = *f;
             }
         }
+    }
+
+    /// Retire le verse `v` ; les cellules qui montrent un verse suivant suivent
+    /// son nouveau rang. Le dernier verse reste.
+    fn oublier_verse(&mut self, v: usize) {
+        if v >= self.verses.len() || self.verses.len() == 1 {
+            return;
+        }
+        self.verses.remove(v);
+        for c in self.cellules.values_mut() {
+            if c.verse > v {
+                c.verse -= 1;
+            } else if c.verse == v {
+                c.verse = 0;
+            }
+        }
+    }
+
+    /// Le premier nom `nom(n)`, n = 1, 2…, qu'aucun verse ne porte.
+    fn nom_libre(&self, nom: impl Fn(usize) -> String) -> String {
+        (1..).map(nom).find(|x| !self.verses.iter().any(|v| &v.nom == x)).unwrap_or_default()
     }
 
     /// Recueille le calcul fini, et lance celui de la brique choisie s'il manque.
@@ -627,9 +653,17 @@ impl App {
             }
         }
         // Le menu ouvert d'une barre, par-dessus les cellules
-        let noms: Vec<String> = self.verses.iter().map(|v| v.nom.clone()).collect();
         let cellules = &self.cellules;
-        let choix = self.surface.dessus(cx, &MODES, &noms, &|f| cellules.get(&f).map(|c| c.verse));
+        let montre = |v: usize, sauf: Option<CelluleId>| cellules.iter().any(|(g, c)| Some(*g) != sauf && c.verse == v);
+        let noms: Vec<(String, bool)> = self.verses.iter().enumerate().map(|(i, v)| (v.nom.clone(), !montre(i, None))).collect();
+        let verses = &self.verses;
+        let perte = |f: CelluleId| {
+            let v = cellules.get(&f)?.verse;
+            let x = verses.get(v).filter(|_| !montre(v, Some(f)))?;
+            // Un verse vide se quitte sans confirmation
+            (x.brique.is_some() || !x.instances.is_empty()).then(|| x.nom.clone())
+        };
+        let choix = self.surface.dessus(cx, &MODES, &noms, &|f| cellules.get(&f).map(|c| c.verse), &perte);
         if let Some((f, choix)) = choix {
             self.montrer_verse(f, choix);
         }
@@ -746,17 +780,32 @@ impl App {
     /// La cellule `f` montre un autre verse, ou un verse nouveau.
     fn montrer_verse(&mut self, f: CelluleId, choix: Choix) {
         let i = match choix {
+            Choix::Supprimer(i) => {
+                // Seul un verse qu'aucune cellule ne montre se supprime
+                if !self.cellules.values().any(|c| c.verse == i) {
+                    self.oublier_verse(i);
+                }
+                return;
+            }
             Choix::Element(i) if i < self.verses.len() => i,
             Choix::Element(_) => return,
             Choix::Nouveau => {
-                self.verses.push(Verse::vide(format!("Verse {}", self.verses.len() + 1)));
+                let nom = self.nom_libre(|n| format!("Verse {n}"));
+                self.verses.push(Verse::vide(nom));
                 self.verses.len() - 1
             }
         };
+        let avant = self.cellules.get(&f).map(|c| c.verse);
         if let Some(c) = self.cellules.get_mut(&f) {
             c.verse = i;
         }
         self.active = f;
+        // Le verse quitté, que plus aucune cellule ne montre, disparaît
+        if let Some(v) = avant.filter(|&v| v != i) {
+            if !self.cellules.values().any(|c| c.verse == v) {
+                self.oublier_verse(v);
+            }
+        }
     }
 
     /// La barre de l'application : une pastille aplatie par panneau à gauche, l'heure
@@ -1187,10 +1236,27 @@ impl App {
                 self.suivre_surface();
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
             }
+            "menu" => {
+                match m.get(1).map(|s| s.as_str()) {
+                    Some("verse") => self.surface.ouvrir_menu(self.active, true),
+                    Some("mode") => self.surface.ouvrir_menu(self.active, false),
+                    _ => self.surface.fermer_menu(),
+                }
+                Ok("menu".into())
+            }
             "verse" => (|| {
                 match m.get(1).map(|s| s.as_str()) {
                     None => {}
                     Some("nouveau") => self.montrer_verse(self.active, Choix::Nouveau),
+                    Some("supprimer") => {
+                        let i = m.get(2).and_then(|n| n.parse::<usize>().ok()).filter(|i| (1..=self.verses.len()).contains(i)).ok_or(format!("verse supprimer 1 à {}", self.verses.len()))?;
+                        if self.cellules.values().any(|c| c.verse == i - 1) {
+                            return Err(format!("{} est montré par une cellule", self.verses[i - 1].nom));
+                        }
+                        let nom = self.verses[i - 1].nom.clone();
+                        self.montrer_verse(self.active, Choix::Supprimer(i - 1));
+                        return Ok(format!("{nom} supprimé"));
+                    }
                     Some(n) => {
                         let i = n.parse::<usize>().ok().filter(|i| (1..=self.verses.len()).contains(i)).ok_or(format!("verse 1 à {}", self.verses.len()))?;
                         self.montrer_verse(self.active, Choix::Element(i - 1));

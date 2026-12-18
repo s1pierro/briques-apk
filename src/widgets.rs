@@ -118,6 +118,8 @@ pub enum Icon {
     ScinderLignes,
     /// Quatre coins d'un cadre : recadrer la vue.
     Cadrer,
+    /// Une corbeille : supprimer.
+    Corbeille,
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -330,6 +332,7 @@ impl Cx<'_> {
                     self.dl.line(p(1.0, 0.5), p(-2.0, 5.5), 2.2 * u, s);
                 }
             }
+            Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
             Icon::Plus => {
                 self.dl.line(p(-8.0, 0.0), p(8.0, 0.0), t, color);
                 self.dl.line(p(0.0, -8.0), p(0.0, 8.0), t, color);
@@ -355,6 +358,98 @@ impl Cx<'_> {
             Icon::Close => {
                 self.dl.line(p(-6.0, -6.0), p(6.0, 6.0), t, color);
                 self.dl.line(p(6.0, -6.0), p(-6.0, 6.0), t, color);
+            }
+        }
+    }
+
+    /// Trace un chemin SVG d'iconoir (commandes absolues M L H V C Z, repère 24 × 24)
+    /// dans le carré `r`, en traits droits.
+    fn trace_svg(&mut self, chemin: &str, r: Rect, t: f32, color: Color) {
+        let u = r.w.min(r.h) / 24.0;
+        let (x0, y0) = (r.cx() - 12.0 * u, r.cy() - 12.0 * u);
+        let q = |x: f32, y: f32| [x0 + x * u, y0 + y * u];
+        // Les jetons : lettres et nombres
+        let mut jetons: Vec<Result<char, f32>> = Vec::new();
+        let mut nombre = String::new();
+        let fin = |n: &mut String, j: &mut Vec<Result<char, f32>>| {
+            if !n.is_empty() {
+                if let Ok(v) = n.parse() {
+                    j.push(Err(v));
+                }
+                n.clear();
+            }
+        };
+        for ch in chemin.chars() {
+            match ch {
+                'A'..='Z' | 'a'..='z' => {
+                    fin(&mut nombre, &mut jetons);
+                    jetons.push(Ok(ch));
+                }
+                '-' if !nombre.is_empty() && !nombre.ends_with('e') => {
+                    fin(&mut nombre, &mut jetons);
+                    nombre.push(ch);
+                }
+                '.' if nombre.contains('.') => {
+                    fin(&mut nombre, &mut jetons);
+                    nombre.push(ch);
+                }
+                '0'..='9' | '.' | '-' => nombre.push(ch),
+                _ => fin(&mut nombre, &mut jetons),
+            }
+        }
+        fin(&mut nombre, &mut jetons);
+        let (mut i, mut cmd) = (0, 'M');
+        let (mut cur, mut debut) = ([0.0f32; 2], [0.0f32; 2]);
+        let lire = |i: &mut usize, n: usize| -> Option<Vec<f32>> {
+            let v: Vec<f32> = jetons.get(*i..*i + n)?.iter().map(|j| j.err()).collect::<Option<Vec<f32>>>()?;
+            *i += n;
+            Some(v)
+        };
+        while i < jetons.len() {
+            if let Ok(c) = jetons[i] {
+                cmd = c;
+                i += 1;
+                if c == 'Z' || c == 'z' {
+                    self.dl.line(q(cur[0], cur[1]), q(debut[0], debut[1]), t, color);
+                    cur = debut;
+                    continue;
+                }
+            }
+            match cmd {
+                'M' => {
+                    let Some(v) = lire(&mut i, 2) else { break };
+                    cur = [v[0], v[1]];
+                    debut = cur;
+                    cmd = 'L';
+                }
+                'L' => {
+                    let Some(v) = lire(&mut i, 2) else { break };
+                    self.dl.line(q(cur[0], cur[1]), q(v[0], v[1]), t, color);
+                    cur = [v[0], v[1]];
+                }
+                'H' => {
+                    let Some(v) = lire(&mut i, 1) else { break };
+                    self.dl.line(q(cur[0], cur[1]), q(v[0], cur[1]), t, color);
+                    cur[0] = v[0];
+                }
+                'V' => {
+                    let Some(v) = lire(&mut i, 1) else { break };
+                    self.dl.line(q(cur[0], cur[1]), q(cur[0], v[0]), t, color);
+                    cur[1] = v[0];
+                }
+                'C' => {
+                    let Some(v) = lire(&mut i, 6) else { break };
+                    let mut a = cur;
+                    for s in 1..=8 {
+                        let s = s as f32 / 8.0;
+                        let m = 1.0 - s;
+                        let b = [0, 1].map(|k| m * m * m * cur[k] + 3.0 * m * m * s * v[k] + 3.0 * m * s * s * v[2 + k] + s * s * s * v[4 + k]);
+                        self.dl.line(q(a[0], a[1]), q(b[0], b[1]), t, color);
+                        a = b;
+                    }
+                    cur = [v[4], v[5]];
+                }
+                _ => break,
             }
         }
     }
@@ -580,3 +675,6 @@ impl Cx<'_> {
         clicked
     }
 }
+
+/// Le tracé de la corbeille (dev-rust/icons/s1p--corbeille.svg, dans le style d'iconoir).
+const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";

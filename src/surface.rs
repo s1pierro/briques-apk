@@ -45,6 +45,7 @@ const FOND_MENU: Id = id("surface/fond-menu");
 const LIGNE_MENU: Id = id("surface/ligne-menu");
 const PARTAGE_ID: Id = id("surface/partage");
 const DEFILE_ID: Id = id("surface/menu-defile");
+const CORBEILLE_ID: Id = id("surface/corbeille");
 
 /// Le sens d'un partage : `Colonnes`, côte à côte (la première à gauche) ; `Lignes`,
 /// l'une sur l'autre (la première en haut).
@@ -75,11 +76,12 @@ pub struct Placee {
     pub etiquette: Rect,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Changement {
     /// `de` s'est partagée ; `nouvelle` est née, avec le même mode.
     Partagee { de: CelluleId, nouvelle: CelluleId },
-    Fermee(CelluleId),
+    /// `id` s'est fermée ; les cellules `grandies` ont pris sa place.
+    Fermee { id: CelluleId, grandies: Vec<CelluleId> },
     Mode { id: CelluleId, mode: u32 },
 }
 
@@ -89,6 +91,8 @@ pub enum Choix {
     /// La ligne `i` de la liste donnée par l'application.
     Element(usize),
     Nouveau,
+    /// Supprimer la ligne `i` (touchée par sa corbeille, puis confirmée).
+    Supprimer(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,7 +106,10 @@ enum Menu {
 enum Clic {
     Element(usize),
     Partage(Sens),
-    Action,
+    /// La ligne fixe `j`.
+    Action(usize),
+    /// La corbeille de la ligne `i`.
+    Corbeille(usize),
 }
 
 pub struct Surface {
@@ -113,6 +120,9 @@ pub struct Surface {
     menu: Option<(CelluleId, Menu)>,
     /// Le défilement de la liste du menu ouvert : son ouverture et le décalage (px).
     menu_defile: (Option<(CelluleId, Menu)>, f32),
+    /// Dans le menu de l'étiquette, le choix qui attend sa confirmation, et ce
+    /// qu'il supprimerait.
+    confirmer: Option<(Choix, String)>,
     rect: Rect,
     placees: Vec<Placee>,
     changements: Vec<Changement>,
@@ -142,6 +152,16 @@ impl Noeud {
                 let (ra, rb) = couper(r, *sens, *ratio);
                 a.disposer(ra, out);
                 b.disposer(rb, out);
+            }
+        }
+    }
+
+    fn ids(&self, v: &mut Vec<CelluleId>) {
+        match self {
+            Noeud::Cellule { id, .. } => v.push(*id),
+            Noeud::Partage { a, b, .. } => {
+                a.ids(v);
+                b.ids(v);
             }
         }
     }
@@ -258,7 +278,7 @@ impl Surface {
     }
 
     fn de(racine: Noeud) -> Surface {
-        Surface { suivant: racine.max_id() + 1, racine, tirage: None, menu: None, menu_defile: (None, 0.0), rect: Rect::default(), placees: Vec::new(), changements: Vec::new(), touchee: None }
+        Surface { suivant: racine.max_id() + 1, racine, tirage: None, menu: None, menu_defile: (None, 0.0), confirmer: None, rect: Rect::default(), placees: Vec::new(), changements: Vec::new(), touchee: None }
     }
 
     /// Les cellules dans le rectangle `r` : identifiant, mode et cadre.
@@ -332,8 +352,8 @@ impl Surface {
 
     /// Ferme la cellule `f` : sa voisine reprend la place. La dernière ne se ferme pas.
     pub fn fermer(&mut self, f: CelluleId) -> bool {
-        fn oter(n: &mut Noeud, f: CelluleId) -> bool {
-            let Noeud::Partage { a, b, .. } = n else { return false };
+        fn oter(n: &mut Noeud, f: CelluleId) -> Option<Vec<CelluleId>> {
+            let Noeud::Partage { a, b, .. } = n else { return None };
             let reste = if matches!(**a, Noeud::Cellule { id, .. } if id == f) {
                 Some(std::mem::replace(&mut **b, Noeud::Cellule { id: 0, mode: 0 }))
             } else if matches!(**b, Noeud::Cellule { id, .. } if id == f) {
@@ -343,19 +363,19 @@ impl Surface {
             };
             match reste {
                 Some(r) => {
+                    let mut grandies = Vec::new();
+                    r.ids(&mut grandies);
                     *n = r;
-                    true
+                    Some(grandies)
                 }
-                None => oter(a, f) || oter(b, f),
+                None => oter(a, f).or_else(|| oter(b, f)),
             }
         }
-        if !oter(&mut self.racine, f) {
-            return false;
-        }
+        let Some(grandies) = oter(&mut self.racine, f) else { return false };
         if self.menu.is_some_and(|m| m.0 == f) {
             self.menu = None;
         }
-        self.changements.push(Changement::Fermee(f));
+        self.changements.push(Changement::Fermee { id: f, grandies });
         true
     }
 
@@ -438,6 +458,7 @@ impl Surface {
             if cx.ui.clicked(tk) {
                 self.touchee = Some(p.id);
                 self.menu = if self.menu == Some((p.id, quoi)) { None } else { Some((p.id, quoi)) };
+                self.confirmer = None;
             }
             if self.menu == Some((p.id, quoi)) || cx.ui.pressed(tk) {
                 cx.dl.rrect(zone.inset(3.0 * d), cx.theme.rayon(zone.h - 6.0 * d), col.puce);
@@ -529,15 +550,21 @@ impl Surface {
     /// Le menu ouvert, par-dessus le contenu des cellules. `liste` : les lignes du menu
     /// de l'étiquette ; `actuel` : celle de chaque cellule. Renvoie le choix fait dans
     /// le menu de l'étiquette ; les choix du menu du mode passent par `changements`.
-    pub fn dessus(&mut self, cx: &mut Cx, modes: &[(&str, Icon)], liste: &[String], actuel: &dyn Fn(CelluleId) -> Option<usize>) -> Option<(CelluleId, Choix)> {
+    ///
+    /// `liste` : le nom de chaque verse, et s'il peut être supprimé (corbeille en
+    /// bout de ligne). `perte(f)` : le verse que la cellule `f` ferait disparaître
+    /// en le quittant, s'il faut le confirmer.
+    pub fn dessus(&mut self, cx: &mut Cx, modes: &[(&str, Icon)], liste: &[(String, bool)], actuel: &dyn Fn(CelluleId) -> Option<usize>, perte: &dyn Fn(CelluleId) -> Option<String>) -> Option<(CelluleId, Choix)> {
         let Some((p, quoi)) = self.menu.and_then(|(f, q)| self.placees.iter().find(|p| p.id == f).map(|p| (*p, q))) else {
             self.menu = None;
             self.menu_defile = (None, 0.0);
+            self.confirmer = None;
             return None;
         };
         // Toucher hors du menu le referme
         if cx.ui.click(FOND_MENU, self.rect, None) {
             self.menu = None;
+            self.confirmer = None;
             return None;
         }
         match quoi {
@@ -547,7 +574,7 @@ impl Surface {
                 if self.nombre() > 1 {
                     fixes.push(Some(("Fermer la cellule", Icon::Close)));
                 }
-                match self.menu_liste(cx, &p, false, &elements, Some(p.mode as usize), &fixes) {
+                match self.menu_liste(cx, &p, false, &elements, &[], Some(p.mode as usize), &fixes) {
                     Some(Clic::Element(i)) => {
                         self.menu = None;
                         if i as u32 != p.mode {
@@ -558,21 +585,53 @@ impl Surface {
                         self.menu = None;
                         self.partager(p.id, sens);
                     }
-                    Some(Clic::Action) => {
+                    Some(Clic::Action(_)) => {
                         self.menu = None;
                         self.fermer(p.id);
                     }
-                    None => {}
+                    _ => {}
                 }
                 None
             }
             Menu::Etiquette => {
-                let elements: Vec<(String, Option<Icon>)> = liste.iter().map(|n| (n.clone(), None)).collect();
-                let choix = match self.menu_liste(cx, &p, true, &elements, actuel(p.id), &[Some(("Nouveau verse", Icon::Plus))]) {
+                // La confirmation d'une suppression : la question, puis Supprimer / Annuler
+                if let Some((choix, texte)) = self.confirmer.clone() {
+                    let fixes = [Some(("Supprimer", Icon::Corbeille)), Some(("Annuler", Icon::Close))];
+                    return match self.menu_liste(cx, &p, true, &[(texte, None)], &[], None, &fixes) {
+                        Some(Clic::Action(0)) => {
+                            self.menu = None;
+                            self.confirmer = None;
+                            Some((p.id, choix))
+                        }
+                        Some(Clic::Action(_)) => {
+                            self.confirmer = None;
+                            None
+                        }
+                        _ => None,
+                    };
+                }
+                let elements: Vec<(String, Option<Icon>)> = liste.iter().map(|(n, _)| (n.clone(), None)).collect();
+                let corbeilles: Vec<bool> = liste.iter().map(|x| x.1).collect();
+                let ici = actuel(p.id);
+                let choix = match self.menu_liste(cx, &p, true, &elements, &corbeilles, ici, &[Some(("Nouveau verse", Icon::Plus))]) {
+                    Some(Clic::Element(i)) if Some(i) == ici => {
+                        self.menu = None;
+                        return None;
+                    }
                     Some(Clic::Element(i)) => Choix::Element(i),
-                    Some(Clic::Action) => Choix::Nouveau,
+                    Some(Clic::Action(_)) => Choix::Nouveau,
+                    Some(Clic::Corbeille(i)) => {
+                        let nom = liste.get(i).map_or(String::new(), |x| x.0.clone());
+                        self.confirmer = Some((Choix::Supprimer(i), format!("Supprimer « {nom} » ?")));
+                        return None;
+                    }
                     _ => return None,
                 };
+                // Quitter un verse que nulle autre cellule ne montre le supprime
+                if let Some(nom) = perte(p.id) {
+                    self.confirmer = Some((choix, format!("Quitter et supprimer « {nom} » ?")));
+                    return None;
+                }
                 self.menu = None;
                 Some((p.id, choix))
             }
@@ -582,7 +641,9 @@ impl Surface {
     /// Dessine un menu au-dessus de la barre de `p` : à gauche, sous le titre, ou à
     /// droite, sous l'étiquette. La liste des `elements` défile si la place manque ;
     /// les lignes `fixes` restent en bas (`None` : la ligne des deux partages).
-    fn menu_liste(&mut self, cx: &mut Cx, p: &Placee, a_droite: bool, elements: &[(String, Option<Icon>)], actuel: Option<usize>, fixes: &[Option<(&str, Icon)>]) -> Option<Clic> {
+    /// Une corbeille au bout des lignes `i` où `corbeilles[i]`.
+    #[allow(clippy::too_many_arguments)]
+    fn menu_liste(&mut self, cx: &mut Cx, p: &Placee, a_droite: bool, elements: &[(String, Option<Icon>)], corbeilles: &[bool], actuel: Option<usize>, fixes: &[Option<(&str, Icon)>]) -> Option<Clic> {
         let (d, col) = (cx.dp, cx.couleurs());
         let ouverture = self.menu;
         let lignes = elements.len() + fixes.len();
@@ -633,6 +694,17 @@ impl Surface {
                 tx = l.x + 18.0 * d + ic;
             }
             cx.text_at(tx, l.cy(), nom, 15.0, if est { col.accent } else { col.texte });
+            if corbeilles.get(i) == Some(&true) {
+                let c = Rect::new(l.right() - lh, l.y, lh, lh);
+                let ck = sub_id(CORBEILLE_ID, i);
+                if cx.ui.click(ck, c, if defilante { Some(DEFILE_ID) } else { None }) {
+                    clic = Some(Clic::Corbeille(i));
+                }
+                if cx.ui.pressed(ck) {
+                    cx.dl.rrect(c.inset(4.0 * d), 8.0 * d, col.puce);
+                }
+                cx.icon(Rect::new(c.cx() - ic / 2.0, c.cy() - ic / 2.0, ic, ic), Icon::Corbeille, col.pale);
+            }
             cx.clip(None);
         }
         for (j, fixe) in fixes.iter().enumerate() {
@@ -656,7 +728,7 @@ impl Surface {
                 Some((nom, icone)) => {
                     let k = sub_id(LIGNE_MENU, 10_000 + j);
                     if cx.ui.click(k, l, None) {
-                        clic = Some(Clic::Action);
+                        clic = Some(Clic::Action(j));
                     }
                     if cx.ui.pressed(k) {
                         cx.dl.rrect(l, 8.0 * d, col.puce);
@@ -678,6 +750,13 @@ impl Surface {
     /// Ouvre ou referme un menu, pour le pilote : celui du mode, ou de l'étiquette.
     pub fn ouvrir_menu(&mut self, f: CelluleId, etiquette: bool) {
         self.menu = Some((f, if etiquette { Menu::Etiquette } else { Menu::Mode }));
+        self.confirmer = None;
+    }
+
+    /// Referme le menu ouvert, pour le pilote.
+    pub fn fermer_menu(&mut self) {
+        self.menu = None;
+        self.confirmer = None;
     }
 }
 
