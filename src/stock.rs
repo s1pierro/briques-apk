@@ -550,8 +550,19 @@ pub struct Compte {
 }
 
 impl Compte {
-    fn texte(&self, genre: &str) -> String {
-        let mut s = format!("{genre} : {} nouveaux, {} mis à jour, {} inchangés", self.nouveaux, self.mis_a_jour, self.inchanges);
+    /// Le bilan, accordé : `feminin` pour les briques, les liaisons, les
+    /// constructions.
+    fn texte(&self, genre: &str, feminin: bool) -> String {
+        let accord = |n: usize, singulier: (&str, &str), pluriel: (&str, &str)| {
+            let (m, f) = if n > 1 { pluriel } else { singulier };
+            format!("{n} {}", if feminin { f } else { m })
+        };
+        let mut s = format!(
+            "{genre} : {}, {}, {}",
+            accord(self.nouveaux, ("nouveau", "nouvelle"), ("nouveaux", "nouvelles")),
+            accord(self.mis_a_jour, ("mis à jour", "mise à jour"), ("mis à jour", "mises à jour")),
+            accord(self.inchanges, ("inchangé", "inchangée"), ("inchangés", "inchangées")),
+        );
         for e in &self.erreurs {
             s += &format!("\n  {e}");
         }
@@ -600,6 +611,7 @@ pub fn date_iso(ms: u64) -> String {
 /// briques et les liaisons qui les relient. Rend aussi les types de slots utilisés
 /// mais absents de la méca.
 pub fn construction_de_scene(scene: &Construction, fichier: &str, catalogue: &[Brique], meca: Option<&crate::rbang::Meca>) -> (Construction, Vec<String>) {
+    let sources: Vec<Brique> = scene.briques.iter().chain(catalogue).cloned().collect();
     let nom_fichier = Path::new(fichier).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fichier.to_string());
     let horodatage: String = nom_fichier.chars().filter(|c| c.is_ascii_digit()).collect();
     let date = horodatage.parse::<u64>().ok().map(date_iso).unwrap_or_default();
@@ -611,12 +623,23 @@ pub fn construction_de_scene(scene: &Construction, fichier: &str, catalogue: &[B
         instances: scene.instances.clone(),
         ..Default::default()
     };
+    let absents = completer(&mut k, &sources, meca, &scene.liaisons);
+    (k, absents)
+}
+
+/// Complète une construction d'après ses instances : la copie de chaque brique
+/// posée (prise dans `sources`, la première trouvée), les types de slots de ces
+/// briques et les liaisons qui les relient (celles de `liaisons`, sinon de la
+/// méca). Rend les types de slots utilisés mais absents de la méca.
+pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&crate::rbang::Meca>, liaisons: &[Liaison]) -> Vec<String> {
+    k.briques.clear();
+    k.types.clear();
     // Les briques posées, une fois chacune, dans l'ordre de leur première pose
-    for i in &scene.instances {
+    for i in &k.instances {
         if k.briques.iter().any(|b| b.id == i.brique) {
             continue;
         }
-        if let Some(b) = scene.briques.iter().chain(catalogue).find(|b| b.id == i.brique) {
+        if let Some(b) = sources.iter().find(|b| b.id == i.brique) {
             k.briques.push(b.clone());
         }
     }
@@ -636,9 +659,10 @@ pub fn construction_de_scene(scene: &Construction, fichier: &str, catalogue: &[B
         }
     }
     // Les liaisons dont une paire relie deux de ces types
-    let liaisons = if scene.liaisons.is_empty() { meca.map(|m| m.liaisons.as_slice()).unwrap_or(&[]) } else { scene.liaisons.as_slice() };
-    k.liaisons = liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| utilises.contains(&a.as_str()) && utilises.contains(&b.as_str()))).cloned().collect();
-    (k, absents)
+    let liaisons = if liaisons.is_empty() { meca.map(|m| m.liaisons.as_slice()).unwrap_or(&[]) } else { liaisons };
+    let reliees: Vec<Liaison> = liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| utilises.contains(&a.as_str()) && utilises.contains(&b.as_str()))).cloned().collect();
+    k.liaisons = reliees;
+    absents
 }
 
 /// Importe les derniers exports de rBang dans le stockage : briques (avec ou sans
@@ -648,15 +672,15 @@ pub fn importer_rbang(st: &Stock, c: &crate::rbang::Catalogue) -> String {
     let mut r = Vec::new();
     let briques: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
     if c.briques.is_some() {
-        r.push(ranger(&st.briques(), &briques, |b| &b.id, |b| st.enregistrer_brique(b)).texte("briques"));
+        r.push(ranger(&st.briques(), &briques, |b| &b.id, |b| st.enregistrer_brique(b)).texte("briques", true));
     } else {
         r.push("briques : aucun export rbang-bricks dans Download".into());
     }
     let meca = c.meca();
     match meca {
         Some(m) => {
-            r.push(ranger(&st.types_slots(), &m.types, |t| &t.id, |t| st.enregistrer_type_slot(t)).texte("types de slots"));
-            r.push(ranger(&st.liaisons(), &m.liaisons, |l| &l.id, |l| st.enregistrer_liaison(l)).texte("liaisons"));
+            r.push(ranger(&st.types_slots(), &m.types, |t| &t.id, |t| st.enregistrer_type_slot(t)).texte("types de slots", false));
+            r.push(ranger(&st.liaisons(), &m.liaisons, |l| &l.id, |l| st.enregistrer_liaison(l)).texte("liaisons", true));
             // Les types que citent les liaisons sans que la méca les définisse
             let mut cites: Vec<&str> = Vec::new();
             for (a, b) in m.liaisons.iter().flat_map(|l| &l.paires) {
@@ -675,7 +699,7 @@ pub fn importer_rbang(st: &Stock, c: &crate::rbang::Catalogue) -> String {
     match (&c.construction, c.construction()) {
         (Some(src), Some(scene)) => {
             let (k, absents) = construction_de_scene(scene, &src.fichier, &briques, meca);
-            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |k| st.enregistrer_construction(k)).texte("construction");
+            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |k| st.enregistrer_construction(k)).texte("construction", true);
             s += &format!("\n  {} ({}) : {} briques posées, {} types de briques, {} types de slots, {} liaisons", k.nom, k.id, k.instances.len(), k.briques.len(), k.types.len(), k.liaisons.len());
             if !absents.is_empty() {
                 s += &format!("\n  types de slots de ses briques absents de la méca : {}", absents.join(", "));

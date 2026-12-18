@@ -19,7 +19,8 @@ use crate::draw::{Color, Rect};
 use crate::math::{self, Mat4};
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
-use crate::rbang::{Arbre, Brique, Catalogue, Ddl, Instance, Source};
+use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Instance, Source};
+use crate::stock::{self, Stock};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
@@ -39,7 +40,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], format (essai du format interne dans Briques/essai-format), importer-rbang (exports rBang vers le stockage), importer, vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 1] = [("Visualisation", Icon::Cube)];
@@ -57,7 +58,7 @@ fn cle_mode(m: u32) -> String {
 pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
 
 /// Les onglets du panneau Catalogue.
-const ONGLETS_CATALOGUE: [&str; 3] = ["Briques", "Méca", "Construction"];
+const ONGLETS_CATALOGUE: [&str; 3] = ["Briques", "Méca", "Constructions"];
 
 /// Le dossier, sous la racine du stockage, où le navigateur dépose les exports de rBang.
 pub const DOSSIER_EXPORTS: &str = "Download";
@@ -68,7 +69,6 @@ const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
-const IMPORTER: Id = id("importer-construction");
 const STOCKER: Id = id("importer-rbang");
 const LIGNES: Id = id("lignes-catalogue");
 
@@ -158,39 +158,52 @@ fn boite(objets: &[(Arc<Maillage>, Mat4)]) -> Option<([f32; 3], [f32; 3])> {
 }
 
 /// Un verse : un monde 3D montré par une ou plusieurs cellules. Il montre une brique
-/// seule (choisie dans le catalogue), ou les briques posées d'une construction
-/// importée : un verse qui a des instances ne change pas quand on choisit une brique.
+/// seule (choisie dans le catalogue), ou une construction du stockage : un verse
+/// construction ne change pas quand on choisit une brique.
 #[derive(Clone, Debug)]
 pub struct Verse {
     pub nom: String,
     pub brique: Option<String>,
-    pub instances: Vec<Instance>,
+    /// La construction montrée : sa copie de travail, autonome (ses briques sont
+    /// dessinées d'après les copies qu'elle embarque).
+    pub construction: Option<Arc<Construction>>,
+    /// L'id de construction lu dans espace.txt, tant que le stockage ne l'a pas
+    /// donnée.
+    a_charger: Option<String>,
+    /// Les briques posées d'un espace.txt d'avant la 0.9, à convertir une fois en
+    /// construction du stockage.
+    anciennes: Vec<Instance>,
 }
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, instances: Vec::new() }
+        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new() }
     }
 
-    /// Ce que montre le verse, pour savoir si une cellule s'est déjà cadrée dessus.
+    fn est_construction(&self) -> bool {
+        self.construction.is_some() || self.a_charger.is_some() || !self.anciennes.is_empty()
+    }
+
+    /// Les briques posées.
+    fn instances(&self) -> &[Instance] {
+        self.construction.as_ref().map_or(self.anciennes.as_slice(), |k| k.instances.as_slice())
+    }
+
+    /// Ce que montre le verse, pour savoir si une cellule s'est déjà cadrée dessus ;
+    /// rien tant que sa construction n'est pas là.
     fn contenu(&self) -> Option<String> {
-        if self.instances.is_empty() {
-            self.brique.clone()
-        } else {
-            Some(format!("construction de {} briques", self.instances.len()))
+        match &self.construction {
+            Some(k) => Some(format!("construction {}", k.id)),
+            None if self.est_construction() => None,
+            None => self.brique.clone(),
         }
     }
+}
 
-    /// Les briques que le verse montre (sans doublon).
-    fn types(&self) -> Vec<String> {
-        let mut t: Vec<String> = Vec::new();
-        for b in self.brique.iter().filter(|_| self.instances.is_empty()).chain(self.instances.iter().map(|i| &i.brique)) {
-            if !t.contains(b) {
-                t.push(b.clone());
-            }
-        }
-        t
-    }
+/// La clé d'un rendu : l'id de la brique et sa date de modification, pour qu'une
+/// construction dessine sa propre copie même si le catalogue a changé depuis.
+fn cle(b: &Brique) -> String {
+    format!("{}@{}", b.id, b.modifiee)
 }
 
 /// Ce qui appartient à une cellule (son mode est dans la surface) : son verse, sa
@@ -309,6 +322,9 @@ pub struct App {
     detail: Option<String>,
     /// Le bilan du dernier import de rBang dans le stockage de Briques.
     bilan_import: Option<String>,
+    /// La conversion des briques posées d'un ancien espace.txt a échoué : ne pas la
+    /// retenter à chaque image.
+    conversion_echouee: bool,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -352,6 +368,7 @@ impl App {
             rendus: HashMap::new(),
             detail: None,
             bilan_import: None,
+            conversion_echouee: false,
             calcul: None,
             acces: false,
             racine: None,
@@ -410,18 +427,75 @@ impl App {
         panel.open = !ouvert;
     }
 
-    /// Relit les exports de rBang les plus récents ; les rendus sont à refaire.
+    /// Relit le stockage de Briques : briques, méca, constructions. Les rendus restent :
+    /// leur clé porte la date de la brique.
     pub fn relire(&mut self) {
-        if let Some(r) = &self.racine {
-            // Relues, les briques ont pu changer : les cellules se recadrent. Pas à la
-            // première lecture, qui garderait sinon la caméra relue dans l'espace
-            if self.catalogue.is_some() {
-                for c in self.cellules.values_mut() {
-                    c.cadree = None;
+        if let Some(d) = &self.dossier {
+            self.catalogue = Some(Catalogue::du_stock(&Stock::new(d)));
+        }
+    }
+
+    /// Donne aux verses lus dans espace.txt leur construction, et convertit une fois
+    /// les briques posées d'un ancien espace.txt en construction du stockage.
+    fn suivre_constructions(&mut self) {
+        let Some(c) = &self.catalogue else { return };
+        for v in &mut self.verses {
+            if let Some(id) = &v.a_charger {
+                if let Some(k) = c.constructions.iter().find(|k| &k.id == id) {
+                    v.construction = Some(Arc::new(k.clone()));
+                    v.a_charger = None;
                 }
             }
-            self.catalogue = Some(Catalogue::lire(&r.join(DOSSIER_EXPORTS)));
-            self.rendus.clear();
+        }
+        let (Some(d), false) = (&self.dossier, self.conversion_echouee) else { return };
+        let sources: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
+        let mut nouvelles = Vec::new();
+        for v in &mut self.verses {
+            if v.anciennes.is_empty() || v.construction.is_some() {
+                continue;
+            }
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64) + nouvelles.len() as u64;
+            let mut k = Construction { id: format!("co-{ms}"), nom: v.nom.clone(), source: "espace.txt".into(), modifiee: stock::date_iso(ms), instances: v.anciennes.clone(), ..Default::default() };
+            stock::completer(&mut k, &sources, c.meca(), &[]);
+            match Stock::new(d).enregistrer_construction(&k) {
+                Ok(_) => {
+                    v.anciennes.clear();
+                    v.construction = Some(Arc::new(k.clone()));
+                    nouvelles.push(k);
+                }
+                Err(e) => {
+                    self.bilan_import = Some(format!("conversion de {} impossible : {e}", v.nom));
+                    self.conversion_echouee = true;
+                    break;
+                }
+            }
+        }
+        if let Some(c) = &mut self.catalogue {
+            c.constructions.extend(nouvelles);
+        }
+    }
+
+    /// Une brique par son id : dans le catalogue, sinon parmi celles qu'embarquent
+    /// les constructions des verses.
+    fn brique_par_id(&self, id: &str) -> Option<&Brique> {
+        self.catalogue.as_ref().and_then(|c| c.brique(id)).or_else(|| self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques).find(|b| b.id == id))
+    }
+
+    /// Les clés de rendu de ce que montre le verse (sans doublon).
+    fn cles(&self, v: &Verse) -> Vec<String> {
+        match &v.construction {
+            Some(k) => {
+                let mut t: Vec<String> = Vec::new();
+                for b in &k.briques {
+                    let c = cle(b);
+                    if !t.contains(&c) {
+                        t.push(c);
+                    }
+                }
+                t
+            }
+            None if v.est_construction() => Vec::new(),
+            None => v.brique.as_deref().and_then(|id| self.brique_par_id(id)).map(cle).into_iter().collect(),
         }
     }
 
@@ -434,7 +508,7 @@ impl App {
     /// catalogue montre le détail si ce verse est une construction.
     fn brique_choisie(&self) -> Option<&String> {
         match self.verse_de(self.active) {
-            Some(v) if v.instances.is_empty() => v.brique.as_ref(),
+            Some(v) if !v.est_construction() => v.brique.as_ref(),
             _ => self.detail.as_ref(),
         }
     }
@@ -443,26 +517,28 @@ impl App {
     /// construction, la brique dont le catalogue montre le détail, sans toucher au verse.
     fn choisir(&mut self, brique: Option<String>) {
         match self.cellules.get(&self.active).and_then(|c| self.verses.get_mut(c.verse)) {
-            Some(v) if v.instances.is_empty() => v.brique = brique,
+            Some(v) if !v.est_construction() => v.brique = brique,
             _ => self.detail = brique,
         }
     }
 
-    /// La définition d'une brique : dans le catalogue, sinon parmi celles qu'embarque
-    /// la construction lue. Seulement si elle a un arbre CSG.
-    fn definition(&self, id: &str) -> Option<&Brique> {
-        let c = self.catalogue.as_ref()?;
-        let embarquees = c.construction().map(|k| k.briques.as_slice()).unwrap_or(&[]);
-        c.briques().iter().chain(embarquees).find(|b| b.id == id && b.csg.is_some())
+    /// La brique d'une clé de rendu : dans le catalogue, sinon parmi celles
+    /// qu'embarquent les constructions des verses. Seulement si elle a un arbre CSG.
+    fn definition(&self, c: &str) -> Option<&Brique> {
+        let catalogue = self.catalogue.as_ref().map(|c| c.briques()).unwrap_or(&[]);
+        let embarquees = self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques);
+        catalogue.iter().chain(embarquees).find(|b| b.csg.is_some() && cle(b) == c)
     }
 
-    /// Importe la construction lue dans un nouveau verse, montré par la cellule active.
+    /// Ouvre la construction `i` du catalogue dans un nouveau verse, montré par la
+    /// cellule active (le verse qu'elle quitte reste, dans le menu des verses).
     /// Renvoie le nom du verse.
-    fn importer(&mut self) -> Result<String, String> {
-        let k = self.catalogue.as_ref().and_then(|c| c.construction()).ok_or("aucune construction lue")?;
-        let instances = k.instances.clone();
-        let nom = self.nom_libre(|n| if n == 1 { "Construction".into() } else { format!("Construction {n}") });
-        self.verses.push(Verse { nom: nom.clone(), brique: None, instances });
+    fn ouvrir(&mut self, i: usize) -> Result<String, String> {
+        let k = self.catalogue.as_ref().and_then(|c| c.constructions.get(i)).ok_or("construction introuvable")?.clone();
+        let nom = self.nom_libre(|n| if n == 1 { k.nom.clone() } else { format!("{} ({n})", k.nom) });
+        let mut v = Verse::vide(nom.clone());
+        v.construction = Some(Arc::new(k));
+        self.verses.push(v);
         let i = self.verses.len() - 1;
         if let Some(c) = self.cellules.get_mut(&self.active) {
             c.verse = i;
@@ -474,22 +550,23 @@ impl App {
     /// place (rotation par le quaternion, puis translation). Une brique seule est à
     /// l'origine. Ce qui n'est pas encore calculé, ou sans CSG, manque.
     fn objets(&self, v: &Verse) -> Vec<(Arc<Maillage>, Mat4)> {
-        let maillage = |b: &String| self.rendus.get(b).and_then(|r| r.maillage.clone());
-        if v.instances.is_empty() {
-            return v.brique.as_ref().and_then(maillage).map(|m| (m, math::scale(1.0))).into_iter().collect();
-        }
-        v.instances.iter().filter_map(|i| Some((maillage(&i.brique)?, placement(i.position, i.rotation)))).collect()
+        let maillage = |c: &String| self.rendus.get(c).and_then(|r| r.maillage.clone());
+        let Some(k) = &v.construction else {
+            return self.cles(v).first().and_then(maillage).map(|m| (m, math::scale(1.0))).into_iter().collect();
+        };
+        let cles: HashMap<&str, String> = k.briques.iter().map(|b| (b.id.as_str(), cle(b))).collect();
+        k.instances.iter().filter_map(|i| Some((maillage(cles.get(i.brique.as_str())?)?, placement(i.position, i.rotation)))).collect()
     }
 
     /// Tout ce que montre le verse est calculé (ou ne peut pas l'être : sans CSG).
     fn pret(&self, v: &Verse) -> bool {
-        let t = v.types();
-        !t.is_empty() && t.iter().all(|b| self.rendus.contains_key(b) || self.definition(b).is_none())
+        let t = self.cles(v);
+        !t.is_empty() && t.iter().all(|c| self.rendus.contains_key(c) || self.definition(c).is_none())
     }
 
     /// Le rendu de la brique choisie, s'il est calculé.
     fn rendu_choisi(&self) -> Option<&Arc<Rendu>> {
-        self.brique_choisie().and_then(|b| self.rendus.get(b))
+        self.brique_choisie().and_then(|b| self.brique_par_id(b)).and_then(|b| self.rendus.get(&cle(b)))
     }
 
     /// Ce que les cellules ont changé dans le pavage : une cellule née d'un partage
@@ -570,14 +647,14 @@ impl App {
         }
         // La brique choisie d'abord, puis celles des verses montrés (la cellule active
         // en premier)
-        let mut voulues: Vec<String> = self.brique_choisie().cloned().into_iter().collect();
+        let mut voulues: Vec<String> = self.brique_choisie().and_then(|b| self.brique_par_id(b)).map(cle).into_iter().collect();
         let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
         ids.sort_by_key(|f| (*f != self.active, *f));
         for f in ids {
-            voulues.extend(self.verse_de(f).map(|v| v.types()).unwrap_or_default());
+            voulues.extend(self.verse_de(f).map(|v| self.cles(v)).unwrap_or_default());
         }
-        let Some(br) = voulues.iter().filter(|b| !self.rendus.contains_key(*b)).find_map(|id| self.definition(id)) else { return };
-        let (id, Some(arbre)) = (br.id.clone(), br.csg.clone()) else { return };
+        let Some((id, br)) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.definition(c).map(|b| (c.clone(), b))) else { return };
+        let Some(arbre) = br.csg.clone() else { return };
         let couleur = br.couleur.map(|c| c as f32 / 255.0);
         self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]])));
     }
@@ -636,6 +713,7 @@ impl App {
         if self.catalogue.is_none() && self.acces {
             self.relire();
         }
+        self.suivre_constructions();
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
@@ -719,7 +797,7 @@ impl App {
             let v = cellules.get(&f)?.verse;
             let x = verses.get(v).filter(|_| !montre(v, Some(f)))?;
             // Un verse vide se quitte sans confirmation
-            (x.brique.is_some() || !x.instances.is_empty()).then(|| x.nom.clone())
+            (x.brique.is_some() || x.est_construction()).then(|| x.nom.clone())
         };
         let choix = self.surface.dessus(cx, &MODES, &noms, &|f| cellules.get(&f).map(|c| c.verse), &perte);
         if let Some((f, choix)) = choix {
@@ -729,7 +807,7 @@ impl App {
     }
 
     /// L'espace de travail en texte (`espace.txt`) : le pavage, la cellule active,
-    /// chaque verse (son nom, sa brique, ses instances : id, brique, position, quaternion) et chaque cellule (son verse, sa caméra, la
+    /// chaque verse (son nom, sa brique ou l'id de sa construction) et chaque cellule (son verse, sa caméra, la
     /// brique sur laquelle elle s'est cadrée).
     pub fn ecrire_espace(&self) -> String {
         let mut s = String::from("# Espace de travail de Briques : le pavage en cellules, les verses, et ce que\n# montre chaque cellule. Réécrit par l'application, relu à son lancement et à\n# chaque retour. camera = lacet tangage distance x y z (point visé).\n\n");
@@ -740,7 +818,10 @@ impl App {
             if let Some(b) = &v.brique {
                 s += &format!("brique = {b}\n");
             }
-            for i in &v.instances {
+            if let Some(id) = v.construction.as_ref().map(|k| &k.id).or(v.a_charger.as_ref()) {
+                s += &format!("construction = {id}\n");
+            }
+            for i in &v.anciennes {
                 let (p, q) = (i.position, i.rotation);
                 s += &format!("instance = {} {} {} {} {} {} {} {} {}\n", i.id, i.brique, p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
             }
@@ -794,13 +875,14 @@ impl App {
                 (Section::Aucune, "active") => active = v.parse::<CelluleId>().ok(),
                 (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse::vide(String::new())).nom = v.to_string(),
                 (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse::vide(String::new())).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Verse(n), "construction") => verses.entry(*n).or_insert(Verse::vide(String::new())).a_charger = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "instance") => {
                     // id brique px py pz qx qy qz qw
                     let m: Vec<&str> = v.split_whitespace().collect();
                     let n7: Vec<f32> = m.iter().skip(2).filter_map(|x| x.parse().ok()).collect();
                     if let ([id, brique, ..], [px, py, pz, qx, qy, qz, qw]) = (&m[..], &n7[..]) {
                         let i = Instance { id: id.to_string(), brique: brique.to_string(), position: [*px, *py, *pz], rotation: [*qx, *qy, *qz, *qw] };
-                        verses.entry(*n).or_insert(Verse::vide(String::new())).instances.push(i);
+                        verses.entry(*n).or_insert(Verse::vide(String::new())).anciennes.push(i);
                     }
                 }
                 (Section::Cellule(f), "verse") => cellules.entry(*f).or_insert_with(neuve).0 = v.parse().unwrap_or(0),
@@ -969,7 +1051,7 @@ impl App {
             }
         }
         let mut relire = false;
-        let mut importer = false;
+        let mut importer: Option<usize> = None;
         let mut stocker = false;
         match self.onglet_catalogue {
             0 => {
@@ -977,6 +1059,9 @@ impl App {
                 let bilan = self.bilan_import.as_deref().unwrap_or("Range ces exports dans le dossier Briques (briques, méca, construction), au format de Briques.");
                 for ligne in bilan.lines() {
                     cx.note(&mut b, ligne.trim());
+                }
+                for (f, e) in &c.refus {
+                    cx.note(&mut b, &format!("Refusé : {f} : {e}"));
                 }
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
                 cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
@@ -1009,7 +1094,7 @@ impl App {
                         let compte: Vec<String> = a.compte().iter().map(|(g, n)| format!("{n} {g}")).collect();
                         cx.note(&mut b, &format!("CSG : {} étapes ({})", a.etapes.len(), compte.join(", ")));
                     }
-                    match self.rendus.get(&br.id) {
+                    match self.rendus.get(&cle(br)) {
                         Some(r) => {
                             cx.note(&mut b, &format!("Rendu : {}", r.resume()));
                             for x in &r.remarques {
@@ -1066,15 +1151,26 @@ impl App {
                 }
             }
             _ => {
-                relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTION", "Relire");
-                cx.note(&mut b, &origine(&c.construction, "rbang-scene-*.json"));
-                if let Some(k) = c.construction() {
-                    cx.note(&mut b, &format!("{} briques posées, {} types de briques, {} liaisons", k.instances.len(), k.briques.len(), k.liaisons.len()));
-                    importer = cx.section_lien(&mut b, IMPORTER, "BRIQUES POSÉES", "Importer");
-                    cx.note(&mut b, "Importer crée un verse avec ces briques posées, montré par la cellule active.");
-                    for (i, (nom, n, csg)) in c.posees().iter().enumerate() {
+                relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTIONS", "Relire");
+                if c.constructions.is_empty() {
+                    cx.note(&mut b, "Aucune construction dans Briques/constructions : « Importer depuis rBang » dans l'onglet Briques en range une.");
+                } else {
+                    cx.note(&mut b, "Toucher une construction l'ouvre dans un nouveau verse, montré par la cellule active.");
+                }
+                let montree = self.verse_de(self.active).and_then(|v| v.construction.as_ref()).map(|k| k.id.clone());
+                for (i, k) in c.constructions.iter().enumerate() {
+                    let est = montree.as_ref() == Some(&k.id);
+                    if cx.row_info(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &format!("{} briques", k.instances.len()), est) {
+                        importer = Some(i);
+                    }
+                    if !est {
+                        continue;
+                    }
+                    cx.note(&mut b, &format!("{} · {} · {}", k.id, k.source, k.modifiee));
+                    cx.note(&mut b, &format!("{} types de briques, {} types de slots, {} liaisons", k.briques.len(), k.types.len(), k.liaisons.len()));
+                    for (j, (nom, n, csg)) in c.posees(k).iter().enumerate() {
                         let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
-                        cx.row_info(&mut b, sub_id(LIGNES, 400 + i), nom, None, &info, false);
+                        cx.row_info(&mut b, sub_id(LIGNES, 1000 + j), nom, None, &info, false);
                     }
                 }
             }
@@ -1085,11 +1181,13 @@ impl App {
             self.bilan_import = Some(self.importer_rbang().unwrap_or_else(|e| e));
         }
         if relire {
+            // Relire à la demande : les fichiers ont pu être modifiés à la main
+            self.rendus.clear();
             self.relire();
         }
-        if importer {
-            if let Err(e) = self.importer() {
-                crate::android::log(&format!("import : {e}"));
+        if let Some(i) = importer {
+            if let Err(e) = self.ouvrir(i) {
+                crate::android::log(&format!("ouvrir : {e}"));
             }
         }
     }
@@ -1222,63 +1320,19 @@ impl App {
         }
     }
 
-    /// L'état de l'application, pour la commande `etat` du pilote.
-    /// Importe les derniers exports de rBang dans le stockage de Briques.
+    /// Importe les derniers exports de rBang (dans Download) dans le stockage de
+    /// Briques, puis relit le stockage.
     fn importer_rbang(&mut self) -> Result<String, String> {
-        let c = self.catalogue.as_ref().ok_or("exports de rBang non lus")?;
-        let st = crate::stock::Stock::new(self.dossier.as_ref().ok_or("pas de dossier Briques")?);
-        let bilan = crate::stock::importer_rbang(&st, c);
+        let racine = self.racine.as_ref().ok_or("pas d'accès au stockage partagé")?;
+        let st = Stock::new(self.dossier.as_ref().ok_or("pas de dossier Briques")?);
+        let rbang = Catalogue::lire(&racine.join(DOSSIER_EXPORTS));
+        let bilan = stock::importer_rbang(&st, &rbang);
         self.bilan_import = Some(bilan.clone());
+        self.relire();
         Ok(bilan)
     }
 
-    /// Essai du format interne : écrit le catalogue, la méca et la construction lus
-    /// chez rBang dans `Briques/essai-format`, les relit, et compare.
-    fn essai_format(&self) -> Result<String, String> {
-        use crate::stock::{self, Lus};
-        let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
-        let racine = self.dossier.as_ref().ok_or("pas de dossier Briques")?.join("essai-format");
-        let _ = std::fs::remove_dir_all(&racine);
-        let st = stock::Stock::new(&racine);
-        fn bilan<T: PartialEq>(genre: &str, orig: &[T], ecrits: Vec<Result<std::path::PathBuf, String>>, lus: Lus<T>, id: fn(&T) -> &str) -> String {
-            let erreurs: Vec<String> = ecrits.into_iter().filter_map(|r| r.err()).collect();
-            let mut r = format!("{genre} : {} écrites, {} relues", orig.len() - erreurs.len(), lus.objets.len());
-            let differentes: Vec<&str> = orig.iter().filter(|o| !lus.objets.iter().any(|l| l == *o)).map(id).collect();
-            if differentes.is_empty() && erreurs.is_empty() && lus.refus.is_empty() {
-                r += ", identiques";
-            }
-            for d in differentes {
-                r += &format!("\n  différente à la relecture : {d}");
-            }
-            for e in erreurs {
-                r += &format!("\n  écriture : {e}");
-            }
-            for (f, e) in lus.refus {
-                r += &format!("\n  refusé : {f} : {e}");
-            }
-            r
-        }
-        let briques: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
-        let mut r = bilan("briques", &briques, briques.iter().map(|b| st.enregistrer_brique(b)).collect(), st.briques(), |b| &b.id);
-        if let Some(m) = c.meca() {
-            r += "\n";
-            r += &bilan("types de slots", &m.types, m.types.iter().map(|t| st.enregistrer_type_slot(t)).collect(), st.types_slots(), |t| &t.id);
-            r += "\n";
-            r += &bilan("liaisons", &m.liaisons, m.liaisons.iter().map(|l| st.enregistrer_liaison(l)).collect(), st.liaisons(), |l| &l.id);
-        }
-        if let Some(k) = c.construction() {
-            let mut k = k.clone();
-            k.id = "co-essai".into();
-            k.nom = "Essai".into();
-            k.source = "rbang".into();
-            k.types = c.meca().map(|m| m.types.clone()).unwrap_or_default();
-            let k = [k];
-            r += "\n";
-            r += &bilan("construction", &k, vec![st.enregistrer_construction(&k[0])], st.constructions(), |k| &k.id);
-        }
-        Ok(format!("{r}\ndans {}", racine.display()))
-    }
-
+    /// L'état de l'application, pour la commande `etat` du pilote.
     pub fn decrire(&self) -> String {
         let mut r = String::new();
         for &(p, side, _, titre) in PANNEAUX.iter() {
@@ -1289,7 +1343,9 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
             let brique = match v {
-                Some(v) if !v.instances.is_empty() => format!("{} briques posées, {} dessinées", v.instances.len(), self.objets(v).len()),
+                Some(Verse { construction: Some(k), .. }) => format!("construction {}, {} briques posées, {} dessinées", k.id, k.instances.len(), v.map_or(0, |v| self.objets(v).len())),
+                Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
+                Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
                 _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
             };
             let active = if f == self.active { " (active)" } else { "" };
@@ -1365,7 +1421,6 @@ impl App {
                 self.suivre_surface();
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
             }
-            "format" => self.essai_format(),
             "importer-rbang" => self.importer_rbang(),
             "eclairage" => {
                 let Some(c) = self.cellules.get_mut(&self.active) else { return Some(Err("pas de cellule active".into())) };
@@ -1422,9 +1477,18 @@ impl App {
                 }
                 Ok(r)
             }
-            "importer" => self.importer().map(|nom| format!("verse {nom} : {} briques posées, montré par la cellule {}", self.verse_de(self.active).map_or(0, |v| v.instances.len()), self.active)),
+            "ouvrir" => (|| {
+                let n = self.catalogue.as_ref().map_or(0, |c| c.constructions.len());
+                let i = match m.get(1) {
+                    None => 0,
+                    Some(x) => x.parse::<usize>().ok().filter(|i| (1..=n).contains(i)).map(|i| i - 1).ok_or(format!("ouvrir 1 à {n}"))?,
+                };
+                let nom = self.ouvrir(i)?;
+                Ok(format!("verse {nom} : {} briques posées, montré par la cellule {}", self.verse_de(self.active).map_or(0, |v| v.instances().len()), self.active))
+            })(),
             "catalogue" => {
                 if m.get(1).map(|s| s.as_str()) == Some("relire") || self.catalogue.is_none() {
+                    self.rendus.clear();
                     self.relire();
                 }
                 match &self.catalogue {
@@ -1433,9 +1497,9 @@ impl App {
                 }
             }
             "onglet" => (|| {
-                let nom = m.get(1).ok_or("onglet <briques|meca|construction>")?;
+                let nom = m.get(1).ok_or("onglet <briques|meca|constructions>")?;
                 let simple = |s: &str| s.to_lowercase().replace('é', "e");
-                self.onglet_catalogue = ONGLETS_CATALOGUE.iter().position(|o| simple(o) == simple(nom)).ok_or(format!("onglet inconnu : {nom}"))?;
+                self.onglet_catalogue = ONGLETS_CATALOGUE.iter().position(|o| simple(o).starts_with(&simple(nom))).ok_or(format!("onglet inconnu : {nom}"))?;
                 Ok(format!("onglet {}", ONGLETS_CATALOGUE[self.onglet_catalogue]))
             })(),
             "brique" => (|| {

@@ -326,7 +326,12 @@ pub struct Catalogue {
     pub briques: Option<Source<Vec<Brique>>>,
     pub sans_csg: Vec<Brique>,
     pub meca: Option<Source<Meca>>,
+    /// La construction d'un export rBang (lu pour l'import seulement).
     pub construction: Option<Source<Construction>>,
+    /// Les constructions du stockage de Briques, et les fichiers refusés à la
+    /// lecture (nom, motif).
+    pub constructions: Vec<Construction>,
+    pub refus: Vec<(String, String)>,
 }
 
 /// Le fichier le plus récent du dossier dont le nom commence par `debut` et finit par
@@ -361,6 +366,29 @@ impl Catalogue {
         c.meca = source(dossier, "rbang-meca", lire_meca);
         c.construction = source(dossier, "rbang-scene-", lire_construction);
         c
+    }
+
+    /// Le catalogue tiré du stockage de Briques : ses briques, sa méca et ses
+    /// constructions.
+    pub fn du_stock(st: &crate::stock::Stock) -> Catalogue {
+        let mut c = Catalogue { dossier: st.racine.clone(), ..Default::default() };
+        let briques = st.briques();
+        let (garder, cote): (Vec<Brique>, Vec<Brique>) = briques.objets.into_iter().partition(|x| x.csg.is_some());
+        c.briques = Some(Source { fichier: "briques/".into(), lu: Ok(garder) });
+        c.sans_csg = cote;
+        let (types, liaisons) = (st.types_slots(), st.liaisons());
+        c.meca = Some(Source { fichier: "meca/".into(), lu: Ok(Meca { types: types.objets, liaisons: liaisons.objets }) });
+        let constructions = st.constructions();
+        c.constructions = constructions.objets;
+        for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
+            c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
+        }
+        c
+    }
+
+    /// Une brique par son id : dans le catalogue, mises de côté comprises.
+    pub fn brique(&self, id: &str) -> Option<&Brique> {
+        self.briques().iter().chain(&self.sans_csg).find(|b| b.id == id)
     }
 
     pub fn briques(&self) -> &[Brique] {
@@ -419,18 +447,17 @@ impl Catalogue {
         r
     }
 
-    /// Les briques posées dans la construction, par nombre d'instances : (nom, nombre,
-    /// a son arbre CSG). Une brique est cherchée dans le catalogue (mises de côté
-    /// comprises), puis parmi celles que la construction embarque.
-    pub fn posees(&self) -> Vec<(String, usize, bool)> {
-        let Some(c) = self.construction() else { return Vec::new() };
+    /// Les briques posées dans la construction `c`, par nombre d'instances : (nom,
+    /// nombre, a son arbre CSG). Une brique est cherchée parmi celles que la
+    /// construction embarque, puis dans le catalogue (mises de côté comprises).
+    pub fn posees(&self, c: &Construction) -> Vec<(String, usize, bool)> {
         let mut r: Vec<(String, usize, bool, String)> = Vec::new();
         for i in &c.instances {
             if let Some(e) = r.iter_mut().find(|e| e.3 == i.brique) {
                 e.1 += 1;
                 continue;
             }
-            let b = self.briques().iter().chain(&self.sans_csg).chain(&c.briques).find(|b| b.id == i.brique);
+            let b = c.briques.iter().chain(self.briques()).chain(&self.sans_csg).find(|b| b.id == i.brique);
             let nom = b.map(|b| b.nom.clone()).unwrap_or_else(|| i.brique.clone());
             r.push((nom, 1, b.is_some_and(|b| b.csg.is_some()), i.brique.clone()));
         }
@@ -456,12 +483,19 @@ impl Catalogue {
             r += &format!("types de slots inconnus : {}\n", inconnus.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(", "));
         }
         match &self.construction {
-            None => r += "construction : aucun rbang-scene-*.json\n",
+            None => {}
             Some(Source { fichier, lu: Err(e) }) => r += &format!("construction : {fichier} : {e}\n"),
             Some(Source { fichier, lu: Ok(c) }) => {
-                let sans: usize = self.posees().iter().filter(|p| !p.2).map(|p| p.1).sum();
+                let sans: usize = self.posees(c).iter().filter(|p| !p.2).map(|p| p.1).sum();
                 r += &format!("construction : {fichier} : {} instances dont {sans} sans CSG\n", c.instances.len());
             }
+        }
+        r += &format!("constructions : {}\n", self.constructions.len());
+        for k in &self.constructions {
+            r += &format!("  {} ({}) : {} briques posées\n", k.nom, k.id, k.instances.len());
+        }
+        for (f, e) in &self.refus {
+            r += &format!("refusé : {f} : {e}\n");
         }
         for b in self.briques() {
             let d = b.csg.as_ref().map(|a| a.defauts()).unwrap_or_default();
