@@ -31,7 +31,7 @@
 //! construction » (panneau Constructions).
 
 use super::*;
-use crate::rbang::{Ddl, Liaison};
+use crate::modele::{Ddl, Liaison};
 use crate::slots::Quat;
 
 /// La capture du doigt posé sur une brique.
@@ -689,7 +689,6 @@ impl App {
         };
         let v = &self.verses[vi];
         k.id = format!("co-{}", base36(ms));
-        k.source = "briques".into();
         if k.nom.is_empty() {
             k.nom = v.nom.clone();
         }
@@ -1330,7 +1329,6 @@ impl App {
             k.nom = (2..).map(|n| format!("{base} ({n})")).find(|n| !constructions.iter().any(|(_, x)| x == n)).unwrap_or(base);
         }
         k.modifiee = stock::date_iso(maintenant_ms());
-        k.source = "briques".into();
         let chemin = st.enregistrer_construction(&k)?;
         st.effacer_brouillon(&brouillon);
         let quoi = if sur_elle { "Réécrite" } else { "Enregistrée" };

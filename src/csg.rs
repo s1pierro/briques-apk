@@ -12,7 +12,7 @@
 //!   puis Z), puis mise à l'échelle.
 
 use crate::booleens::{self, Op, Volume};
-use crate::rbang::{Arbre, Etape};
+use crate::modele::{Arbre, Etape};
 use std::collections::HashMap;
 
 /// cos et sin de `n / d` quarts de tour, exacts aux multiples d'un quart de tour (les

@@ -6,7 +6,7 @@
 //! vers une étape plus haut : après chaque changement, [`ordonner`] remet chaque
 //! étape après celles qu'elle utilise.
 
-use crate::rbang::{Arbre, Etape};
+use crate::modele::{Arbre, Etape};
 use std::collections::{HashMap, HashSet};
 
 /// Les opérations booléennes.

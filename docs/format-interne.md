@@ -1,9 +1,9 @@
 # Le format interne de Briques (projet, version 1)
 
-Briques travaille sur son propre stockage. rBang n'est plus qu'une source
-d'import à la demande : « Importer depuis rBang » convertit les exports de
-Download (rbang-bricks, rbang-meca, rbang-scene) et ajoute ou met à jour les
-objets par leur id. Au lancement, Briques ne lit que son stockage.
+Briques travaille sur son propre stockage, et seulement sur lui. Ses notions
+(briques CSG, slots, méca, constructions) viennent de rBang, qui reste un
+exemple pour leurs traitements ; depuis la 0.39, Briques n'importe plus ses
+exports et ses fichiers ne disent plus d'où vient un objet.
 
 ## Rangement
 
@@ -30,11 +30,11 @@ Texte UTF-8, comme espace.txt :
   valeur absente : clé sans valeur (`min =`) ;
 - première ligne utile : `format = briques-<genre> 1` ; un lecteur refuse une
   version plus récente que la sienne et ignore les clés inconnues ;
-- `source` et `modifiee` : d'où vient l'objet et quand il a changé (date de
-  rBang à l'import, puis date de la modification dans Briques).
+- `modifiee` : quand l'objet a changé pour la dernière fois (date ISO).
 - `origine` (brique) : pour une copie enregistrée depuis le modeleur, l'id de
-  la brique copiée ; sa `source` est alors `briques`. Une brique de source
-  `rbang` n'est jamais réécrite par Briques, seules ses copies le sont.
+  la brique copiée.
+- une ligne `source` des fichiers d'avant la 0.39 est ignorée, et effacée au
+  premier lancement.
 
 ## Brique
 
@@ -45,7 +45,6 @@ Texte UTF-8, comme espace.txt :
     sous_famille =
     couleur = #9e0000
     forme = system plate 1x2 v3
-    source = rbang
     modifiee = 2026-12-18T00:52:41.193Z
     racine = smn6g64yl
 
@@ -93,9 +92,8 @@ Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.
     id = st-hvq44gj
     nom = system stud
 
-Modifié dans Briques (panneau Méca), un type de slot ou une liaison gagne
-`source = briques` et `modifiee = <date ISO>` : un nouvel import depuis rBang ne
-le réécrit plus. Sans ces lignes, il vient de rBang.
+Modifié dans le panneau Méca, un type de slot ou une liaison gagne
+`modifiee = <date ISO>`.
 
 ## Liaison
 
@@ -134,7 +132,6 @@ brique du catalogue a changé depuis (`modifiee` différente).
     format = briques-construction 1
     id = co-1797555006164
     nom = Construction 2
-    source = rbang-scene-1797555006164.json
     modifiee = 2026-12-18T…
 
     [instance bi-1]

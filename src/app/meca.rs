@@ -1,11 +1,9 @@
 //! Le panneau Méca : les types de slots et les liaisons, modifiés dans une copie de
-//! travail de toute la méca, enregistrée ou abandonnée en bloc. Un type ou une
-//! liaison venu de rBang se modifie sur place : enregistré, il devient `source =
-//! briques` et un nouvel import ne le réécrit plus. Un type qui sert encore (à une
-//! brique, à une liaison) ne se supprime pas.
+//! travail de toute la méca, enregistrée ou abandonnée en bloc. Un type qui sert
+//! encore (à une brique, à une liaison) ne se supprime pas.
 
 use super::*;
-use crate::rbang::{Liaison, Meca, TypeSlot};
+use crate::modele::{Liaison, Meca, TypeSlot};
 
 /// Les genres de degrés de liberté de rBang, et leur nom en clair.
 const GENRES: [(&str, &str); 4] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique")];
@@ -41,12 +39,12 @@ pub(super) enum GesteMeca {
     Abandonner,
 }
 
-/// « de rBang », ou « modifié dans Briques le … ».
-fn provenance(source: &str, modifiee: &str) -> String {
-    match source {
-        "rbang" => "de rBang".into(),
-        _ if modifiee.is_empty() => "créé dans Briques, pas encore enregistré".into(),
-        _ => format!("modifié dans Briques le {}", modifiee.get(..10).unwrap_or(modifiee)),
+/// « modifié le … », si la date est connue.
+fn provenance(modifiee: &str) -> String {
+    match modifiee.get(..10) {
+        Some(d) => format!("modifié le {d}"),
+        None if modifiee.is_empty() => "date inconnue".into(),
+        None => format!("modifié le {modifiee}"),
     }
 }
 
@@ -110,7 +108,7 @@ impl App {
                 continue;
             }
             rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, |j| sub_id(CHAMPS_MECA, j), "nom", vec![(Champ::NomMeca, t.nom.clone())], 0, &t.id);
-            cx.note(b, &format!("{} · {}", t.id, provenance(&t.source, &t.modifiee)));
+            cx.note(b, &format!("{} · {}", t.id, provenance(&t.modifiee)));
             if !usagers.is_empty() {
                 cx.note(b, &format!("Utilisé par {}", usagers.join(", ")));
             }
@@ -156,7 +154,7 @@ impl App {
             }
             let cle = |rang: usize| move |j: usize| sub_id(CHAMPS_MECA, 16 + rang * 4 + j);
             rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(0), "nom", vec![(Champ::NomMeca, l.nom.clone())], 0, &l.id);
-            cx.note(b, &format!("{} · {}", l.id, provenance(&l.source, &l.modifiee)));
+            cx.note(b, &format!("{} · {}", l.id, provenance(&l.modifiee)));
             let soudee = l.genre == "weld";
             cx.note(b, if soudee { "Soudée : rigide en simulation." } else { "Libre : ses degrés de liberté jouent en simulation." });
             if cx.liens(b, g(4), &[if soudee { "Rendre libre" } else { "Souder" }]).is_some() {
@@ -325,13 +323,13 @@ impl App {
                 let mut graine = self.graine;
                 let id = slots::id_libre(if type_ { "st-" } else { "li-" }, |s| pris.iter().any(|x| x == s), &mut graine);
                 self.graine = graine;
-                let (source, modifiee) = (String::from("briques"), String::new());
+                let modifiee = String::new();
                 let i = id.clone();
                 self.changer_meca(move |m| {
                     if type_ {
-                        m.types.push(TypeSlot { id: i, nom: "nouveau type".into(), source, modifiee });
+                        m.types.push(TypeSlot { id: i, nom: "nouveau type".into(), modifiee });
                     } else {
-                        m.liaisons.push(Liaison { id: i, nom: "nouvelle liaison".into(), genre: String::new(), paires: Vec::new(), ddl: Vec::new(), ddl_assemblage: Vec::new(), source, modifiee });
+                        m.liaisons.push(Liaison { id: i, nom: "nouvelle liaison".into(), genre: String::new(), paires: Vec::new(), ddl: Vec::new(), ddl_assemblage: Vec::new(), modifiee });
                     }
                     Ok(())
                 })?;
@@ -444,13 +442,13 @@ impl App {
         let r = (|| -> Result<(), String> {
             for t in &x.meca.types {
                 if avant.types.iter().find(|a| a.id == t.id) != Some(t) {
-                    st.enregistrer_type_slot(&TypeSlot { source: "briques".into(), modifiee: date.clone(), ..t.clone() })?;
+                    st.enregistrer_type_slot(&TypeSlot { modifiee: date.clone(), ..t.clone() })?;
                     ecrits += 1;
                 }
             }
             for l in &x.meca.liaisons {
                 if avant.liaisons.iter().find(|a| a.id == l.id) != Some(l) {
-                    st.enregistrer_liaison(&Liaison { source: "briques".into(), modifiee: date.clone(), ..l.clone() })?;
+                    st.enregistrer_liaison(&Liaison { modifiee: date.clone(), ..l.clone() })?;
                     ecrits += 1;
                 }
             }
@@ -482,11 +480,11 @@ impl App {
         };
         r += &format!(", choix {}\n", self.meca_choix.as_deref().unwrap_or("aucun"));
         for (i, t) in m.types.iter().enumerate() {
-            r += &format!("type {} {} « {} » ({})\n", i + 1, t.id, t.nom, provenance(&t.source, &t.modifiee));
+            r += &format!("type {} {} « {} » ({})\n", i + 1, t.id, t.nom, provenance(&t.modifiee));
         }
         for (i, l) in m.liaisons.iter().enumerate() {
             let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{a}+{z}")).collect();
-            r += &format!("liaison {} {} « {} » ({}){} ; paires {} ; sim [{}] ; asm [{}]\n", i + 1, l.id, l.nom, provenance(&l.source, &l.modifiee), if l.genre == "weld" { ", soudée" } else { "" }, paires.join(" "), ddls_pilote(&l.ddl), ddls_pilote(&l.ddl_assemblage));
+            r += &format!("liaison {} {} « {} » ({}){} ; paires {} ; sim [{}] ; asm [{}]\n", i + 1, l.id, l.nom, provenance(&l.modifiee), if l.genre == "weld" { ", soudée" } else { "" }, paires.join(" "), ddls_pilote(&l.ddl), ddls_pilote(&l.ddl_assemblage));
         }
         if let Some(p) = &self.paire {
             r += &format!("paire en cours : {}\n", p.as_deref().unwrap_or("premier type"));

@@ -1,5 +1,5 @@
-//! Briques : lire et exploiter les formats de rBang (assemblage de briques), application
-//! Android en Rust tirée de Templapp.
+//! Briques : concevoir des briques et les assembler, application Android en Rust
+//! tirée de Templapp (notions reprises de rBang, qui reste un exemple).
 //!
 //! - `gles`, `renderer`, `android` : ce qui touche à OpenGL ES et à Android ;
 //! - `acces` : l'accès à tous les fichiers, demandé par JNI ;
@@ -9,11 +9,11 @@
 //! - `math` : matrices de la 3D ;
 //! - `reglages` : les réglages de l'interface dans un fichier texte ;
 //! - `pilote` : le pilotage depuis Debian (Termux), par le bus d'Android ;
-//! - `json`, `rbang` : les exports de rBang (briques, méca, constructions) ;
+//! - `modele` : briques, méca (types de slots, liaisons), constructions, catalogue ;
 //! - `stock` : le format interne de Briques (docs/format-interne.md), un fichier
 //!   texte à sections par brique, type de slot, liaison ou construction ;
 //! - `booleens`, `csg` : les opérations booléennes (boolmesh) et l'évaluation des
-//!   arbres CSG de rBang ; `diagnostic` : ce qui ne va pas dans un volume ;
+//!   arbres CSG ; `diagnostic` : ce qui ne va pas dans un volume ;
 //! - `surface` : le pavage de l'espace de travail en cellules (le « Full flow » de
 //!   Flow) ;
 //! - `app` : l'application elle-même, à adapter.
@@ -28,10 +28,9 @@ pub mod diagnostic;
 pub mod draw;
 pub mod gles;
 pub mod glyphes;
-pub mod json;
 pub mod math;
 pub mod pilote;
-pub mod rbang;
+pub mod modele;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;

@@ -1,7 +1,7 @@
 //! Les slots d'une brique : leur orientation (quaternions x, y, z, w, comme
 //! three.js) et ce dont l'édition des slots a besoin.
 
-use crate::rbang::Slot;
+use crate::modele::Slot;
 
 pub type Quat = [f64; 4];
 

@@ -1,0 +1,378 @@
+//! Le modèle de données de Briques : briques (arbre CSG, slots), méca (types de
+//! slots, liaisons et leurs degrés de liberté), constructions, et le catalogue lu
+//! dans le stockage (`stock`, docs/format-interne.md).
+//!
+//! Ces notions viennent de rBang (github.com/s1pierro/briques), qui reste un
+//! exemple pour leurs traitements : les commentaires « comme rBang » le signalent.
+
+use crate::draw::Color;
+use std::path::PathBuf;
+
+/// Une étape d'un arbre CSG : une primitive, une opération booléenne ou une répétition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Etape {
+    pub id: String,
+    /// cube, sphere, cylinder, cone, roundedBox, union, subtract, intersect, repeat.
+    pub genre: String,
+    pub nom: String,
+    /// Les paramètres numériques (x, y, z, r, h, segs, n, dx…).
+    pub nombres: Vec<(String, f64)>,
+    /// Les renvois à d'autres étapes (a, b, src).
+    pub renvois: Vec<(String, String)>,
+    /// Appliqués dans cet ordre par rBang : déplacer, tourner (en degrés), mettre à
+    /// l'échelle.
+    /// En f64, comme les paramètres et comme rBang (JavaScript) : en f32, un
+    /// déplacement de -0,4 vaut -0,4000000059604645 et une face qui doit affleurer
+    /// laisse une feuille de quelques nanomètres.
+    pub translation: [f64; 3],
+    pub rotation: [f64; 3],
+    pub echelle: [f64; 3],
+    pub visible: bool,
+}
+
+/// Les genres d'étape que rBang sait évaluer (`csg-utils.js`).
+pub const GENRES: [&str; 9] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "union", "subtract", "intersect", "repeat"];
+
+impl Etape {
+    pub fn nombre(&self, cle: &str) -> Option<f64> {
+        self.nombres.iter().find(|(k, _)| k == cle).map(|(_, v)| *v)
+    }
+}
+
+/// Un arbre CSG : une liste plate d'étapes reliées par leurs identifiants.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arbre {
+    pub racine: String,
+    pub etapes: Vec<Etape>,
+}
+
+impl Arbre {
+    pub fn etape(&self, id: &str) -> Option<&Etape> {
+        self.etapes.iter().find(|e| e.id == id)
+    }
+
+    /// Les défauts de l'arbre : racine absente, renvoi vers une étape absente, genre
+    /// inconnu. Vide si l'arbre est complet.
+    pub fn defauts(&self) -> Vec<String> {
+        let mut d = Vec::new();
+        if self.etape(&self.racine).is_none() {
+            d.push(format!("racine {} absente", self.racine));
+        }
+        for e in &self.etapes {
+            if !GENRES.contains(&e.genre.as_str()) {
+                d.push(format!("{} : genre inconnu « {} »", e.nom, e.genre));
+            }
+            for (k, v) in &e.renvois {
+                if self.etape(v).is_none() {
+                    d.push(format!("{} : {k} renvoie à {v}, absente", e.nom));
+                }
+            }
+        }
+        d
+    }
+
+    /// Le nombre d'étapes de chaque genre, dans l'ordre de `GENRES`, puis les inconnus.
+    pub fn compte(&self) -> Vec<(String, usize)> {
+        let mut c: Vec<(String, usize)> = Vec::new();
+        for e in &self.etapes {
+            match c.iter_mut().find(|(g, _)| *g == e.genre) {
+                Some((_, n)) => *n += 1,
+                None => c.push((e.genre.clone(), 1)),
+            }
+        }
+        c.sort_by_key(|(g, _)| GENRES.iter().position(|x| x == g).unwrap_or(GENRES.len()));
+        c
+    }
+}
+
+/// Un point d'attache d'une brique.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    pub id: String,
+    pub type_id: String,
+    /// Dans le repère CSG de la brique (celui des étapes) ; en f64 comme rBang.
+    pub position: [f64; 3],
+    /// x, y, z, w.
+    pub quaternion: [f64; 4],
+    /// Les répétitions (`repeats` de rBang) : le slot est recopié `nombre` fois au
+    /// pas donné ; plusieurs répétitions font une grille.
+    pub repetitions: Vec<Repetition>,
+}
+
+/// Une répétition d'un slot : `nombre` slots, décalés de `pas` l'un après l'autre.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repetition {
+    pub nombre: u32,
+    pub pas: [f64; 3],
+}
+
+impl Slot {
+    /// Le nombre de slots qu'il donne, répétitions étendues.
+    pub fn compte(&self) -> usize {
+        self.repetitions.iter().map(|r| r.nombre.max(1) as usize).product()
+    }
+
+    /// Les slots qu'il donne, répétitions étendues comme `expandSlots` de rBang :
+    /// produit des répétitions, la dernière variant le plus vite ; un slot répété
+    /// porte l'id `<id>#i_j`.
+    pub fn etendre(&self) -> Vec<(String, [f64; 3])> {
+        let comptes: Vec<u32> = self.repetitions.iter().map(|r| r.nombre.max(1)).collect();
+        if comptes.iter().all(|&n| n <= 1) {
+            return vec![(self.id.clone(), self.position)];
+        }
+        let mut out = Vec::with_capacity(self.compte());
+        let mut idx = vec![0u32; comptes.len()];
+        loop {
+            let mut p = self.position;
+            for (a, r) in self.repetitions.iter().enumerate() {
+                for (i, x) in p.iter_mut().enumerate() {
+                    *x += r.pas[i] * idx[a] as f64;
+                }
+            }
+            out.push((format!("{}#{}", self.id, idx.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("_")), p));
+            let mut a = comptes.len();
+            loop {
+                if a == 0 {
+                    return out;
+                }
+                a -= 1;
+                idx[a] += 1;
+                if idx[a] < comptes[a] {
+                    break;
+                }
+                idx[a] = 0;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Brique {
+    pub id: String,
+    pub nom: String,
+    pub famille: String,
+    pub sous_famille: String,
+    pub couleur: Color,
+    /// Le nom de la forme (`shapeRef`).
+    pub forme: String,
+    pub slots: Vec<Slot>,
+    pub csg: Option<Arbre>,
+    /// Quand il a changé pour la dernière fois (date ISO).
+    pub modifiee: String,
+    /// Pour une copie faite dans le modeleur : l'id de la brique copiée (vide
+    /// sinon).
+    pub origine: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeSlot {
+    pub id: String,
+    pub nom: String,
+    /// Quand il a changé pour la dernière fois (date ISO).
+    pub modifiee: String,
+}
+
+/// Un degré de liberté d'une liaison.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ddl {
+    /// rotation ou translation.
+    pub genre: String,
+    pub axe: [f32; 3],
+    pub min: Option<f32>,
+    pub max: Option<f32>,
+    pub pas: Option<f32>,
+    /// `damping` de rBang (degrés de liberté en simulation seulement).
+    pub amortissement: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Liaison {
+    pub id: String,
+    pub nom: String,
+    /// `weld` pour une liaison soudée ; vide sinon.
+    pub genre: String,
+    /// Les couples de types de slots qui s'emboîtent par cette liaison.
+    pub paires: Vec<(String, String)>,
+    /// Les degrés de liberté en simulation (`dof`) et à l'assemblage (`asmDof`).
+    pub ddl: Vec<Ddl>,
+    pub ddl_assemblage: Vec<Ddl>,
+    /// Quand il a changé pour la dernière fois (date ISO).
+    pub modifiee: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meca {
+    pub types: Vec<TypeSlot>,
+    pub liaisons: Vec<Liaison>,
+}
+
+impl Meca {
+    pub fn nom_type(&self, id: &str) -> Option<&str> {
+        self.types.iter().find(|t| t.id == id).map(|t| t.nom.as_str())
+    }
+}
+
+/// Une brique posée dans une construction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Instance {
+    pub id: String,
+    pub brique: String,
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Construction {
+    pub id: String,
+    pub nom: String,
+    pub modifiee: String,
+    pub instances: Vec<Instance>,
+    /// Les briques embarquées (seulement celles qui sont posées), les types de
+    /// slots et les liaisons.
+    pub briques: Vec<Brique>,
+    pub types: Vec<TypeSlot>,
+    pub liaisons: Vec<Liaison>,
+}
+
+/// `#rrggbb` en couleur ; gris si illisible.
+pub fn couleur(s: &str) -> Color {
+    let h = s.trim_start_matches('#');
+    let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+    match (h.len(), c(0), c(2), c(4)) {
+        (6, Some(r), Some(g), Some(b)) => [r, g, b, 255],
+        _ => [0x80, 0x80, 0x80, 255],
+    }
+}
+
+/// Le catalogue : ce qu'on a lu dans le stockage de Briques.
+#[derive(Clone, Debug, Default)]
+pub struct Catalogue {
+    pub dossier: PathBuf,
+    /// Les briques gardées (avec leur arbre CSG), et celles mises de côté.
+    pub briques: Vec<Brique>,
+    pub sans_csg: Vec<Brique>,
+    pub meca: Option<Meca>,
+    /// Les constructions du stockage de Briques, et les fichiers refusés à la
+    /// lecture (nom, motif).
+    pub constructions: Vec<Construction>,
+    pub refus: Vec<(String, String)>,
+}
+
+impl Catalogue {
+    /// Le catalogue tiré du stockage de Briques : ses briques, sa méca et ses
+    /// constructions.
+    pub fn du_stock(st: &crate::stock::Stock) -> Catalogue {
+        let mut c = Catalogue { dossier: st.racine.clone(), ..Default::default() };
+        let briques = st.briques();
+        let (garder, cote): (Vec<Brique>, Vec<Brique>) = briques.objets.into_iter().partition(|x| x.csg.is_some());
+        c.briques = garder;
+        c.sans_csg = cote;
+        let (types, liaisons) = (st.types_slots(), st.liaisons());
+        c.meca = Some(Meca { types: types.objets, liaisons: liaisons.objets });
+        let constructions = st.constructions();
+        c.constructions = constructions.objets;
+        for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
+            c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
+        }
+        c
+    }
+
+    /// Une brique par son id : dans le catalogue, mises de côté comprises.
+    pub fn brique(&self, id: &str) -> Option<&Brique> {
+        self.briques().iter().chain(&self.sans_csg).find(|b| b.id == id)
+    }
+
+    pub fn briques(&self) -> &[Brique] {
+        &self.briques
+    }
+
+    pub fn meca(&self) -> Option<&Meca> {
+        self.meca.as_ref()
+    }
+
+    /// Le nom d'un type de slot, ou son identifiant s'il n'est pas dans la méca.
+    pub fn nom_type<'a>(&'a self, id: &'a str) -> &'a str {
+        self.meca().and_then(|m| m.nom_type(id)).unwrap_or(id)
+    }
+
+    /// Les types de slots utilisés par les briques ou les liaisons mais absents de la
+    /// méca, avec les briques qui s'en servent.
+    pub fn types_inconnus(&self) -> Vec<(String, Vec<String>)> {
+        let Some(m) = self.meca() else { return Vec::new() };
+        let mut r: Vec<(String, Vec<String>)> = Vec::new();
+        let mut noter = |t: &str, b: Option<&str>| {
+            if m.nom_type(t).is_some() || t.is_empty() {
+                return;
+            }
+            let i = match r.iter().position(|(x, _)| x == t) {
+                Some(i) => i,
+                None => {
+                    r.push((t.to_string(), Vec::new()));
+                    r.len() - 1
+                }
+            };
+            if let Some(b) = b {
+                if !r[i].1.iter().any(|x| x == b) {
+                    r[i].1.push(b.to_string());
+                }
+            }
+        };
+        for b in self.briques() {
+            for s in &b.slots {
+                noter(s.type_id.as_str(), Some(b.nom.as_str()));
+            }
+        }
+        for l in &m.liaisons {
+            for (a, b) in &l.paires {
+                noter(a, None);
+                noter(b, None);
+            }
+        }
+        r
+    }
+
+    /// Les briques posées dans la construction `c`, par nombre d'instances : (nom,
+    /// nombre, a son arbre CSG). Une brique est cherchée parmi celles que la
+    /// construction embarque, puis dans le catalogue (mises de côté comprises).
+    pub fn posees(&self, c: &Construction) -> Vec<(String, usize, bool)> {
+        let mut r: Vec<(String, usize, bool, String)> = Vec::new();
+        for i in &c.instances {
+            if let Some(e) = r.iter_mut().find(|e| e.3 == i.brique) {
+                e.1 += 1;
+                continue;
+            }
+            let b = c.briques.iter().chain(self.briques()).chain(&self.sans_csg).find(|b| b.id == i.brique);
+            let nom = b.map(|b| b.nom.clone()).unwrap_or_else(|| i.brique.clone());
+            r.push((nom, 1, b.is_some_and(|b| b.csg.is_some()), i.brique.clone()));
+        }
+        r.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        r.into_iter().map(|(n, k, c, _)| (n, k, c)).collect()
+    }
+
+    /// Un résumé en texte, pour le pilote.
+    pub fn resume(&self) -> String {
+        let mut r = format!("dossier {}\n", self.dossier.display());
+        r += &format!("briques : {} avec CSG, {} mises de côté\n", self.briques.len(), self.sans_csg.len());
+        if let Some(m) = &self.meca {
+            r += &format!("méca : {} types de slots, {} liaisons\n", m.types.len(), m.liaisons.len());
+        }
+        let inconnus = self.types_inconnus();
+        if !inconnus.is_empty() {
+            r += &format!("types de slots inconnus : {}\n", inconnus.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(", "));
+        }
+        r += &format!("constructions : {}\n", self.constructions.len());
+        for k in &self.constructions {
+            r += &format!("  {} ({}) : {} briques posées\n", k.nom, k.id, k.instances.len());
+        }
+        for (f, e) in &self.refus {
+            r += &format!("refusé : {f} : {e}\n");
+        }
+        for b in self.briques() {
+            let d = b.csg.as_ref().map(|a| a.defauts()).unwrap_or_default();
+            if !d.is_empty() {
+                r += &format!("arbre de {} : {}\n", b.nom, d.join(" ; "));
+            }
+        }
+        r
+    }
+}

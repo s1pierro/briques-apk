@@ -2,7 +2,7 @@
 //! un fichier par objet. Ici le lecteur et l'écrivain communs, puis les quatre
 //! genres : brique, type de slot, liaison, construction.
 
-use crate::rbang::{Arbre, Brique, Construction, Ddl, Etape, Instance, Liaison, Repetition, Slot, TypeSlot};
+use crate::modele::{Arbre, Brique, Construction, Ddl, Etape, Instance, Liaison, Meca, Repetition, Slot, TypeSlot};
 use std::path::{Path, PathBuf};
 
 /// La version du format que ce lecteur comprend et que cet écrivain produit.
@@ -185,7 +185,6 @@ fn cles_brique(b: &Brique, s: &mut Section) {
     s.mettre("sous_famille", &b.sous_famille);
     s.mettre("couleur", couleur(b.couleur));
     s.mettre("forme", &b.forme);
-    s.mettre("source", &b.source);
     s.mettre("modifiee", &b.modifiee);
     if !b.origine.is_empty() {
         s.mettre("origine", &b.origine);
@@ -293,11 +292,10 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         nom: tete.texte("nom"),
         famille: tete.texte("famille"),
         sous_famille: tete.texte("sous_famille"),
-        couleur: crate::rbang::couleur(&tete.texte("couleur")),
+        couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,
         csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes }),
-        source: tete.texte("source"),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
     }
@@ -320,29 +318,23 @@ pub fn lire_brique(texte: &str) -> Result<Brique, String> {
 
 // ── Type de slot ────────────────────────────────────────────────────────────
 
-/// L'origine d'un type de slot ou d'une liaison : rien d'écrit pour ceux de rBang
-/// (les fichiers d'avant la 0.19 n'en ont pas).
-fn mettre_origine(s: &mut Section, source: &str, modifiee: &str) {
-    if source != "rbang" {
-        s.mettre("source", source);
+/// La date de la dernière modification d'un type de slot ou d'une liaison, si
+/// elle est connue.
+fn mettre_date(s: &mut Section, modifiee: &str) {
+    if !modifiee.is_empty() {
         s.mettre("modifiee", modifiee);
     }
 }
 
-fn lire_origine(s: &Section) -> (String, String) {
-    (s.get("source").filter(|x| !x.is_empty()).unwrap_or("rbang").to_string(), s.texte("modifiee"))
-}
-
 fn type_slot_de(id: &str, s: &Section) -> TypeSlot {
-    let (source, modifiee) = lire_origine(s);
-    TypeSlot { id: id.to_string(), nom: s.texte("nom"), source, modifiee }
+    TypeSlot { id: id.to_string(), nom: s.texte("nom"), modifiee: s.texte("modifiee") }
 }
 
 pub fn ecrire_type_slot(t: &TypeSlot) -> String {
     let mut d = Document::new(EXT_SLOT);
     d.sections[0].mettre("id", &t.id);
     d.sections[0].mettre("nom", &t.nom);
-    mettre_origine(&mut d.sections[0], &t.source, &t.modifiee);
+    mettre_date(&mut d.sections[0], &t.modifiee);
     ecrire(&d)
 }
 
@@ -361,7 +353,7 @@ fn cles_liaison(l: &Liaison, s: &mut Section) {
     for (a, b) in &l.paires {
         s.mettre("paire", format!("{a} {b}"));
     }
-    mettre_origine(s, &l.source, &l.modifiee);
+    mettre_date(s, &l.modifiee);
 }
 
 fn sections_liaison(l: &Liaison, debut: &[&str], out: &mut Vec<Section>) {
@@ -399,10 +391,8 @@ fn liaison_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) 
         let attendu: &[&str] = if assemblage { &["ddl", "assemblage"] } else { &["ddl"] };
         s.chemin.starts_with(debut) && s.chemin[debut.len()..] == *attendu
     };
-    let (source, modifiee) = lire_origine(tete);
     Liaison {
-        source,
-        modifiee,
+        modifiee: tete.texte("modifiee"),
         id: id.to_string(),
         nom: tete.texte("nom"),
         genre: tete.texte("genre"),
@@ -434,7 +424,6 @@ pub fn ecrire_construction(k: &Construction) -> String {
     let t = &mut d.sections[0];
     t.mettre("id", &k.id);
     t.mettre("nom", &k.nom);
-    t.mettre("source", &k.source);
     t.mettre("modifiee", &k.modifiee);
     for i in &k.instances {
         let mut s = Section::new(&["instance", &i.id]);
@@ -452,7 +441,7 @@ pub fn ecrire_construction(k: &Construction) -> String {
     for t in &k.types {
         let mut s = Section::new(&["slot", &t.id]);
         s.mettre("nom", &t.nom);
-        mettre_origine(&mut s, &t.source, &t.modifiee);
+        mettre_date(&mut s, &t.modifiee);
         d.sections.push(s);
     }
     for l in &k.liaisons {
@@ -468,7 +457,7 @@ pub fn lire_construction(texte: &str) -> Result<Construction, String> {
     let d = lire(texte)?;
     d.verifier(EXT_CONSTRUCTION)?;
     let t = d.tete();
-    let mut k = Construction { id: t.texte("id"), nom: t.texte("nom"), source: t.texte("source"), modifiee: t.texte("modifiee"), ..Default::default() };
+    let mut k = Construction { id: t.texte("id"), nom: t.texte("nom"), modifiee: t.texte("modifiee"), ..Default::default() };
     if k.id.is_empty() {
         return Err("construction sans id".into());
     }
@@ -577,6 +566,31 @@ impl Stock {
         jeter(&self.dossier_constructions(), &self.racine.join("corbeille"), id, EXT_CONSTRUCTION)
     }
 
+    /// Efface la ligne `source` (de rBang ou de Briques) des fichiers d'avant la
+    /// 0.39 : tout ce que le stockage contient est à Briques. Rend le nombre de
+    /// fichiers réécrits.
+    pub fn oublier_sources(&self) -> usize {
+        let mut n = 0;
+        let corbeille = self.racine.join("corbeille");
+        for d in [self.dossier_briques(), self.dossier_slots(), self.dossier_liaisons(), self.dossier_constructions(), self.dossier_brouillons(), corbeille] {
+            let Ok(entrees) = std::fs::read_dir(&d) else { continue };
+            for p in entrees.filter_map(|e| e.ok()).map(|e| e.path()) {
+                let Ok(t) = std::fs::read_to_string(&p) else { continue };
+                if !t.lines().any(|l| l.starts_with("source = ") || l == "source =") {
+                    continue;
+                }
+                let mut sans: String = t.lines().filter(|l| !(l.starts_with("source = ") || *l == "source =")).map(|l| format!("{l}\n")).collect();
+                if !t.ends_with('\n') {
+                    sans.pop();
+                }
+                if std::fs::write(&p, sans).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     pub fn briques(&self) -> Lus<Brique> {
         lire_dossier(&self.dossier_briques(), EXT_BRIQUE, lire_brique)
     }
@@ -653,68 +667,6 @@ fn lire_dossier<T>(dossier: &Path, ext: &str, lire: fn(&str) -> Result<T, String
     lus
 }
 
-// ── Import depuis rBang ─────────────────────────────────────────────────────
-
-/// Ce qu'un import a fait d'un genre d'objets.
-#[derive(Clone, Debug, Default)]
-pub struct Compte {
-    pub nouveaux: usize,
-    pub mis_a_jour: usize,
-    pub inchanges: usize,
-    /// Ceux qu'on a modifiés dans Briques : l'import ne les réécrit pas.
-    pub gardes: usize,
-    pub erreurs: Vec<String>,
-}
-
-impl Compte {
-    /// Le bilan, accordé : `feminin` pour les briques, les liaisons, les
-    /// constructions.
-    fn texte(&self, genre: &str, feminin: bool) -> String {
-        let accord = |n: usize, singulier: (&str, &str), pluriel: (&str, &str)| {
-            let (m, f) = if n > 1 { pluriel } else { singulier };
-            format!("{n} {}", if feminin { f } else { m })
-        };
-        let mut s = format!(
-            "{genre} : {}, {}, {}",
-            accord(self.nouveaux, ("nouveau", "nouvelle"), ("nouveaux", "nouvelles")),
-            accord(self.mis_a_jour, ("mis à jour", "mise à jour"), ("mis à jour", "mises à jour")),
-            accord(self.inchanges, ("inchangé", "inchangée"), ("inchangés", "inchangées")),
-        );
-        if self.gardes > 0 {
-            let fin = format!("{}{}", if feminin { "e" } else { "" }, if self.gardes > 1 { "s" } else { "" });
-            s += &format!(", {} gardé{fin} (modifié{fin} dans Briques)", self.gardes);
-        }
-        for e in &self.erreurs {
-            s += &format!("\n  {e}");
-        }
-        s
-    }
-}
-
-/// Range `objets` dans le stockage : écrit ceux qui manquent ou qui diffèrent de
-/// leur fichier, laisse les autres, et ceux que `garder` protège (modifiés dans
-/// Briques).
-fn ranger<T: PartialEq>(existants: &Lus<T>, objets: &[T], id: fn(&T) -> &str, garder: fn(&T) -> bool, ecrire: impl Fn(&T) -> Result<PathBuf, String>) -> Compte {
-    let mut c = Compte::default();
-    for o in objets {
-        let ancien = existants.objets.iter().find(|x| id(*x) == id(o));
-        if ancien.is_some_and(garder) {
-            c.gardes += 1;
-            continue;
-        }
-        if ancien == Some(o) {
-            c.inchanges += 1;
-            continue;
-        }
-        match ecrire(o) {
-            Ok(_) if ancien.is_some() => c.mis_a_jour += 1,
-            Ok(_) => c.nouveaux += 1,
-            Err(e) => c.erreurs.push(e),
-        }
-    }
-    c
-}
-
 /// Une date ISO 8601 (UTC) depuis des millisecondes Unix.
 pub fn date_iso(ms: u64) -> String {
     let (s, jours) = (ms / 1000, (ms / 1000 / 86_400) as i64);
@@ -732,32 +684,11 @@ pub fn date_iso(ms: u64) -> String {
     format!("{annee:04}-{mois:02}-{jour:02}T{:02}:{:02}:{:02}Z", t / 3600, t / 60 % 60, t % 60)
 }
 
-/// La construction autonome tirée d'une scène rBang : ses briques posées (la copie
-/// embarquée dans la scène, sinon celle du catalogue), les types de slots de ces
-/// briques et les liaisons qui les relient. Rend aussi les types de slots utilisés
-/// mais absents de la méca.
-pub fn construction_de_scene(scene: &Construction, fichier: &str, catalogue: &[Brique], meca: Option<&crate::rbang::Meca>) -> (Construction, Vec<String>) {
-    let sources: Vec<Brique> = scene.briques.iter().chain(catalogue).cloned().collect();
-    let nom_fichier = Path::new(fichier).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| fichier.to_string());
-    let horodatage: String = nom_fichier.chars().filter(|c| c.is_ascii_digit()).collect();
-    let date = horodatage.parse::<u64>().ok().map(date_iso).unwrap_or_default();
-    let mut k = Construction {
-        id: format!("co-{}", if horodatage.is_empty() { "rbang" } else { &horodatage }),
-        nom: format!("Construction du {}", date.get(..10).unwrap_or("?")),
-        source: nom_fichier,
-        modifiee: date,
-        instances: scene.instances.clone(),
-        ..Default::default()
-    };
-    let absents = completer(&mut k, &sources, meca, &scene.liaisons);
-    (k, absents)
-}
-
 /// Complète une construction d'après ses instances : la copie de chaque brique
 /// posée (prise dans `sources`, la première trouvée), les types de slots de ces
 /// briques et les liaisons qui les relient (celles de `liaisons`, sinon de la
 /// méca). Rend les types de slots utilisés mais absents de la méca.
-pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&crate::rbang::Meca>, liaisons: &[Liaison]) -> Vec<String> {
+pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&Meca>, liaisons: &[Liaison]) -> Vec<String> {
     k.briques.clear();
     k.types.clear();
     // Les briques posées, une fois chacune, dans l'ordre de leur première pose
@@ -789,50 +720,4 @@ pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&crate::
     let reliees: Vec<Liaison> = liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| utilises.contains(&a.as_str()) && utilises.contains(&b.as_str()))).cloned().collect();
     k.liaisons = reliees;
     absents
-}
-
-/// Importe les derniers exports de rBang dans le stockage : briques (avec ou sans
-/// CSG), types de slots, liaisons, et la construction. Rend le bilan, une ligne
-/// par genre.
-pub fn importer_rbang(st: &Stock, c: &crate::rbang::Catalogue) -> String {
-    let mut r = Vec::new();
-    let briques: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
-    if c.briques.is_some() {
-        r.push(ranger(&st.briques(), &briques, |b| &b.id, |_| false, |b| st.enregistrer_brique(b)).texte("briques", true));
-    } else {
-        r.push("briques : aucun export rbang-bricks dans Download".into());
-    }
-    let meca = c.meca();
-    match meca {
-        Some(m) => {
-            r.push(ranger(&st.types_slots(), &m.types, |t| &t.id, |t| t.source == "briques", |t| st.enregistrer_type_slot(t)).texte("types de slots", false));
-            r.push(ranger(&st.liaisons(), &m.liaisons, |l| &l.id, |l| l.source == "briques", |l| st.enregistrer_liaison(l)).texte("liaisons", true));
-            // Les types que citent les liaisons sans que la méca les définisse
-            let mut cites: Vec<&str> = Vec::new();
-            for (a, b) in m.liaisons.iter().flat_map(|l| &l.paires) {
-                for t in [a.as_str(), b.as_str()] {
-                    if !m.types.iter().any(|x| x.id == t) && !cites.contains(&t) {
-                        cites.push(t);
-                    }
-                }
-            }
-            if !cites.is_empty() {
-                r.push(format!("  types cités par les liaisons mais absents de la méca : {}", cites.join(", ")));
-            }
-        }
-        None => r.push("méca : aucun export rbang-meca dans Download".into()),
-    }
-    match (&c.construction, c.construction()) {
-        (Some(src), Some(scene)) => {
-            let (k, absents) = construction_de_scene(scene, &src.fichier, &briques, meca);
-            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |k| k.source == "briques", |k| st.enregistrer_construction(k)).texte("construction", true);
-            s += &format!("\n  {} ({}) : {} briques posées, {} types de briques, {} types de slots, {} liaisons", k.nom, k.id, k.instances.len(), k.briques.len(), k.types.len(), k.liaisons.len());
-            if !absents.is_empty() {
-                s += &format!("\n  types de slots de ses briques absents de la méca : {}", absents.join(", "));
-            }
-            r.push(s);
-        }
-        _ => r.push("construction : aucun export rbang-scene dans Download".into()),
-    }
-    r.join("\n")
 }

@@ -20,7 +20,7 @@ use crate::math::{self, Mat4};
 use crate::booleens::Volume;
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
-use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Repetition, Source};
+use crate::modele::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Repetition};
 use crate::slots;
 mod meca;
 use meca::{CopieMeca, GesteMeca};
@@ -42,8 +42,8 @@ use std::path::PathBuf;
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Panneau {
-    /// Le catalogue, lu dans le stockage de Briques (rempli par les exports de rBang) :
-    /// les briques, la méca (types de slots, liaisons), les constructions.
+    /// Le catalogue, lu dans le stockage de Briques : les briques, la méca (types de
+    /// slots, liaisons), les constructions.
     Briques,
     Meca,
     Constructions,
@@ -52,7 +52,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 7] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur), ("Graphe", Icon::Graphe)];
@@ -107,9 +107,6 @@ fn simple(s: &str) -> String {
     s.to_lowercase().replace(['é', 'è'], "e").replace('-', " ")
 }
 
-/// Le dossier, sous la racine du stockage, où le navigateur dépose les exports de rBang.
-pub const DOSSIER_EXPORTS: &str = "Download";
-
 const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
@@ -118,7 +115,6 @@ const VERROU: Id = id("verrou");
 const CHAMPS_CONSTRUCTION: Id = id("champs-construction");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
-const STOCKER: Id = id("importer-rbang");
 const LIGNES: Id = id("lignes-catalogue");
 const ETAPES: Id = id("etapes");
 const LIGNES_ETAPES: Id = id("lignes-etapes");
@@ -921,8 +917,10 @@ pub struct App {
     /// La brique dont le catalogue montre le détail quand la cellule active montre une
     /// construction.
     detail: Option<String>,
-    /// Le bilan du dernier import de rBang dans le stockage de Briques.
+    /// Ce que le stockage a à signaler (conversion, refus, verrou…).
     bilan_import: Option<String>,
+    /// Les lignes `source` du stockage ont été effacées (une fois par lancement).
+    sources_oubliees: bool,
     /// La conversion des briques posées d'un ancien espace.txt a échoué : ne pas la
     /// retenter à chaque image.
     conversion_echouee: bool,
@@ -1022,6 +1020,7 @@ impl App {
             rendus: HashMap::new(),
             detail: None,
             bilan_import: None,
+            sources_oubliees: false,
             conversion_echouee: false,
             prochaine_edition: 1,
             saisie: None,
@@ -1111,7 +1110,16 @@ impl App {
     /// leur clé porte la date de la brique.
     pub fn relire(&mut self) {
         if let Some(d) = &self.dossier {
-            self.catalogue = Some(Catalogue::du_stock(&Stock::new(d)));
+            let st = Stock::new(d);
+            // Une fois : les lignes `source` des fichiers d'avant la 0.39 s'effacent
+            if !self.sources_oubliees {
+                self.sources_oubliees = true;
+                let n = st.oublier_sources();
+                if n > 0 {
+                    self.bilan_import = Some(format!("{n} fichiers du stockage n'indiquent plus leur source : tout est à Briques."));
+                }
+            }
+            self.catalogue = Some(Catalogue::du_stock(&st));
         }
     }
 
@@ -1149,7 +1157,7 @@ impl App {
                 continue;
             }
             let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64) + nouvelles.len() as u64;
-            let mut k = Construction { id: format!("co-{ms}"), nom: v.nom.clone(), source: "espace.txt".into(), modifiee: stock::date_iso(ms), instances: v.anciennes.clone(), ..Default::default() };
+            let mut k = Construction { id: format!("co-{ms}"), nom: v.nom.clone(), modifiee: stock::date_iso(ms), instances: v.anciennes.clone(), ..Default::default() };
             stock::completer(&mut k, &sources, c.meca(), &[]);
             match Stock::new(d).enregistrer_construction(&k) {
                 Ok(_) => {
@@ -1391,7 +1399,6 @@ impl App {
             forme: String::new(),
             slots: Vec::new(),
             csg: Some(a),
-            source: "briques".into(),
             modifiee: stock::date_iso(ms),
             origine: String::new(),
         };
@@ -1431,8 +1438,8 @@ impl App {
     }
 
     /// Met une construction à la corbeille ; les verses qui la montraient se vident.
-    /// Renomme la construction `id` du stockage : son fichier est réécrit (source
-    /// briques, gardée à l'import), comme les verses qui la montrent.
+    /// Renomme la construction `id` du stockage : son fichier est réécrit, comme les
+    /// verses qui la montrent.
     fn renommer_construction(&mut self, id: &str, texte: &str) -> Result<String, String> {
         let t = texte.trim();
         if t.is_empty() {
@@ -1449,7 +1456,6 @@ impl App {
         }
         let mut n = k.clone();
         n.nom = t.into();
-        n.source = "briques".into();
         n.modifiee = stock::date_iso(maintenant_ms());
         st.enregistrer_construction(&n)?;
         let ancien = std::mem::replace(k, n);
@@ -1546,8 +1552,7 @@ impl App {
     }
 
     /// Enregistre la copie de travail du verse `vi` dans le catalogue : comme une
-    /// nouvelle brique (`copie`), ou sur elle-même si c'est déjà une brique de
-    /// Briques. Une brique importée de rBang n'est jamais réécrite.
+    /// nouvelle brique (`copie`), ou sur elle-même.
     fn enregistrer(&mut self, vi: usize, copie: bool) -> Result<String, String> {
         if !self.valider_saisie() {
             return Err("valeur refusée dans le champ en cours".into());
@@ -1560,9 +1565,6 @@ impl App {
             br.origine = br.id.clone();
             br.id = format!("br-{}", base36(ms));
             br.nom = format!("{} (copie)", br.nom);
-            br.source = "briques".into();
-        } else if br.source != "briques" {
-            return Err("une brique importée de rBang n'est jamais réécrite : enregistre une copie".into());
         }
         br.modifiee = stock::date_iso(ms);
         let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
@@ -1715,7 +1717,7 @@ impl App {
                 }
             }
             if est {
-                let masquee = if et.visible { "" } else { " · masquée dans rBang" };
+                let masquee = if et.visible { "" } else { " · masquée" };
                 details.push((format!("{} · {}{masquee}", et.id, genre_fr(&et.genre)), false));
                 if !et.nombres.is_empty() {
                     details.push((et.nombres.iter().map(|(k, x)| format!("{k} = {}", fr(*x))).collect::<Vec<_>>().join(", "), false));
@@ -2203,7 +2205,7 @@ impl App {
             if self.choix_type {
                 let l: Vec<String> = types.iter().map(|t| if t.0 == s.type_id { format!("{} (actuel)", t.1) } else { t.1.clone() }).collect();
                 if l.is_empty() {
-                    cx.note(&mut b, "La méca n'a aucun type de slot : importe-la depuis rBang.");
+                    cx.note(&mut b, "La méca n'a aucun type de slot : crée-en un dans le panneau Méca.");
                 } else {
                     let r: Vec<&str> = l.iter().map(|x| x.as_str()).collect();
                     if let Some(k) = cx.liens(&mut b, gid(2), &r) {
@@ -2690,7 +2692,7 @@ impl App {
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
         self.suivre_calcul();
-        // Les exports de rBang sont lus dès que l'accès aux fichiers est accordé
+        // Le stockage est lu dès que l'accès aux fichiers est accordé
         if self.catalogue.is_none() && self.acces {
             self.relire();
         }
@@ -3123,16 +3125,8 @@ impl App {
             return;
         };
         // Le fichier lu, ou pourquoi il ne l'est pas
-        fn origine<T>(s: &Option<Source<T>>, motif: &str) -> String {
-            match s {
-                None => format!("Aucun fichier {motif} dans le dossier."),
-                Some(Source { fichier, lu: Ok(_) }) => fichier.clone(),
-                Some(Source { fichier, lu: Err(e) }) => format!("{fichier} : {e}"),
-            }
-        }
         let mut relire = false;
         let mut importer: Option<usize> = None;
-        let mut stocker = false;
         let mut creer = false;
         let mut jeter_brique: Option<String> = None;
         let mut jeter_construction: Option<String> = None;
@@ -3141,16 +3135,16 @@ impl App {
         let mut nouvelle: Option<Saisie> = None;
         match p {
             Panneau::Briques => {
-                stocker = cx.section_lien(&mut b, STOCKER, "STOCKAGE", "Importer depuis rBang");
-                let bilan = self.bilan_import.as_deref().unwrap_or("Range ces exports dans le dossier Briques (briques, méca, construction), au format de Briques.");
-                for ligne in bilan.lines() {
-                    cx.note(&mut b, ligne.trim());
-                }
-                for (f, e) in &c.refus {
-                    cx.note(&mut b, &format!("Refusé : {f} : {e}"));
+                if self.bilan_import.is_some() || !c.refus.is_empty() {
+                    cx.section(&mut b, "STOCKAGE");
+                    for ligne in self.bilan_import.as_deref().unwrap_or("").lines() {
+                        cx.note(&mut b, ligne.trim());
+                    }
+                    for (f, e) in &c.refus {
+                        cx.note(&mut b, &format!("Refusé : {f} : {e}"));
+                    }
                 }
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
-                cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
                 creer = cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 0), &["Nouvelle brique"]).is_some();
                 if let Some(x) = &self.avis_catalogue {
                     cx.note(&mut b, x);
@@ -3207,8 +3201,7 @@ impl App {
                             1 => " Une construction l'utilise : elle garde sa propre copie.".into(),
                             n => format!(" {n} constructions l'utilisent : elles gardent leur propre copie."),
                         };
-                        let retour = if br.source == "rbang" { " Un nouvel import depuis rBang la ramènerait." } else { "" };
-                        cx.note(&mut b, &format!("La brique va dans Briques/corbeille.{usage}{retour}"));
+                        cx.note(&mut b, &format!("La brique va dans Briques/corbeille.{usage}"));
                         match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 1), &["Confirmer la suppression", "Garder"]) {
                             Some(0) => jeter_brique = Some(br.id.clone()),
                             Some(_) => self.jeter = None,
@@ -3226,7 +3219,6 @@ impl App {
             }
             Panneau::Meca => {
                 relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
-                cx.note(&mut b, &origine(&c.meca, "rbang-meca*.json"));
                 geste_meca = self.contenu_meca(cx, &mut b, &c, &mut nouvelle);
             }
             Panneau::Constructions | Panneau::Interface => {
@@ -3260,7 +3252,7 @@ impl App {
                 }
                 relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTIONS", "Relire");
                 if c.constructions.is_empty() {
-                    cx.note(&mut b, "Aucune construction dans Briques/constructions : « Importer depuis rBang » dans le panneau Briques en range une.");
+                    cx.note(&mut b, "Aucune construction dans Briques/constructions : enregistre un assemblage pour en créer une.");
                 } else {
                     cx.note(&mut b, "Toucher une construction l'ouvre dans un nouveau verse, montré par la cellule active.");
                 }
@@ -3277,7 +3269,7 @@ impl App {
                         continue;
                     }
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |j| sub_id(CHAMPS_CONSTRUCTION, 10 + j), "nom", vec![(Champ::NomConstruction, k.nom.clone())], 0, &k.id);
-                    cx.note(&mut b, &format!("{} · {} · {}", k.id, k.source, k.modifiee));
+                    cx.note(&mut b, &format!("{} · {}", k.id, k.modifiee));
                     cx.note(&mut b, &format!("{} types de briques, {} types de slots, {} liaisons", k.briques.len(), k.types.len(), k.liaisons.len()));
                     for (j, (nom, n, csg)) in c.posees(k).iter().enumerate() {
                         let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
@@ -3298,9 +3290,6 @@ impl App {
         }
         cx.body_end(b, &mut self.scrolls);
         self.catalogue = Some(c);
-        if stocker {
-            self.bilan_import = Some(self.importer_rbang().unwrap_or_else(|e| e));
-        }
         if creer {
             self.avis_catalogue = Some(self.nouvelle_brique().unwrap_or_else(|e| e));
         }
@@ -3468,18 +3457,6 @@ impl App {
             (Some(_), Some(r)) => r.resume(),
             (Some(_), None) => "calcul en cours".into(),
         }
-    }
-
-    /// Importe les derniers exports de rBang (dans Download) dans le stockage de
-    /// Briques, puis relit le stockage.
-    fn importer_rbang(&mut self) -> Result<String, String> {
-        let racine = self.racine.as_ref().ok_or("pas d'accès au stockage partagé")?;
-        let st = Stock::new(self.dossier.as_ref().ok_or("pas de dossier Briques")?);
-        let rbang = Catalogue::lire(&racine.join(DOSSIER_EXPORTS));
-        let bilan = stock::importer_rbang(&st, &rbang);
-        self.bilan_import = Some(bilan.clone());
-        self.relire();
-        Ok(bilan)
     }
 
     /// L'état de l'application, pour la commande `etat` du pilote.
@@ -3716,7 +3693,7 @@ impl App {
                 if m[0] == "brique-nom" {
                     self.modifier(vi, "", &Champ::NomBrique, &m[1..].join(" "))?;
                 } else {
-                    self.colorer(vi, crate::rbang::couleur(x))?;
+                    self.colorer(vi, crate::modele::couleur(x))?;
                 }
                 let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
                 let [r, g, b, _] = e.brique.couleur;
@@ -3848,7 +3825,6 @@ impl App {
                 self.suivre_surface();
                 Ok(format!("cellule {f} fermée, cellule {} active", self.active))
             }
-            "importer-rbang" => self.importer_rbang(),
             "eclairage" => {
                 let Some(c) = self.cellules.get_mut(&self.active) else { return Some(Err("pas de cellule active".into())) };
                 if let Some(x) = m.get(1) {
@@ -4045,20 +4021,14 @@ fn lire_nombre(texte: &str) -> Result<f64, String> {
 }
 
 /// Les liens Enregistrer une copie, Enregistrer, Abandonner d'une copie de travail
-/// (le lien touché), et la note d'une brique importée de rBang.
+/// (le lien touché).
 fn liens_copie(cx: &mut Cx, b: &mut Body, id: Id, e: &Copie, abandon: Option<u64>) -> Option<&'static str> {
     let mut liens = vec!["Enregistrer une copie"];
-    if e.brique.source == "briques" && e.revision > 0 {
-        liens.push("Enregistrer");
-    }
     if e.revision > 0 {
+        liens.push("Enregistrer");
         liens.push(if abandon == Some(e.uid) { "Confirmer l'abandon" } else { "Abandonner" });
     }
-    let a = cx.liens(b, id, &liens).map(|i| liens[i]);
-    if e.brique.source != "briques" && e.revision > 0 {
-        cx.note(b, "Brique importée de rBang : elle n'est jamais réécrite. « Enregistrer une copie » en fait une brique de Briques.");
-    }
-    a
+    cx.liens(b, id, &liens).map(|i| liens[i])
 }
 
 /// Une rangée de champs sous un libellé (au-dessus s'ils ne tiennent pas à côté),
