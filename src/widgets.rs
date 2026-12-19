@@ -922,16 +922,32 @@ impl Cx<'_> {
     /// sauter la valeur de cran en cran, comptés depuis zéro. Vrai quand le doigt
     /// change la valeur.
     #[allow(clippy::too_many_arguments)]
+    /// Une réglette de largeur `w` met son nom et sa valeur au-dessus de sa piste :
+    /// il lui faut alors plus de hauteur.
+    pub fn curseur_etroit(&self, w: f32) -> bool {
+        w < 260.0 * self.dp
+    }
+
     pub fn curseur(&mut self, id: Id, r: Rect, libelle: &str, montre: &str, valeur: &mut f32, lo: f32, hi: f32, cran: f32) -> bool {
         let (c, dp) = (self.couleurs(), self.dp);
         let [sr, sg, sb, _] = c.surface;
-        self.dl.rrect(r, self.theme.rayon(r.h) * 0.5, [sr, sg, sb, 215]);
+        self.dl.rrect(r, self.theme.rayon(r.h.min(48.0 * dp)) * 0.5, [sr, sg, sb, 215]);
         let pad = 10.0 * dp;
-        let lw = (r.w * 0.4).min(170.0 * dp);
-        self.label(r.x + pad, r.cy(), libelle, 14.0, c.texte);
-        self.text_right(r.x + lw, r.cy(), montre, 14.0, c.pale);
         let knob = 10.0 * dp;
-        let (x0, x1) = (r.x + lw + pad + knob, r.right() - pad - knob);
+        // Étroite : le nom et la valeur au-dessus de la piste, sur toute la largeur
+        let (x0, x1, cy) = if self.curseur_etroit(r.w) {
+            let haut = r.y + r.h * 0.3;
+            let montre_w = self.measure(montre, 13.0);
+            let nom = self.raccourcir(libelle, 13.0, (r.w - 3.0 * pad - montre_w).max(0.0));
+            self.label(r.x + pad, haut, &nom, 13.0, c.texte);
+            self.text_right(r.right() - pad, haut, montre, 13.0, c.pale);
+            (r.x + pad + knob, r.right() - pad - knob, r.y + r.h * 0.72)
+        } else {
+            let lw = (r.w * 0.4).min(170.0 * dp);
+            self.label(r.x + pad, r.cy(), libelle, 14.0, c.texte);
+            self.text_right(r.x + lw, r.cy(), montre, 14.0, c.pale);
+            (r.x + lw + pad + knob, r.right() - pad - knob, r.cy())
+        };
         let avant = *valeur;
         if let Some(d) = self.ui.drag(id, r) {
             let mut v = lo + ((d.x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0) * (hi - lo);
@@ -942,10 +958,10 @@ impl Cx<'_> {
         }
         let t = 4.0 * dp;
         let at = x0 + ((*valeur - lo) / (hi - lo).max(1e-6)).clamp(0.0, 1.0) * (x1 - x0);
-        self.dl.rrect(Rect::new(x0, r.cy() - t / 2.0, x1 - x0, t), t / 2.0, c.ligne);
+        self.dl.rrect(Rect::new(x0, cy - t / 2.0, x1 - x0, t), t / 2.0, c.ligne);
         let grow = if self.ui.pressed(id) { 2.0 * dp } else { 0.0 };
         let k = knob + grow;
-        self.dl.rrect(Rect::new(at - k, r.cy() - k, 2.0 * k, 2.0 * k), self.theme.rayon(2.0 * k), c.accent);
+        self.dl.rrect(Rect::new(at - k, cy - k, 2.0 * k, 2.0 * k), self.theme.rayon(2.0 * k), c.accent);
         *valeur != avant
     }
 

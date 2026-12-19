@@ -419,7 +419,8 @@ impl App {
             let [sr, sg, sb, _] = col.surface;
             cx.dl.rrect(b, 8.0 * dp, [sr, sg, sb, 235]);
             let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
-            cx.text_at(b.x + 10.0 * dp, b.y + 4.0 * dp + h / 2.0, &format!("Classe {} : {}", i + 1, briques(g.classes[i].len(), false)), 13.0, [cr, cg, cb, 255]);
+            let titre = cx.raccourcir(&format!("Classe {} : {}", i + 1, briques(g.classes[i].len(), false)), 13.0, b.w - 20.0 * dp);
+            cx.text_at(b.x + 10.0 * dp, b.y + 4.0 * dp + h / 2.0, &titre, 13.0, [cr, cg, cb, 255]);
             for (k, t) in lignes.iter().take(6).enumerate() {
                 let t = if k == 5 && lignes.len() > 6 { "…".to_string() } else { cx.raccourcir(t, 12.5, b.w - 24.0 * dp) };
                 cx.text_at(b.x + 16.0 * dp, b.y + 4.0 * dp + h * (k as f32 + 1.5), &t, 12.5, col.texte);

@@ -954,8 +954,9 @@ impl App {
         let mut nouvelle: Option<Pose> = None;
         if let (Some(j), Some(inst)) = (sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)), sel.inst) {
             let regl = reglages(&j.ddl);
-            let h = (cx.commande() * 0.85).round();
             let m = cx.ecart();
+            // Une réglette étroite empile nom et piste : plus haute
+            let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
             let mut y = c.bottom() - m - h * regl.len() as f32 - m * (regl.len().saturating_sub(1)) as f32;
             if regl.is_empty() {
                 let r = Rect::new(c.x + m, c.bottom() - m - h, c.w - 2.0 * m, h);
