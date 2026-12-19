@@ -34,6 +34,7 @@ pub mod rbang;
 pub mod reglages;
 pub mod renderer;
 pub mod shell;
+pub mod slots;
 pub mod stock;
 pub mod structure;
 pub mod surface;

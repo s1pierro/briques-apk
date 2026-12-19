@@ -20,7 +20,8 @@ use crate::math::{self, Mat4};
 use crate::booleens::Volume;
 use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
-use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Source};
+use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Repetition, Source};
+use crate::slots;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
 use std::collections::HashMap;
@@ -29,7 +30,7 @@ use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
 use crate::surface::{CelluleId, Changement, Choix, Sens, Surface};
 use crate::ui::{id, sub_id, Id};
-use crate::widgets::{Cx, Icon, LigneArbre, Scrolls, Theme, ACCENTS};
+use crate::widgets::{Body, Cx, Icon, LigneArbre, Scrolls, Theme, ACCENTS};
 use std::path::PathBuf;
 
 /// Les panneaux de l'application.
@@ -42,13 +43,18 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
+pub const MODES: [(&str, Icon); 5] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots)];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
+/// La brique et ses slots en 3D : trièdre de chaque slot, le slot choisi en vif
+/// avec les degrés de liberté de ses liaisons.
+const MODE_SLOTS: u32 = 3;
+/// La liste des slots de la copie de travail et les champs du slot choisi.
+const MODE_LISTE_SLOTS: u32 = 4;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -58,7 +64,7 @@ pub const FICHIER_ESPACE: &str = "espace.txt";
 
 /// Le nom d'un mode dans le fichier de l'espace : en minuscules.
 fn cle_mode(m: u32) -> String {
-    MODES.get(m as usize).map_or("?".into(), |m| m.0.to_lowercase())
+    MODES.get(m as usize).map_or("?".into(), |m| m.0.to_lowercase().replace(' ', "-"))
 }
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
@@ -88,6 +94,13 @@ const COULEURS_BRIQUE: Id = id("pastilles-brique");
 const GESTES_CATALOGUE: Id = id("gestes-catalogue");
 const REPERE: Id = id("repere-orientation");
 const CHAMPS_AXES: Id = id("champs-axes");
+const LISTE_SLOTS: Id = id("liste-slots");
+const LIGNES_SLOTS: Id = id("lignes-slots");
+const CHAMPS_SLOT: Id = id("champs-slot");
+const GESTES_SLOT: Id = id("gestes-slot");
+const ACTIONS_SLOTS: Id = id("actions-slots");
+const SLOTS_3D: Id = id("slots-3d");
+const PILOTE: Id = id("barre-pilote");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -283,6 +296,27 @@ enum Champ {
     Nombre(String),
     /// (0 : déplacer, 1 : tourner, 2 : échelle ; l'axe).
     Vecteur(usize, usize),
+    /// La position du slot choisi (l'axe).
+    Position(usize),
+    /// Une répétition du slot choisi (son rang ; 0 : le nombre, 1 à 3 : le pas).
+    Repetition(usize, usize),
+    /// L'angle des liens « tourner » des slots.
+    Angle,
+}
+
+/// Un geste de l'édition des slots, appliqué après le dessin.
+enum GesteSlot {
+    Choisir(Option<String>),
+    MenuType,
+    Ajouter,
+    Dupliquer,
+    Supprimer,
+    Type(String),
+    /// Tourner autour d'un axe de la brique, de tant de degrés.
+    Tourner(usize, f64),
+    Droit,
+    AjouterRepetition,
+    RetirerRepetition(usize),
 }
 
 /// Le menu ouvert de la rubrique Structure de l'étape choisie.
@@ -353,7 +387,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -393,7 +427,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle => {}
     }
     Ok(())
 }
@@ -572,6 +606,9 @@ pub struct Copie {
     /// L'étape choisie, que la cellule Étapes désigne et que la cellule Modeleur
     /// montre.
     pub choisie: Option<String>,
+    /// Le slot choisi (son id), désigné par la Liste des slots ou en le touchant
+    /// dans le mode Slots.
+    pub slot: Option<String>,
 }
 
 impl Copie {
@@ -844,6 +881,10 @@ pub struct App {
     /// Les axes du Modeleur : longueur, pas des graduations, taille des
     /// graduations (rapport au pas), comme « axes », « grad », « ratio » de rBang.
     gizmo: [f64; 3],
+    /// Le choix du type du slot choisi est ouvert.
+    choix_type: bool,
+    /// L'angle des liens « tourner » des slots, en degrés.
+    angle_slot: f64,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -898,6 +939,8 @@ impl App {
             jeter: None,
             avis_catalogue: None,
             gizmo: GIZMO,
+            choix_type: false,
+            angle_slot: 90.0,
             calcul: None,
             acces: false,
             racine: None,
@@ -1007,6 +1050,14 @@ impl App {
     /// Modifie un champ de l'étape `etape` de la copie de travail du verse `vi` ; une
     /// révision de plus si la valeur change.
     fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        if *champ == Champ::Angle {
+            let x = lire_nombre(texte)?;
+            if x == 0.0 || x.abs() > 360.0 {
+                return Err("l'angle va de -360 à 360°, sans 0".into());
+            }
+            self.angle_slot = x;
+            return Ok(());
+        }
         if let Champ::Axes(j) = champ {
             let x: f64 = texte.trim().replace(',', ".").parse().map_err(|_| format!("« {} » n'est pas un nombre", texte.trim()))?;
             let mut g = self.gizmo;
@@ -1023,6 +1074,27 @@ impl App {
             }
             if e.brique.nom != t {
                 e.brique.nom = t.into();
+                e.revision += 1;
+                self.abandon = None;
+            }
+            return Ok(());
+        }
+        if let Champ::Position(_) | Champ::Repetition(..) = champ {
+            let s = e.brique.slots.iter_mut().find(|x| x.id == etape).ok_or("slot introuvable")?;
+            let avant = s.clone();
+            let x = lire_nombre(texte)?;
+            match *champ {
+                Champ::Position(k) => s.position[k] = x,
+                Champ::Repetition(r, 0) => {
+                    if x.fract() != 0.0 || !(1.0..=100.0).contains(&x) {
+                        return Err("le nombre de répétitions est un entier de 1 à 100".into());
+                    }
+                    s.repetitions.get_mut(r).ok_or("répétition introuvable")?.nombre = x as u32;
+                }
+                Champ::Repetition(r, j) => s.repetitions.get_mut(r).ok_or("répétition introuvable")?.pas[j - 1] = x,
+                _ => {}
+            }
+            if *s != avant {
                 e.revision += 1;
                 self.abandon = None;
             }
@@ -1322,12 +1394,12 @@ impl App {
         br.modifiee = stock::date_iso(ms);
         let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
         let msg = format!("Enregistrée : {} ({}), {}", br.nom, br.id, chemin.display());
-        let choisie = e.choisie.clone();
+        let (choisie, slot) = (e.choisie.clone(), e.slot.clone());
         let uid = self.prochaine_edition;
         self.prochaine_edition += 1;
         let v = &mut self.verses[vi];
         v.brique = Some(br.id.clone());
-        v.edition = Some(Copie { uid, revision: 0, brique: br, choisie });
+        v.edition = Some(Copie { uid, revision: 0, brique: br, choisie, slot });
         self.abandon = None;
         self.relire();
         Ok(msg)
@@ -1343,12 +1415,14 @@ impl App {
         self.rendus.keys().filter_map(|x| cle_edition(x).filter(|c| c.0 == uid && c.2 == suite && c.1 < rev).map(|c| (c.1, x))).max().map_or(k.clone(), |x| x.1.clone())
     }
 
-    /// Si la cellule `f` montre de la 3D : pas en mode Étapes, ni en mode Modeleur
-    /// sans copie de travail.
+    /// Si la cellule `f` montre de la 3D : pas dans les modes en liste, ni dans les
+    /// modes Modeleur et Slots sans copie de travail (sans arbre CSG pour le
+    /// Modeleur).
     fn en_3d(&self, f: CelluleId) -> bool {
         match self.mode(f) {
-            MODE_ETAPES => false,
-            MODE_MODELEUR => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
+            MODE_ETAPES | MODE_LISTE_SLOTS => false,
+            MODE_MODELEUR => self.verse_de(f).and_then(|v| v.edition.as_ref()).is_some_and(|e| e.brique.csg.is_some()),
+            MODE_SLOTS => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
             _ => true,
         }
     }
@@ -1373,6 +1447,8 @@ impl App {
             return;
         };
         let Some(a) = &e.brique.csg else {
+            cx.section(&mut b, "MODELEUR");
+            cx.note(&mut b, "Cette brique n'a pas d'arbre CSG : rien à modeler.");
             cx.body_end(b, &mut self.scrolls);
             return;
         };
@@ -1392,17 +1468,7 @@ impl App {
             None => "Brique : calcul en cours…".into(),
         });
         // Enregistrer, abandonner
-        let mut liens = vec!["Enregistrer une copie"];
-        if e.brique.source == "briques" && e.revision > 0 {
-            liens.push("Enregistrer");
-        }
-        if e.revision > 0 {
-            liens.push(if self.abandon == Some(e.uid) { "Confirmer l'abandon" } else { "Abandonner" });
-        }
-        let action = cx.liens(&mut b, sub_id(ACTIONS, f as usize), &liens).map(|i| liens[i]);
-        if e.brique.source != "briques" && e.revision > 0 {
-            cx.note(&mut b, "Brique importée de rBang : elle n'est jamais réécrite. « Enregistrer une copie » en fait une brique de Briques.");
-        }
+        let action = liens_copie(cx, &mut b, sub_id(ACTIONS, f as usize), e, self.abandon);
         if let Some(x) = &self.avis_modeleur {
             cx.note(&mut b, x);
         }
@@ -1729,11 +1795,408 @@ impl App {
             self.avis_modeleur = None;
             self.saisie = Some(n);
         }
-        match action {
-            Some("Enregistrer une copie") => self.avis_modeleur = Some(self.enregistrer(vi, true).unwrap_or_else(|x| x)),
-            Some("Enregistrer") => self.avis_modeleur = Some(self.enregistrer(vi, false).unwrap_or_else(|x| x)),
-            Some("Abandonner") => self.abandon = self.verses[vi].edition.as_ref().map(|e| e.uid),
-            Some("Confirmer l'abandon") => {
+        if let Some(a) = action {
+            self.action_copie(vi, a);
+        }
+    }
+
+    /// Applique un geste de l'édition des slots à la copie de travail du verse `vi`.
+    fn geste_slot(&mut self, vi: usize, g: GesteSlot) -> Result<(), String> {
+        let defaut = self.catalogue.as_ref().and_then(|c| c.meca()).and_then(|m| m.types.first()).map(|t| t.id.clone());
+        let angle = self.angle_slot;
+        let graine = &mut self.graine;
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("pas de copie de travail")?;
+        let i = e.slot.as_ref().and_then(|id| e.brique.slots.iter().position(|s| &s.id == id));
+        let avant = e.brique.slots.clone();
+        let sl = &mut e.brique.slots;
+        match g {
+            GesteSlot::Choisir(c) => {
+                e.slot = c;
+                self.choix_type = false;
+                return Ok(());
+            }
+            GesteSlot::MenuType => {
+                self.choix_type = !self.choix_type;
+                return Ok(());
+            }
+            GesteSlot::Ajouter => {
+                let t = i.map(|i| sl[i].type_id.clone()).or(defaut).unwrap_or_default();
+                let id = slots::nouvel_id(sl, graine);
+                sl.push(slots::neuf(id.clone(), t));
+                e.slot = Some(id);
+            }
+            GesteSlot::Dupliquer => {
+                let i = i.ok_or("aucun slot choisi")?;
+                let mut s = sl[i].clone();
+                s.id = slots::nouvel_id(sl, graine);
+                e.slot = Some(s.id.clone());
+                sl.insert(i + 1, s);
+            }
+            GesteSlot::Supprimer => {
+                let i = i.ok_or("aucun slot choisi")?;
+                sl.remove(i);
+                e.slot = sl.get(i).or(sl.last()).map(|s| s.id.clone());
+            }
+            GesteSlot::Type(t) => {
+                sl[i.ok_or("aucun slot choisi")?].type_id = t;
+                self.choix_type = false;
+            }
+            GesteSlot::Tourner(axe, degres) => {
+                let s = &mut sl[i.ok_or("aucun slot choisi")?];
+                s.quaternion = slots::normer(slots::produit(slots::autour(axe, degres / 90.0 * angle), s.quaternion));
+            }
+            GesteSlot::Droit => sl[i.ok_or("aucun slot choisi")?].quaternion = slots::DROIT,
+            GesteSlot::AjouterRepetition => {
+                let s = &mut sl[i.ok_or("aucun slot choisi")?];
+                let pris: Vec<[f64; 3]> = s.repetitions.iter().map(|r| r.pas).collect();
+                let pas = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]].into_iter().find(|p| !pris.contains(p)).unwrap_or([1.0, 0.0, 0.0]);
+                s.repetitions.push(Repetition { nombre: 2, pas });
+            }
+            GesteSlot::RetirerRepetition(k) => {
+                let s = &mut sl[i.ok_or("aucun slot choisi")?];
+                if k < s.repetitions.len() {
+                    s.repetitions.remove(k);
+                }
+            }
+        }
+        if e.brique.slots != avant {
+            e.revision += 1;
+            self.abandon = None;
+        }
+        Ok(())
+    }
+
+    /// Ce que montre une cellule en mode Liste des slots : les slots de la copie de
+    /// travail et les champs du slot choisi ; ou pourquoi il n'y a rien (aussi pour
+    /// le mode Slots sans copie de travail).
+    fn contenu_slots(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
+        let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
+        let mut b = cx.body(sub_id(LISTE_SLOTS, f as usize), r, &self.scrolls);
+        let v = &self.verses[vi];
+        let Some(e) = v.edition.clone() else {
+            cx.section(&mut b, "SLOTS");
+            let pourquoi = if v.est_construction() {
+                "Ce verse montre une construction : les slots s'éditent sur un verse d'une seule brique."
+            } else {
+                "Les slots s'éditent sur un verse d'une seule brique : choisis-en une dans le Catalogue."
+            };
+            cx.note(&mut b, pourquoi);
+            cx.body_end(b, &mut self.scrolls);
+            return;
+        };
+        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
+        let nom_type = |id: &str| -> String {
+            match meca.and_then(|m| m.nom_type(id)) {
+                Some(n) => n.to_string(),
+                None if id.is_empty() => "sans type".into(),
+                None => id.to_string(),
+            }
+        };
+        let types: Vec<(String, String)> = meca.map(|m| m.types.iter().map(|t| (t.id.clone(), t.nom.clone())).collect()).unwrap_or_default();
+        let sl = &e.brique.slots;
+        let choisi = e.slot.as_ref().and_then(|id| sl.iter().find(|s| &s.id == id));
+        // Les liaisons qui citent le type du slot choisi
+        let mut liaisons: Vec<String> = Vec::new();
+        if let (Some(s), Some(m)) = (choisi, meca) {
+            for l in &m.liaisons {
+                let autres: Vec<String> = l
+                    .paires
+                    .iter()
+                    .filter_map(|(a, b)| if *a == s.type_id { Some(b) } else if *b == s.type_id { Some(a) } else { None })
+                    .map(|t| nom_type(t))
+                    .collect();
+                if autres.is_empty() {
+                    continue;
+                }
+                let nom = if l.nom.is_empty() { l.id.clone() } else { l.nom.clone() };
+                let soudee = if l.genre == "weld" { ", soudée" } else { "" };
+                let asm = if l.ddl_assemblage.is_empty() { "aucun degré de liberté à l'assemblage".to_string() } else { format!("assemblage : {}", ddls(&l.ddl_assemblage)) };
+                liaisons.push(format!("« {nom} » avec {}{soudee} ; {asm}", autres.join(", ")));
+            }
+        }
+        let inconnu = |t: &str| meca.is_some() && meca.and_then(|m| m.nom_type(t)).is_none();
+        cx.section(&mut b, &format!("SLOTS · {}", e.brique.nom.to_uppercase()));
+        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
+        let origine = if e.brique.origine.is_empty() { String::new() } else { format!(" · copie de {}", e.brique.origine) };
+        let total: usize = sl.iter().map(|s| s.compte()).sum();
+        cx.note(&mut b, &format!("{} · {etat}{origine} · {total} slots", e.brique.id));
+        let action = liens_copie(cx, &mut b, sub_id(ACTIONS_SLOTS, f as usize), &e, self.abandon);
+        if let Some(x) = &self.avis_modeleur {
+            cx.note(&mut b, x);
+        }
+        let mut geste: Option<GesteSlot> = None;
+        let mut nouvelle: Option<Saisie> = None;
+        let gid = |k: usize| sub_id(GESTES_SLOT, f as usize * 16 + k);
+        if cx.liens(&mut b, gid(0), &["Ajouter un slot"]).is_some() {
+            geste = Some(GesteSlot::Ajouter);
+        }
+        if sl.is_empty() {
+            cx.note(&mut b, "Aucun slot. « Ajouter un slot » en pose un à l'origine de la brique, orienté comme elle.");
+        }
+        let amener = self.vu.get(&f) != Some(&(e.uid, e.slot.clone()));
+        let mut bloc: Option<(f32, f32)> = None;
+        for (n, s) in sl.iter().enumerate() {
+            let est = e.slot.as_deref() == Some(s.id.as_str());
+            let mut details = Vec::new();
+            if est {
+                details.push((format!("{} · type {}", s.id, if s.type_id.is_empty() { "aucun" } else { &s.type_id }), inconnu(&s.type_id)));
+                if inconnu(&s.type_id) {
+                    details.push(("Ce type n'est pas dans la méca.".to_string(), true));
+                }
+                details.push((format!("orientation : {}", slots::orientation(s.quaternion)), false));
+                if s.compte() > 1 {
+                    details.push((format!("{} slots en tout", s.compte()), false));
+                }
+                if liaisons.is_empty() {
+                    details.push(("Aucune liaison de la méca ne cite ce type.".to_string(), false));
+                }
+                for l in &liaisons {
+                    details.push((format!("liaison {l}"), false));
+                }
+            }
+            let mut resume = format!("({} ; {} ; {})", fr(s.position[0]), fr(s.position[1]), fr(s.position[2]));
+            if s.compte() > 1 {
+                let dims: Vec<String> = s.repetitions.iter().map(|r| r.nombre.to_string()).collect();
+                resume += &format!(" × {}", dims.join(" × "));
+            }
+            let l = LigneArbre {
+                niveau: 0,
+                guides: Vec::new(),
+                dernier: true,
+                enfants: false,
+                role: String::new(),
+                nom: format!("{}.\u{a0}{}", n + 1, nom_type(&s.type_id)),
+                resume,
+                defaut: s.type_id.is_empty() || inconnu(&s.type_id),
+                choisie: est,
+                details,
+            };
+            let y_ligne = b.y;
+            if cx.ligne_arbre(&mut b, sub_id(LIGNES_SLOTS, f as usize * 10_000 + n), &l) {
+                geste = Some(GesteSlot::Choisir(if est { None } else { Some(s.id.clone()) }));
+            }
+            if !est {
+                continue;
+            }
+            // Les champs du slot choisi
+            let cle = |rang: usize| move |j: usize| sub_id(CHAMPS_SLOT, (f as usize * 100 + rang) * 4 + j);
+            if cx.liens(&mut b, gid(1), &[if self.choix_type { "Garder le type" } else { "Changer le type" }]).is_some() {
+                geste = Some(GesteSlot::MenuType);
+            }
+            if self.choix_type {
+                let l: Vec<String> = types.iter().map(|t| if t.0 == s.type_id { format!("{} (actuel)", t.1) } else { t.1.clone() }).collect();
+                if l.is_empty() {
+                    cx.note(&mut b, "La méca n'a aucun type de slot : importe-la depuis rBang.");
+                } else {
+                    let r: Vec<&str> = l.iter().map(|x| x.as_str()).collect();
+                    if let Some(k) = cx.liens(&mut b, gid(2), &r) {
+                        geste = Some(GesteSlot::Type(types[k].0.clone()));
+                    }
+                }
+            }
+            let pos: Vec<(Champ, String)> = (0..3).map(|k| (Champ::Position(k), fr(s.position[k]))).collect();
+            rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(0), "position", pos, vi, &s.id);
+            rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(1), "tourner de", vec![(Champ::Angle, fr(self.angle_slot))], vi, &s.id);
+            let a = fr(self.angle_slot.abs());
+            let tours: Vec<String> = ["X", "Y", "Z"].iter().flat_map(|x| [format!("{x} +{a}°"), format!("{x} −{a}°")]).collect();
+            let mut r: Vec<&str> = tours.iter().map(|x| x.as_str()).collect();
+            r.push("Remettre droit");
+            match cx.liens(&mut b, gid(3), &r) {
+                Some(6) => geste = Some(GesteSlot::Droit),
+                Some(k) => geste = Some(GesteSlot::Tourner(k / 2, if k % 2 == 0 { 90.0 } else { -90.0 })),
+                None => {}
+            }
+            for (k, rep) in s.repetitions.iter().enumerate() {
+                let mut ch = vec![(Champ::Repetition(k, 0), rep.nombre.to_string())];
+                ch.extend((0..3).map(|j| (Champ::Repetition(k, j + 1), fr(rep.pas[j]))));
+                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(2 + k), &format!("répét. {}", k + 1), ch, vi, &s.id);
+            }
+            let mut l = vec!["Ajouter une répétition".to_string()];
+            l.extend((0..s.repetitions.len()).map(|k| format!("Retirer la {}", k + 1)));
+            let r: Vec<&str> = l.iter().map(|x| x.as_str()).collect();
+            match cx.liens(&mut b, gid(4), &r) {
+                Some(0) => geste = Some(GesteSlot::AjouterRepetition),
+                Some(k) => geste = Some(GesteSlot::RetirerRepetition(k - 1)),
+                None => {}
+            }
+            if !s.repetitions.is_empty() {
+                cx.note(&mut b, "Répétition : le nombre de slots, puis le pas x y z de l'un au suivant.");
+            }
+            match cx.liens(&mut b, gid(5), &["Dupliquer", "Supprimer"]) {
+                Some(0) => geste = Some(GesteSlot::Dupliquer),
+                Some(_) => geste = Some(GesteSlot::Supprimer),
+                None => {}
+            }
+            b.y += 8.0 * cx.dp;
+            bloc = Some((y_ligne, b.y));
+        }
+        // Le slot choisi vient de changer : le montrer
+        let (id_corps, vue) = (b.id(), b.rect());
+        let mut decale = 0.0;
+        if let (true, Some((y0, y1))) = (amener, bloc) {
+            if y1 > vue.bottom() {
+                decale = (y1 - vue.bottom()).min(y0 - vue.y);
+            } else if y0 < vue.y {
+                decale = y0 - vue.y;
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+        if amener && (bloc.is_some() || e.slot.is_none()) {
+            self.vu.insert(f, (e.uid, e.slot.clone()));
+        }
+        if decale != 0.0 {
+            if let Some(x) = self.scrolls.get_mut(&id_corps) {
+                x.0 += decale;
+            }
+        }
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.avis_modeleur = None;
+            self.saisie = Some(n);
+        }
+        if let Some(g) = geste {
+            // Un geste valide d'abord le champ en cours
+            if self.valider_saisie() {
+                self.saisie = None;
+                if let Err(x) = self.geste_slot(vi, g) {
+                    self.avis_modeleur = Some(x);
+                }
+            }
+        }
+        if let Some(a) = action {
+            self.action_copie(vi, a);
+        }
+    }
+
+    /// Les slots de la copie de travail dans la cellule `f` (rectangle `c`), en
+    /// mode Slots : le trièdre de chaque slot (répétitions comprises), le slot
+    /// choisi en vif avec les degrés de liberté à l'assemblage de ses liaisons
+    /// (couleurs de rBang). Toucher un slot le choisit. Dessinés par-dessus la
+    /// brique.
+    fn dessiner_slots(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let Some(cel) = self.cellules.get(&f) else { return };
+        let Some(e) = self.verses.get(cel.verse).and_then(|v| v.edition.as_ref()) else { return };
+        // Le maillage est recentré : l'origine CSG est en -décalage
+        let d = if e.brique.csg.is_some() {
+            match self.rendus.get(&self.cle_prete(e.cle())).and_then(|r| r.maillage.as_ref()) {
+                Some(m) => m.decalage,
+                None => return,
+            }
+        } else {
+            [0.0; 3]
+        };
+        let (_, mvp, _) = vue(&cel.cam, c);
+        let proj = projection(mvp, c);
+        let dp = cx.dp;
+        let choisi = e.slot.as_deref();
+        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
+        let libres: Vec<Ddl> = match (choisi.and_then(|id| e.brique.slots.iter().find(|s| s.id == id)), meca) {
+            (Some(s), Some(m)) => m.liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| *a == s.type_id || *b == s.type_id)).flat_map(|l| l.ddl_assemblage.iter().cloned()).collect(),
+            _ => Vec::new(),
+        };
+        const SOMBRES: [Color; 3] = [[0x99, 0x22, 0x22, 255], [0x22, 0x99, 0x22, 255], [0x22, 0x44, 0x99, 255]];
+        cx.clip(Some(c));
+        let mut ordre: Vec<&crate::rbang::Slot> = e.brique.slots.iter().filter(|s| Some(s.id.as_str()) != choisi).collect();
+        ordre.extend(e.brique.slots.iter().filter(|s| Some(s.id.as_str()) == choisi));
+        let mut touche: Option<String> = None;
+        let mut k = 0;
+        for s in ordre {
+            let est = Some(s.id.as_str()) == choisi;
+            let q = s.quaternion;
+            let unite = |i: usize| -> [f64; 3] { std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }) };
+            let axes: [[f64; 3]; 3] = std::array::from_fn(|i| slots::tourner(q, unite(i)));
+            for (_, p) in s.etendre() {
+                let o: [f64; 3] = std::array::from_fn(|i| p[i] - d[i] as f64);
+                let pt = |v: [f64; 3], t: f64| -> [f32; 3] { std::array::from_fn(|i| (o[i] + v[i] * t) as f32) };
+                let Some((po, _)) = proj(pt([0.0; 3], 0.0)) else { continue };
+                // Les degrés de liberté du slot choisi, sous son trièdre
+                if est {
+                    for l in &libres {
+                        let n = slots::tourner(q, l.axe.map(|x| x as f64));
+                        let nn = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+                        if nn < 1e-9 {
+                            continue;
+                        }
+                        let n = n.map(|x| x / nn);
+                        let col: Color = match l.genre.as_str() {
+                            "rotation" => [0x7a, 0xaf, 0xc8, 230],
+                            "translation" => [0xff, 0xcc, 0x44, 230],
+                            "ball" => [0x88, 0xcc, 0x88, 230],
+                            "cylindrical" => [0xff, 0x88, 0x44, 230],
+                            _ => [0xff, 0xff, 0xff, 200],
+                        };
+                        // Rotation : un cercle autour de l'axe ; rotule : trois cercles ;
+                        // translation : une double flèche ; pivot glissant : les deux
+                        let cercles: Vec<[f64; 3]> = match l.genre.as_str() {
+                            "rotation" | "cylindrical" => vec![n],
+                            "ball" => axes.to_vec(),
+                            _ => Vec::new(),
+                        };
+                        for n in cercles {
+                            let a = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+                            let croix = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                            let u = croix(n, a);
+                            let nu = u.iter().map(|x| x * x).sum::<f64>().sqrt();
+                            let u = u.map(|x| x / nu);
+                            let w = croix(n, u);
+                            let point = |t: f64| -> [f64; 3] { std::array::from_fn(|i| u[i] * t.cos() + w[i] * t.sin()) };
+                            for i in 0..32 {
+                                let (t0, t1) = (i as f64 / 32.0 * std::f64::consts::TAU, (i + 1) as f64 / 32.0 * std::f64::consts::TAU);
+                                if let (Some((a, _)), Some((b, _))) = (proj(pt(point(t0), 0.3)), proj(pt(point(t1), 0.3))) {
+                                    cx.dl.line(a, b, 2.0 * dp, col);
+                                }
+                            }
+                        }
+                        if matches!(l.genre.as_str(), "translation" | "cylindrical") {
+                            for sgn in [1.0, -1.0] {
+                                if let Some((b, _)) = proj(pt(n, 0.32 * sgn)) {
+                                    fleche(cx, po, b, 2.0 * dp, col, 8.0 * dp);
+                                }
+                            }
+                        }
+                    }
+                }
+                let long = if est { 0.3 } else { 0.25 };
+                for (i, a) in axes.iter().enumerate() {
+                    if let Some((b, _)) = proj(pt(*a, long)) {
+                        if est {
+                            fleche(cx, po, b, 2.5 * dp, COULEURS_AXES[i], 7.0 * dp);
+                        } else {
+                            cx.dl.line(po, b, 1.5 * dp, SOMBRES[i]);
+                        }
+                    }
+                }
+                let r = if est { 4.0 } else { 2.5 } * dp;
+                let col = if est { [0xff, 0xff, 0xff, 255] } else { [0x99, 0x99, 0x99, 255] };
+                cx.dl.rrect(Rect::new(po[0] - r, po[1] - r, 2.0 * r, 2.0 * r), r, col);
+                let z = 11.0 * dp;
+                if cx.ui.click(sub_id(SLOTS_3D, f as usize * 1000 + k), Rect::new(po[0] - z, po[1] - z, 2.0 * z, 2.0 * z), None) {
+                    touche = Some(s.id.clone());
+                }
+                k += 1;
+            }
+        }
+        cx.clip(None);
+        if let Some(id) = touche {
+            self.active = f;
+            let vi = cel.verse;
+            if let Some(e) = self.verses[vi].edition.as_mut() {
+                e.slot = Some(id);
+            }
+            self.choix_type = false;
+        }
+    }
+
+    /// Enregistrer, enregistrer une copie ou abandonner la copie de travail du
+    /// verse `vi` (les liens de `liens_copie`).
+    fn action_copie(&mut self, vi: usize, a: &str) {
+        match a {
+            "Enregistrer une copie" => self.avis_modeleur = Some(self.enregistrer(vi, true).unwrap_or_else(|x| x)),
+            "Enregistrer" => self.avis_modeleur = Some(self.enregistrer(vi, false).unwrap_or_else(|x| x)),
+            "Abandonner" => self.abandon = self.verses[vi].edition.as_ref().map(|e| e.uid),
+            "Confirmer l'abandon" => {
                 self.verses[vi].edition = None;
                 self.abandon = None;
                 self.saisie = None;
@@ -1754,14 +2217,21 @@ impl App {
     /// verse change de brique.
     fn suivre_editions(&mut self) {
         let mut modeleur = vec![false; self.verses.len()];
+        // Les slots s'éditent aussi sur une brique sans arbre CSG
+        let mut slots = vec![false; self.verses.len()];
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
-            if let (Some(c), true) = (self.cellules.get(&f), mode == MODE_MODELEUR || mode == MODE_ETAPES) {
-                if let Some(x) = modeleur.get_mut(c.verse) {
-                    *x = true;
-                }
+            let Some(c) = self.cellules.get(&f) else { continue };
+            let t = match mode {
+                MODE_MODELEUR | MODE_ETAPES => &mut modeleur,
+                MODE_SLOTS | MODE_LISTE_SLOTS => &mut slots,
+                _ => continue,
+            };
+            if let Some(x) = t.get_mut(c.verse) {
+                *x = true;
             }
         }
-        for (i, voulu) in modeleur.into_iter().enumerate() {
+        for (i, m) in modeleur.into_iter().enumerate() {
+            let voulu = m || slots[i];
             let v = &self.verses[i];
             let a_jour = v.edition.as_ref().is_some_and(|e| v.brique.as_ref() == Some(&e.brique.id));
             if v.edition.as_ref().is_some_and(|e| e.revision == 0 && (!voulu || !a_jour)) {
@@ -1771,10 +2241,10 @@ impl App {
             if !voulu || v.edition.is_some() || v.est_construction() {
                 continue;
             }
-            let Some(b) = v.brique.as_deref().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some()).cloned() else { continue };
+            let Some(b) = v.brique.as_deref().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some() || slots[i]).cloned() else { continue };
             let uid = self.prochaine_edition;
             self.prochaine_edition += 1;
-            self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None });
+            self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None, slot: None });
         }
     }
 
@@ -1884,6 +2354,10 @@ impl App {
         let un = math::scale(1.0);
         if let Some(e) = &v.edition {
             let entiere = maillage(&self.cle_prete(e.cle()));
+            // Les slots se voient au travers de la brique
+            if mode == MODE_SLOTS {
+                return entiere.map(|m| (m, un, 0.45)).into_iter().collect();
+            }
             let etape = e.choisie.as_deref().filter(|c| mode == MODE_MODELEUR && Some(*c) != e.racine());
             let Some(etape) = etape else { return entiere.map(|m| (m, un, 1.0)).into_iter().collect() };
             let mut o: Vec<(Arc<Maillage>, Mat4, f32)> = maillage(&self.cle_prete(e.cle_etape(etape))).map(|m| (m, un, 1.0)).into_iter().collect();
@@ -2137,14 +2611,21 @@ impl App {
         for p in &placees {
             let c = p.contenu;
             if !self.en_3d(p.id) {
-                self.contenu_modeleur(cx, p.id, c);
+                match self.mode(p.id) {
+                    MODE_SLOTS | MODE_LISTE_SLOTS => self.contenu_slots(cx, p.id, c),
+                    _ => self.contenu_modeleur(cx, p.id, c),
+                }
                 continue;
             }
             if c.h <= 2.0 * h || c.w <= 3.0 * h {
                 continue;
             }
-            if self.mode(p.id) == MODE_MODELEUR {
+            // Les axes, puis les slots par-dessus
+            if self.mode(p.id) == MODE_MODELEUR || self.mode(p.id) == MODE_SLOTS {
                 self.dessiner_axes(cx, p.id, c);
+            }
+            if self.mode(p.id) == MODE_SLOTS {
+                self.dessiner_slots(cx, p.id, c);
             }
             if cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
                 self.active = p.id;
@@ -2227,7 +2708,7 @@ impl App {
             Verse(usize),
             Cellule(CelluleId),
         }
-        let mode_de = |t: &str| Some(MODES.iter().position(|m| m.0.to_lowercase() == t).unwrap_or(0) as u32);
+        let mode_de = |t: &str| Some(MODES.iter().position(|m| m.0.to_lowercase().replace(' ', "-") == t).unwrap_or(0) as u32);
         let (mut surface, mut active) = (None, None);
         let mut verses: std::collections::BTreeMap<usize, Verse> = Default::default();
         // Chaque cellule, avec le numéro de son verse dans le fichier
@@ -2368,7 +2849,27 @@ impl App {
             let ic = (r.h * 0.5).round();
             x -= ic + 4.0 * d;
             cx.icon(Rect::new(x, r.cy() - ic / 2.0, ic, ic), Icon::Batterie { niveau, charge }, col.texte);
+            x -= cx.pad() * 0.5;
         }
+        // À gauche de la batterie : le pilotage (comme dans Flow), le petit
+        // personnage orange armé, pâle désarmé ; un appui l'arme ou le désarme.
+        // Devant lui, la version.
+        let z = Rect::new(x - r.h, r.y, r.h, r.h);
+        if cx.ui.click(PILOTE, z, None) {
+            let arme = !crate::pilote::arme();
+            if let Err(e) = crate::pilote::armer(arme, self.dossier.as_deref()) {
+                crate::android::log(&format!("pilotage : {e}"));
+            }
+        }
+        if cx.ui.pressed(PILOTE) {
+            cx.dl.rrect(z, 0.0, col.puce);
+        }
+        dessiner_pilote(cx, z, crate::pilote::arme());
+        x -= r.h;
+        let v = env!("CARGO_PKG_VERSION");
+        let v = v.strip_suffix(".0").unwrap_or(v);
+        x -= cx.measure(v, 13.0);
+        cx.text_at(x, r.cy(), v, 13.0, col.pale);
     }
 
     /// Le panneau d'un côté : cadre, en-tête avec ✕, puis son contenu.
@@ -2780,7 +3281,8 @@ impl App {
                 Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
                 Some(Verse { edition: Some(e), .. }) => {
                     let etape = e.choisie.as_ref().map_or(String::new(), |c| format!(", étape {c}"));
-                    format!("{} (copie de travail, révision {}{etape})", e.brique.id, e.revision)
+                    let slot = e.slot.as_ref().map_or(String::new(), |c| format!(", slot {c}"));
+                    format!("{} (copie de travail, révision {}{etape}{slot})", e.brique.id, e.revision)
                 }
                 _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
             };
@@ -2832,9 +3334,12 @@ impl App {
                 Ok("vue recadrée".into())
             }
             "mode" => (|| {
-                let nom = m.get(1).ok_or("mode <visualisation|modeleur|etapes>")?;
-                let simple = |s: &str| s.to_lowercase().replace('é', "e").replace('É', "e");
-                let i = MODES.iter().position(|x| simple(x.0) == simple(nom)).ok_or(format!("mode inconnu : {nom}"))?;
+                if m.len() < 2 {
+                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots>".into());
+                }
+                let nom = m[1..].join(" ");
+                let simple = |s: &str| s.to_lowercase().replace('é', "e").replace('É', "e").replace('-', " ");
+                let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;
                 self.surface.changer_mode(self.active, i as u32);
                 Ok(format!("cellule {} en mode {}", self.active, MODES[i].0))
             })(),
@@ -3000,6 +3505,79 @@ impl App {
                 v.edition.take().ok_or("pas de copie de travail")?;
                 self.saisie = None;
                 Ok("modifications abandonnées".into())
+            })(),
+            "slots" => (|| {
+                let e = self.verse_de(self.active).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+                let mut r = format!("{} {} : {} slots ({} répétitions comprises)\n", e.brique.id, e.brique.nom, e.brique.slots.len(), e.brique.slots.iter().map(|s| s.compte()).sum::<usize>());
+                for (n, s) in e.brique.slots.iter().enumerate() {
+                    let choisi = if e.slot.as_ref() == Some(&s.id) { " *" } else { "" };
+                    let reps: Vec<String> = s.repetitions.iter().map(|x| format!("{} × ({} {} {})", x.nombre, x.pas[0], x.pas[1], x.pas[2])).collect();
+                    let reps = if reps.is_empty() { String::new() } else { format!(", répétitions {}", reps.join(", ")) };
+                    let nom = self.catalogue.as_ref().map_or(s.type_id.as_str(), |c| c.nom_type(&s.type_id));
+                    r += &format!("{} {} {}{choisi} : position {} {} {}, quaternion {} {} {} {}, orientation {}{reps}\n", n + 1, s.id, nom, s.position[0], s.position[1], s.position[2], s.quaternion[0], s.quaternion[1], s.quaternion[2], s.quaternion[3], slots::orientation(s.quaternion));
+                }
+                Ok(r.trim_end().to_string())
+            })(),
+            "slot" | "slot-type" | "slot-position" | "slot-tourner" | "slot-droit" | "slot-repetition" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+                let id = e.slot.clone();
+                let arg = |i: usize| m.get(i).map(|s| s.as_str()).unwrap_or("");
+                let g = match m[0].as_str() {
+                    "slot" => match arg(1) {
+                        "aucun" => GesteSlot::Choisir(None),
+                        "ajouter" => GesteSlot::Ajouter,
+                        "dupliquer" => GesteSlot::Dupliquer,
+                        "supprimer" => GesteSlot::Supprimer,
+                        x => {
+                            let n: usize = x.parse().map_err(|_| "slot <n|aucun|ajouter|dupliquer|supprimer>".to_string())?;
+                            GesteSlot::Choisir(Some(e.brique.slots.get(n.wrapping_sub(1)).ok_or(format!("pas de slot {n}"))?.id.clone()))
+                        }
+                    },
+                    "slot-type" => {
+                        let types: Vec<String> = self.catalogue.as_ref().and_then(|c| c.meca()).map(|m| m.types.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
+                        let t = match arg(1).parse::<usize>() {
+                            Ok(n) => types.get(n.wrapping_sub(1)).cloned().ok_or(format!("pas de type {n}"))?,
+                            Err(_) => arg(1).to_string(),
+                        };
+                        GesteSlot::Type(t)
+                    }
+                    "slot-position" => {
+                        let s = id.clone().ok_or("aucun slot choisi")?;
+                        for k in 0..3 {
+                            self.modifier(vi, &s, &Champ::Position(k), m.get(1 + k).ok_or("trois valeurs : x y z")?)?;
+                        }
+                        return Ok(format!("{s} : position modifiée"));
+                    }
+                    "slot-tourner" => {
+                        let axe = ["x", "y", "z"].iter().position(|x| *x == arg(1)).ok_or("slot-tourner <x|y|z> <degrés>")?;
+                        let deg = lire_nombre(arg(2))?;
+                        let garde = self.angle_slot;
+                        self.angle_slot = 90.0;
+                        let r = self.geste_slot(vi, GesteSlot::Tourner(axe, deg));
+                        self.angle_slot = garde;
+                        r?;
+                        let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                        let s = e.slot.as_ref().and_then(|id| e.brique.slots.iter().find(|x| &x.id == id)).ok_or("aucun slot choisi")?;
+                        return Ok(format!("{} : orientation {}", s.id, slots::orientation(s.quaternion)));
+                    }
+                    "slot-droit" => GesteSlot::Droit,
+                    _ => match arg(1) {
+                        "ajouter" => GesteSlot::AjouterRepetition,
+                        "retirer" => GesteSlot::RetirerRepetition(arg(2).parse::<usize>().map_err(|_| "slot-repetition retirer <i>".to_string())?.wrapping_sub(1)),
+                        x => {
+                            let i: usize = x.parse::<usize>().map_err(|_| "slot-repetition <ajouter | retirer i | i n dx dy dz>".to_string())?.wrapping_sub(1);
+                            let s = id.clone().ok_or("aucun slot choisi")?;
+                            for j in 0..4 {
+                                self.modifier(vi, &s, &Champ::Repetition(i, j), m.get(2 + j).ok_or("slot-repetition i n dx dy dz")?)?;
+                            }
+                            return Ok(format!("{s} : répétition {} modifiée", i + 1));
+                        }
+                    },
+                };
+                self.geste_slot(vi, g)?;
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                Ok(format!("slot choisi : {} ({} slots, {} modifications)", e.slot.as_deref().unwrap_or("aucun"), e.brique.slots.len(), e.revision))
             })(),
             "etape" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
@@ -3168,6 +3746,114 @@ impl App {
             color: [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0],
             tint: 0.25,
         }
+    }
+}
+
+/// Le petit personnage du pilotage (celui de Flow), en pixels, centré dans `z` :
+/// orange quand le pilotage est armé, pâle sinon.
+fn dessiner_pilote(cx: &mut Cx, z: Rect, arme: bool) {
+    // 9 × 6 cases : la tête et le corps, les yeux (o), les bras, les pattes
+    const MOTIF: [&str; 6] = [".#######.", ".#o###o#.", "#########", ".#######.", ".#.#.#.#.", ".#.#.#.#."];
+    let col = cx.couleurs();
+    let corps = if arme { [217, 119, 87, 255] } else { col.pale };
+    let case = (z.h * 0.5 / MOTIF.len() as f32).max(1.0).round();
+    let (w, h) = (9.0 * case, MOTIF.len() as f32 * case);
+    let (x0, y0) = ((z.cx() - w / 2.0).round(), (z.cy() - h / 2.0).round());
+    for (j, ligne) in MOTIF.iter().enumerate() {
+        for (i, c) in ligne.chars().enumerate() {
+            let couleur = match c {
+                '#' => corps,
+                'o' => col.surface,
+                _ => continue,
+            };
+            cx.dl.rrect(Rect::new(x0 + i as f32 * case, y0 + j as f32 * case, case, case), 0.0, couleur);
+        }
+    }
+}
+
+/// Un nombre saisi (la virgule vaut le point).
+fn lire_nombre(texte: &str) -> Result<f64, String> {
+    let x: f64 = texte.trim().replace(',', ".").parse().map_err(|_| format!("« {} » n'est pas un nombre", texte.trim()))?;
+    if x.is_finite() { Ok(x) } else { Err("nombre invalide".into()) }
+}
+
+/// Les liens Enregistrer une copie, Enregistrer, Abandonner d'une copie de travail
+/// (le lien touché), et la note d'une brique importée de rBang.
+fn liens_copie(cx: &mut Cx, b: &mut Body, id: Id, e: &Copie, abandon: Option<u64>) -> Option<&'static str> {
+    let mut liens = vec!["Enregistrer une copie"];
+    if e.brique.source == "briques" && e.revision > 0 {
+        liens.push("Enregistrer");
+    }
+    if e.revision > 0 {
+        liens.push(if abandon == Some(e.uid) { "Confirmer l'abandon" } else { "Abandonner" });
+    }
+    let a = cx.liens(b, id, &liens).map(|i| liens[i]);
+    if e.brique.source != "briques" && e.revision > 0 {
+        cx.note(b, "Brique importée de rBang : elle n'est jamais réécrite. « Enregistrer une copie » en fait une brique de Briques.");
+    }
+    a
+}
+
+/// Une rangée de champs numériques sous un libellé (au-dessus s'ils ne tiennent
+/// pas à côté). Le champ qui prend le focus devient `nouvelle`.
+#[allow(clippy::too_many_arguments)]
+fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, cle: impl Fn(usize) -> Id, libelle: &str, champs: Vec<(Champ, String)>, vi: usize, objet: &str) {
+    let (dp, pale) = (cx.dp, cx.couleurs().pale);
+    let x0 = b.x + 8.0 * dp;
+    let h = (cx.commande() * 0.8).round();
+    let ecart = 6.0 * dp;
+    let k = champs.len() as f32;
+    let larg = |xl: f32| (b.x + b.w - xl - ecart * (k - 1.0)) / k;
+    let dessus = k > 1.0 && larg(x0 + 70.0 * dp) < 56.0 * dp;
+    let xl = if dessus { x0 } else { x0 + 70.0 * dp };
+    if dessus {
+        cx.text_at(x0, b.y + 10.0 * dp, libelle, 13.5, pale);
+        b.y += 20.0 * dp;
+    }
+    let y = b.y + 3.0 * dp;
+    if !dessus {
+        cx.text_at(x0, y + h / 2.0, libelle, 13.5, pale);
+    }
+    let w = if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
+    for (j, (ch, valeur)) in champs.into_iter().enumerate() {
+        let c = cle(j);
+        let r = Rect::new(xl + j as f32 * (w + ecart), y, w, h);
+        match saisie.as_mut().filter(|s| s.cle == c && s.etape == objet) {
+            Some(s) => clavier::champ_dans(cx, b, r, c, "", &mut s.ed, clavier, s.erreur, true),
+            None => {
+                let mut ed = Edition::new(&valeur);
+                clavier::champ_dans(cx, b, r, c, "", &mut ed, clavier, false, true);
+                if clavier.cible == Some(c) && saisie.as_ref().map_or(true, |s| s.cle != c || s.etape != objet) {
+                    *nouvelle = Some(Saisie { cle: c, verse: vi, etape: objet.to_string(), champ: ch, ed, erreur: false });
+                }
+            }
+        }
+    }
+    b.y += h + ecart;
+}
+
+/// La projection d'un point de la scène à l'écran (rectangle `c`), avec sa
+/// profondeur ; rien derrière l'œil.
+fn projection(mvp: Mat4, c: Rect) -> impl Fn([f32; 3]) -> Option<([f32; 2], f32)> {
+    move |p: [f32; 3]| {
+        let x = mvp[0] * p[0] + mvp[4] * p[1] + mvp[8] * p[2] + mvp[12];
+        let y = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13];
+        let w = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15];
+        (w > 0.03).then(|| ([c.x + (x / w + 1.0) / 2.0 * c.w, c.y + (1.0 - y / w) / 2.0 * c.h], w))
+    }
+}
+
+/// Une flèche de `a` à `b` à l'écran, pointe en chevron de taille `tete`.
+fn fleche(cx: &mut Cx, a: [f32; 2], b: [f32; 2], epais: f32, col: Color, tete: f32) {
+    cx.dl.line(a, b, epais, col);
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let n = (dx * dx + dy * dy).sqrt();
+    if n < tete * 1.5 {
+        return;
+    }
+    let (ux, uy) = (dx / n, dy / n);
+    for sgn in [-1.0, 1.0] {
+        cx.dl.line(b, [b[0] - ux * tete + sgn * uy * tete * 0.5, b[1] - uy * tete - sgn * ux * tete * 0.5], epais, col);
     }
 }
 

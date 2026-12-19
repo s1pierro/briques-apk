@@ -124,6 +124,10 @@ pub enum Icon {
     Modeleur,
     /// Le mode Étapes (dev-rust/icons/s1p--etapes.svg).
     Etapes,
+    /// Le mode Slots (dev-rust/icons/iconoir--box-3d-point.svg).
+    Slots,
+    /// Le mode Liste des slots (dev-rust/icons/s1p--liste-slots.svg).
+    ListeSlots,
     /// Un interrupteur à trois positions : bouton à gauche (0), au milieu (1), à
     /// droite (2).
     Interrupteur(u8),
@@ -367,6 +371,8 @@ impl Cx<'_> {
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
             Icon::Modeleur => self.trace_svg(ICONOIR_CUBE_COUPE, r, t, color),
             Icon::Etapes => self.trace_svg(S1P_ETAPES, r, t, color),
+            Icon::Slots => self.trace_svg(ICONOIR_BOITE_POINT, r, t, color),
+            Icon::ListeSlots => self.trace_svg(S1P_LISTE_SLOTS, r, t, color),
             Icon::Interrupteur(position) => {
                 self.trace_svg(S1P_INTERRUPTEUR, r, t, color);
                 let bouton = match position {
@@ -846,6 +852,10 @@ impl Cx<'_> {
 
 /// Le tracé de la corbeille (dev-rust/icons/s1p--corbeille.svg, dans le style d'iconoir).
 const ICONOIR_CUBE_COUPE: &str = "M3.52844 7.29346L9 10.3332 M22 2L20 2 M12 12L12 10C12 6.45478 14.3061 3.44817 17.5 2.39838 M22 12L20 12 M12 22L12 20C12 16.4548 14.3061 13.4482 17.5 12.3984 M12 22L3.30861 17.1715C3.11813 17.0656 3 16.8649 3 16.647L2.99998 7.35304C2.99998 7.13514 3.11812 6.93437 3.3086 6.82855L11.7086 2.16188C11.8898 2.06121 12.1102 2.06121 12.2914 2.16188L15 3.66667 M12 11.9999L3.52842 7.29346 M12 21L12 12 M15 13.5L15 4";
+// Les arcs des coins arrondis d'iconoir deviennent des segments (le tracé ne
+// connaît pas « a »).
+const ICONOIR_BOITE_POINT: &str = "M21 7.353V16.647L20.691 17.172L12.291 21.838L11.709 21.838L3.309 17.172L3 16.647V7.353L3.309 6.829L11.709 2.162L12.291 2.162L20.691 6.829Z M3.528 7.294L11.708 11.838L12.291 11.838L20.5 7.278 M12 21V12 M3.6 17C3.6 17.331 3.331 17.6 3 17.6C2.669 17.6 2.4 17.331 2.4 17C2.4 16.669 2.669 16.4 3 16.4C3.331 16.4 3.6 16.669 3.6 17Z";
+const S1P_LISTE_SLOTS: &str = "M5 4.5C5.82843 4.5 6.5 5.17157 6.5 6C6.5 6.82843 5.82843 7.5 5 7.5C4.17157 7.5 3.5 6.82843 3.5 6C3.5 5.17157 4.17157 4.5 5 4.5Z M5 10.5C5.82843 10.5 6.5 11.1716 6.5 12C6.5 12.8284 5.82843 13.5 5 13.5C4.17157 13.5 3.5 12.8284 3.5 12C3.5 11.1716 4.17157 10.5 5 10.5Z M5 16.5C5.82843 16.5 6.5 17.1716 6.5 18C6.5 18.8284 5.82843 19.5 5 19.5C4.17157 19.5 3.5 18.8284 3.5 18C3.5 17.1716 4.17157 16.5 5 16.5Z M10 6H20.5 M10 12H20.5 M10 18H16.5";
 const S1P_ETAPES: &str = "M4.6 3H9.4C9.73137 3 10 3.26863 10 3.6V6.4C10 6.73137 9.73137 7 9.4 7H4.6C4.26863 7 4 6.73137 4 6.4V3.6C4 3.26863 4.26863 3 4.6 3Z M7 7V18H12 M7 12H12 M12.6 10H19.4C19.7314 10 20 10.2686 20 10.6V13.4C20 13.7314 19.7314 14 19.4 14H12.6C12.2686 14 12 13.7314 12 13.4V10.6C12 10.2686 12.2686 10 12.6 10Z M12.6 16H19.4C19.7314 16 20 16.2686 20 16.6V19.4C20 19.7314 19.7314 20 19.4 20H12.6C12.2686 20 12 19.7314 12 19.4V16.6C12 16.2686 12.2686 16 12.6 16Z";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
