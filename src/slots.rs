@@ -103,3 +103,23 @@ pub fn nouvel_id(slots: &[Slot], graine: &mut u64) -> String {
 pub fn neuf(id: String, type_id: String) -> Slot {
     Slot { id, type_id, position: [0.0; 3], quaternion: DROIT, repetitions: Vec::new() }
 }
+
+/// La rotation qui amène l'axe Z sur la direction `d` (non nulle).
+pub fn depuis_z(d: [f64; 3]) -> Quat {
+    let n = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if n < 1e-12 {
+        return DROIT;
+    }
+    let d = d.map(|x| x / n);
+    if d[2] > 1.0 - 1e-12 {
+        return DROIT;
+    }
+    if d[2] < -1.0 + 1e-12 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    // Axe z × d, angle entre z et d
+    let axe = [-d[1], d[0], 0.0];
+    let na = (axe[0] * axe[0] + axe[1] * axe[1]).sqrt();
+    let h = d[2].clamp(-1.0, 1.0).acos() / 2.0;
+    [axe[0] / na * h.sin(), axe[1] / na * h.sin(), 0.0, h.cos()]
+}

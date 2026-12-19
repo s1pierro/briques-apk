@@ -50,8 +50,9 @@ pub const MODES: [(&str, Icon); 5] = [("Visualisation", Icon::Cube), ("Modeleur"
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
-/// La brique et ses slots en 3D : trièdre de chaque slot, le slot choisi en vif
-/// avec les degrés de liberté de ses liaisons.
+/// La brique (à demi transparente) et ses slots en 3D : le cube de chaque slot,
+/// faces +X +Y +Z aux couleurs des axes, le slot choisi en vif avec les degrés de
+/// liberté de ses liaisons (jaune : simulation, violet : assemblage).
 const MODE_SLOTS: u32 = 3;
 /// La liste des slots de la copie de travail et les champs du slot choisi.
 const MODE_LISTE_SLOTS: u32 = 4;
@@ -1800,6 +1801,49 @@ impl App {
         }
     }
 
+    /// Les glyphes 3D des slots de la copie `e` (origine CSG en `-d`) : le cube de
+    /// chaque slot, répétitions comprises (vif pour le slot choisi, terne pour les
+    /// autres), et autour du slot choisi les degrés de liberté de ses liaisons, en
+    /// simulation (jaune) et à l'assemblage (violet).
+    fn glyphes_slots(&self, e: &Copie, d: [f32; 3]) -> Vec<(Arc<Maillage>, Mat4, f32)> {
+        let g = crate::glyphes::glyphes();
+        let choisi = e.slot.as_deref();
+        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
+        let mut o = Vec::new();
+        for s in &e.brique.slots {
+            let est = Some(s.id.as_str()) == choisi;
+            let q = s.quaternion;
+            // Les degrés de liberté du slot choisi : (0 simulation, 1 assemblage)
+            let mut libres: Vec<(usize, &Ddl)> = Vec::new();
+            if let (true, Some(m)) = (est, meca) {
+                for l in m.liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| *a == s.type_id || *b == s.type_id)) {
+                    libres.extend(l.ddl.iter().map(|x| (0, x)));
+                    libres.extend(l.ddl_assemblage.iter().map(|x| (1, x)));
+                }
+            }
+            for (_, p) in s.etendre() {
+                let p: [f32; 3] = std::array::from_fn(|i| (p[i] - d[i] as f64) as f32);
+                let quat = |q: slots::Quat| -> [f32; 4] { q.map(|x| x as f32) };
+                o.push((g.cube[if est { 0 } else { 1 }].clone(), placement(p, quat(q)), 1.0));
+                for (k, l) in &libres {
+                    let axe = slots::depuis_z(l.axe.map(|x| x as f64));
+                    let place = placement(p, quat(slots::produit(q, axe)));
+                    let formes: Vec<&[Arc<Maillage>; 2]> = match l.genre.as_str() {
+                        "rotation" => vec![&g.rotation],
+                        "translation" => vec![&g.translation],
+                        "ball" => vec![&g.rotule],
+                        "cylindrical" => vec![&g.rotation, &g.translation],
+                        _ => Vec::new(),
+                    };
+                    for f in formes {
+                        o.push((f[*k].clone(), place, 1.0));
+                    }
+                }
+            }
+        }
+        o
+    }
+
     /// Applique un geste de l'édition des slots à la copie de travail du verse `vi`.
     fn geste_slot(&mut self, vi: usize, g: GesteSlot) -> Result<(), String> {
         let defaut = self.catalogue.as_ref().and_then(|c| c.meca()).and_then(|m| m.types.first()).map(|t| t.id.clone());
@@ -2070,11 +2114,8 @@ impl App {
         }
     }
 
-    /// Les slots de la copie de travail dans la cellule `f` (rectangle `c`), en
-    /// mode Slots : le trièdre de chaque slot (répétitions comprises), le slot
-    /// choisi en vif avec les degrés de liberté à l'assemblage de ses liaisons
-    /// (couleurs de rBang). Toucher un slot le choisit. Dessinés par-dessus la
-    /// brique.
+    /// En mode Slots, dans la cellule `f` (rectangle `c`) : toucher le cube d'un
+    /// slot le choisit (les glyphes eux-mêmes sont des objets 3D, `glyphes_slots`).
     fn dessiner_slots(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
         let Some(cel) = self.cellules.get(&f) else { return };
         let Some(e) = self.verses.get(cel.verse).and_then(|v| v.edition.as_ref()) else { return };
@@ -2089,96 +2130,22 @@ impl App {
         };
         let (_, mvp, _) = vue(&cel.cam, c);
         let proj = projection(mvp, c);
-        let dp = cx.dp;
-        let choisi = e.slot.as_deref();
-        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
-        let libres: Vec<Ddl> = match (choisi.and_then(|id| e.brique.slots.iter().find(|s| s.id == id)), meca) {
-            (Some(s), Some(m)) => m.liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| *a == s.type_id || *b == s.type_id)).flat_map(|l| l.ddl_assemblage.iter().cloned()).collect(),
-            _ => Vec::new(),
-        };
-        const SOMBRES: [Color; 3] = [[0x99, 0x22, 0x22, 255], [0x22, 0x99, 0x22, 255], [0x22, 0x44, 0x99, 255]];
-        cx.clip(Some(c));
-        let mut ordre: Vec<&crate::rbang::Slot> = e.brique.slots.iter().filter(|s| Some(s.id.as_str()) != choisi).collect();
-        ordre.extend(e.brique.slots.iter().filter(|s| Some(s.id.as_str()) == choisi));
+        // Pixels par unité de la scène à la profondeur 1
+        let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
         let mut touche: Option<String> = None;
         let mut k = 0;
-        for s in ordre {
-            let est = Some(s.id.as_str()) == choisi;
-            let q = s.quaternion;
-            let unite = |i: usize| -> [f64; 3] { std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 }) };
-            let axes: [[f64; 3]; 3] = std::array::from_fn(|i| slots::tourner(q, unite(i)));
+        for s in &e.brique.slots {
             for (_, p) in s.etendre() {
-                let o: [f64; 3] = std::array::from_fn(|i| p[i] - d[i] as f64);
-                let pt = |v: [f64; 3], t: f64| -> [f32; 3] { std::array::from_fn(|i| (o[i] + v[i] * t) as f32) };
-                let Some((po, _)) = proj(pt([0.0; 3], 0.0)) else { continue };
-                // Les degrés de liberté du slot choisi, sous son trièdre
-                if est {
-                    for l in &libres {
-                        let n = slots::tourner(q, l.axe.map(|x| x as f64));
-                        let nn = n.iter().map(|x| x * x).sum::<f64>().sqrt();
-                        if nn < 1e-9 {
-                            continue;
-                        }
-                        let n = n.map(|x| x / nn);
-                        let col: Color = match l.genre.as_str() {
-                            "rotation" => [0x7a, 0xaf, 0xc8, 230],
-                            "translation" => [0xff, 0xcc, 0x44, 230],
-                            "ball" => [0x88, 0xcc, 0x88, 230],
-                            "cylindrical" => [0xff, 0x88, 0x44, 230],
-                            _ => [0xff, 0xff, 0xff, 200],
-                        };
-                        // Rotation : un cercle autour de l'axe ; rotule : trois cercles ;
-                        // translation : une double flèche ; pivot glissant : les deux
-                        let cercles: Vec<[f64; 3]> = match l.genre.as_str() {
-                            "rotation" | "cylindrical" => vec![n],
-                            "ball" => axes.to_vec(),
-                            _ => Vec::new(),
-                        };
-                        for n in cercles {
-                            let a = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
-                            let croix = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-                            let u = croix(n, a);
-                            let nu = u.iter().map(|x| x * x).sum::<f64>().sqrt();
-                            let u = u.map(|x| x / nu);
-                            let w = croix(n, u);
-                            let point = |t: f64| -> [f64; 3] { std::array::from_fn(|i| u[i] * t.cos() + w[i] * t.sin()) };
-                            for i in 0..32 {
-                                let (t0, t1) = (i as f64 / 32.0 * std::f64::consts::TAU, (i + 1) as f64 / 32.0 * std::f64::consts::TAU);
-                                if let (Some((a, _)), Some((b, _))) = (proj(pt(point(t0), 0.3)), proj(pt(point(t1), 0.3))) {
-                                    cx.dl.line(a, b, 2.0 * dp, col);
-                                }
-                            }
-                        }
-                        if matches!(l.genre.as_str(), "translation" | "cylindrical") {
-                            for sgn in [1.0, -1.0] {
-                                if let Some((b, _)) = proj(pt(n, 0.32 * sgn)) {
-                                    fleche(cx, po, b, 2.0 * dp, col, 8.0 * dp);
-                                }
-                            }
-                        }
-                    }
-                }
-                let long = if est { 0.3 } else { 0.25 };
-                for (i, a) in axes.iter().enumerate() {
-                    if let Some((b, _)) = proj(pt(*a, long)) {
-                        if est {
-                            fleche(cx, po, b, 2.5 * dp, COULEURS_AXES[i], 7.0 * dp);
-                        } else {
-                            cx.dl.line(po, b, 1.5 * dp, SOMBRES[i]);
-                        }
-                    }
-                }
-                let r = if est { 4.0 } else { 2.5 } * dp;
-                let col = if est { [0xff, 0xff, 0xff, 255] } else { [0x99, 0x99, 0x99, 255] };
-                cx.dl.rrect(Rect::new(po[0] - r, po[1] - r, 2.0 * r, 2.0 * r), r, col);
-                let z = 11.0 * dp;
-                if cx.ui.click(sub_id(SLOTS_3D, f as usize * 1000 + k), Rect::new(po[0] - z, po[1] - z, 2.0 * z, 2.0 * z), None) {
+                let o: [f32; 3] = std::array::from_fn(|i| (p[i] - d[i] as f64) as f32);
+                let Some((q, w)) = proj(o) else { continue };
+                // La zone de toucher couvre le cube, au moins 22 dp
+                let z = (crate::glyphes::COTE * 0.6 * px / w).max(11.0 * cx.dp).min(40.0 * cx.dp);
+                if c.contains(q[0], q[1]) && cx.ui.click(sub_id(SLOTS_3D, f as usize * 1000 + k), Rect::new(q[0] - z, q[1] - z, 2.0 * z, 2.0 * z), None) {
                     touche = Some(s.id.clone());
                 }
                 k += 1;
             }
         }
-        cx.clip(None);
         if let Some(id) = touche {
             self.active = f;
             let vi = cel.verse;
@@ -2354,9 +2321,16 @@ impl App {
         let un = math::scale(1.0);
         if let Some(e) = &v.edition {
             let entiere = maillage(&self.cle_prete(e.cle()));
-            // Les slots se voient au travers de la brique
+            // Les glyphes des slots, vus au travers de la brique
             if mode == MODE_SLOTS {
-                return entiere.map(|m| (m, un, 0.45)).into_iter().collect();
+                let decalage = match (&e.brique.csg, &entiere) {
+                    (None, _) => Some([0.0; 3]),
+                    (Some(_), Some(m)) => Some(m.decalage),
+                    _ => None,
+                };
+                let mut o = decalage.map(|d| self.glyphes_slots(e, d)).unwrap_or_default();
+                o.extend(entiere.map(|m| (m, un, 0.45)));
+                return o;
             }
             let etape = e.choisie.as_deref().filter(|c| mode == MODE_MODELEUR && Some(*c) != e.racine());
             let Some(etape) = etape else { return entiere.map(|m| (m, un, 1.0)).into_iter().collect() };
@@ -3840,20 +3814,6 @@ fn projection(mvp: Mat4, c: Rect) -> impl Fn([f32; 3]) -> Option<([f32; 2], f32)
         let y = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13];
         let w = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15];
         (w > 0.03).then(|| ([c.x + (x / w + 1.0) / 2.0 * c.w, c.y + (1.0 - y / w) / 2.0 * c.h], w))
-    }
-}
-
-/// Une flèche de `a` à `b` à l'écran, pointe en chevron de taille `tete`.
-fn fleche(cx: &mut Cx, a: [f32; 2], b: [f32; 2], epais: f32, col: Color, tete: f32) {
-    cx.dl.line(a, b, epais, col);
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let n = (dx * dx + dy * dy).sqrt();
-    if n < tete * 1.5 {
-        return;
-    }
-    let (ux, uy) = (dx / n, dy / n);
-    for sgn in [-1.0, 1.0] {
-        cx.dl.line(b, [b[0] - ux * tete + sgn * uy * tete * 0.5, b[1] - uy * tete - sgn * ux * tete * 0.5], epais, col);
     }
 }
 

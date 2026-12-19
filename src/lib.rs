@@ -27,6 +27,7 @@ pub mod csg;
 pub mod diagnostic;
 pub mod draw;
 pub mod gles;
+pub mod glyphes;
 pub mod json;
 pub mod math;
 pub mod pilote;
