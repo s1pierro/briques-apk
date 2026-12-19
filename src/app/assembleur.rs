@@ -510,10 +510,19 @@ impl App {
         let Some(mut g) = self.glisse.take() else { return };
         if let Some((x, y, glisse)) = cx.ui.lache(GLISSE) {
             if !glisse {
-                // Un toucher bref : sélectionner la brique (ou ne plus la sélectionner),
-                // sauf dans une cellule verrouillée
+                // Un toucher bref : sélectionner la brique (ou ne plus la sélectionner) ;
+                // dans une cellule verrouillée, sa classe d'équivalence
                 let f = g.prise.de;
                 if g.prise.tout {
+                    let (vi, k) = (g.prise.verse, g.prise.inst.unwrap_or(0));
+                    let classe = self.verses.get(vi).and_then(|v| v.graphe.as_ref()).and_then(|gr| gr.classes.iter().position(|c| c.contains(&k)));
+                    if let Some(c) = classe {
+                        if self.classe_choisie.get(&vi) == Some(&c) {
+                            self.classe_choisie.remove(&vi);
+                        } else {
+                            self.classe_choisie.insert(vi, c);
+                        }
+                    }
                     return;
                 }
                 if self.selection.get(&f).is_some_and(|s| s.inst == g.prise.inst) {
