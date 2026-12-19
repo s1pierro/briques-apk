@@ -26,6 +26,7 @@ use crate::slots::Quat;
 const GLISSE: Id = id("glisse-assembleur");
 const JONCTIONS: Id = id("jonctions-assembleur");
 const CURSEURS: Id = id("curseurs-assembleur");
+const RETIRER: Id = id("retirer-assembleur");
 /// La distance sous laquelle deux slots coïncident, donc sont occupés (rBang).
 const COINCIDENCE: f64 = 0.12;
 /// La transparence de la copie en cours de pose, et de la brique sélectionnée.
@@ -690,6 +691,14 @@ impl App {
         let (_, mvp, _) = vue(&cel.cam, c);
         let proj = projection(mvp, c);
         let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
+        // Retirer la brique sélectionnée : une corbeille parmi les icônes discrètes
+        // du coin haut droit, à gauche de l'éclairage
+        let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
+        if cx.icone_discrete(sub_id(RETIRER, f as usize), Rect::new(c.right() - 3.0 * h - m, c.y + m, h, h), Icon::Corbeille) {
+            self.active = f;
+            self.avis_assemblage = Some(self.retirer(f).unwrap_or_else(|e| e));
+            return;
+        }
         // Les jonctions : un toucher choisit (ou ne choisit plus)
         let mut choix: Option<Option<Jonction>> = None;
         for (k, j) in self.jonctions(&pieces, i).into_iter().enumerate() {
@@ -737,6 +746,63 @@ impl App {
                 s.jonction = j;
             }
         }
+    }
+
+    /// Retire la brique sélectionnée de la cellule `f` de son verse : une instance
+    /// de l'assemblage (le verse devient un brouillon ; vide, il redevient un verse
+    /// vide), ou la brique seule (le verse devient vide).
+    fn retirer(&mut self, f: CelluleId) -> Result<String, String> {
+        let sel = self.selection.get(&f).cloned().ok_or("aucune brique sélectionnée")?;
+        let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+        let cellules: Vec<CelluleId> = self.cellules.iter().filter(|(_, x)| x.verse == vi).map(|(g, _)| *g).collect();
+        let Some(i) = sel.inst else {
+            let v = self.verses.get_mut(vi).ok_or("verse introuvable")?;
+            let id = v.brique.take().ok_or("le verse n'a pas de brique")?;
+            v.edition = None;
+            for g in cellules {
+                self.selection.remove(&g);
+            }
+            let nom = self.brique_par_id(&id).map_or(id.clone(), |b| b.nom.clone());
+            return Ok(format!("{nom} retirée : le verse est vide."));
+        };
+        let meca = self.meca_vue().cloned();
+        let k = self.brouillon_mut(vi)?;
+        if i >= k.instances.len() {
+            return Err("brique introuvable".into());
+        }
+        let x = k.instances.remove(i);
+        let sources = k.briques.clone();
+        let nom = sources.iter().find(|b| b.id == x.brique).map_or(x.brique.clone(), |b| b.nom.clone());
+        stock::completer(k, &sources, meca.as_ref(), &[]);
+        let (reste, id) = (k.instances.len(), k.id.clone());
+        // Les sélections de ce verse suivent la renumérotation des instances
+        for g in cellules {
+            let Some(s) = self.selection.get_mut(&g) else { continue };
+            match s.inst {
+                Some(n) if n == i => {
+                    self.selection.remove(&g);
+                    continue;
+                }
+                Some(n) if n > i => s.inst = Some(n - 1),
+                _ => {}
+            }
+            if s.jonction.as_ref().is_some_and(|j| j.autre == i) {
+                s.jonction = None;
+            } else if let Some(j) = s.jonction.as_mut().filter(|j| j.autre > i) {
+                j.autre -= 1;
+            }
+        }
+        if reste == 0 {
+            if let Some(d) = self.dossier.clone() {
+                Stock::new(d).effacer_brouillon(&id);
+            }
+            let v = &mut self.verses[vi];
+            v.construction = None;
+            v.brouillon = false;
+            return Ok(format!("{nom} retirée : le verse est vide."));
+        }
+        self.ecrire_brouillon(vi)?;
+        Ok(if reste > 1 { format!("{nom} retirée : {reste} briques restent.") } else { format!("{nom} retirée : 1 brique reste.") })
     }
 
     /// Met l'instance `inst` du verse `vi` à la pose `p` (en mémoire ; le brouillon
@@ -851,6 +917,11 @@ impl App {
                     s.jonction = j;
                 }
                 self.slots_ecran(f)
+            }
+            "assembleur-retirer" => {
+                let msg = self.retirer(f)?;
+                self.avis_assemblage = Some(msg.clone());
+                Ok(msg)
             }
             "assembleur-regler" => {
                 let k: usize = arg(1).parse().map_err(|_| "assembleur-regler <n> <valeur>".to_string())?;
