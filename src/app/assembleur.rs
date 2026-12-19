@@ -78,13 +78,8 @@ impl Piece<'_> {
     }
 
     /// Les slots dans le monde : (id, type, repère).
-    fn slots(&self) -> Vec<(String, String, Pose)> {
+    pub(super) fn slots(&self) -> Vec<(String, String, Pose)> {
         self.slots_locaux().into_iter().map(|(id, t, l)| (id, t, composer(self.pose, l))).collect()
-    }
-
-    /// Les slots dans le monde : (type, position, rotation).
-    pub(super) fn slots_monde(&self) -> Vec<(String, [f64; 3], Quat)> {
-        self.slots().into_iter().map(|(_, t, (p, q))| (t, p, q)).collect()
     }
 }
 
@@ -158,6 +153,15 @@ struct JonctionVue {
     pivot: Pose,
     liaison: String,
     ddl: Vec<Ddl>,
+}
+
+/// Une liaison du graphe vue depuis la classe choisie.
+struct LiaisonClasse {
+    mien: Pose,
+    pivot: Pose,
+    regl: Vec<Reglage>,
+    /// Les rangs d'instance des briques entraînées, ou pourquoi rien ne bouge.
+    mobiles: Result<Vec<usize>, String>,
 }
 
 /// Un degré de liberté réglable : rotation ou translation le long d'un axe (une
@@ -522,6 +526,7 @@ impl App {
                         } else {
                             self.classe_choisie.insert(vi, c);
                         }
+                        self.liaison_choisie.remove(&vi);
                     }
                     return;
                 }
@@ -910,6 +915,32 @@ impl App {
                 }
             }
         }
+        // Une cellule verrouillée : les liaisons de la classe choisie en cubes, les
+        // cadrans de la liaison choisie
+        if let Some(vi) = self.cellules.get(&f).map(|c| c.verse).filter(|_| self.verrouillee(f)) {
+            let choisie = self.liaison_vue(vi);
+            for e in self.liaisons_de_classe(vi) {
+                let Some(lc) = self.liaison_classe(vi, e) else { continue };
+                o.push(cube(lc.pivot, choisie == Some(e)));
+                if choisie != Some(e) {
+                    continue;
+                }
+                for r in &lc.regl {
+                    let q = unite(slots::produit(lc.pivot.1, slots::depuis_z(r.axe)));
+                    o.push((self.cadran(r), placement(en_f32(lc.pivot.0), en_f32(q)), AU_TRAVERS));
+                    let x = valeur(lc.mien, lc.pivot, r);
+                    let local = match r.jeu {
+                        Jeu::Rotation => {
+                            let rr = (crate::glyphes::RAYON_CADRAN + 0.1) as f64;
+                            [rr * x.to_radians().cos(), rr * x.to_radians().sin(), 0.0]
+                        }
+                        Jeu::Translation => [crate::glyphes::ECART_REGLE as f64, 0.0, x],
+                    };
+                    let (p, _) = composer((lc.pivot.0, q), (local, slots::DROIT));
+                    o.push((g.curseur.clone(), placement(en_f32(p), en_f32(q)), AU_TRAVERS));
+                }
+            }
+        }
         if let Some(gl) = &self.glisse {
             if gl.prise.de == f && !gl.prise.slot.is_empty() {
                 o.push(cube(gl.prise.monde, true));
@@ -924,6 +955,7 @@ impl App {
     /// curseur par degré de liberté de la jonction choisie.
     pub(super) fn dessiner_assembleur(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
         if self.verrouillee(f) {
+            self.dessiner_classe(cx, f, c);
             return;
         }
         let Some(sel) = self.selection.get(&f).cloned() else { return };
@@ -1059,6 +1091,196 @@ impl App {
 
     /// Met l'instance `inst` du verse `vi` à la pose `p` (en mémoire ; le brouillon
     /// s'écrit quand le doigt se lève).
+    /// La liaison choisie du verse `vi`, si elle a été choisie depuis sa classe
+    /// choisie.
+    fn liaison_vue(&self, vi: usize) -> Option<usize> {
+        self.liaison_choisie.get(&vi).filter(|x| Some(&x.0) == self.classe_choisie.get(&vi)).map(|x| x.1)
+    }
+
+    /// Les liaisons (rangs d'arête du graphe) de la classe choisie du verse `vi`.
+    pub(super) fn liaisons_de_classe(&self, vi: usize) -> Vec<usize> {
+        let (Some(g), Some(&s)) = (self.verses.get(vi).and_then(|v| v.graphe.as_ref()), self.classe_choisie.get(&vi)) else { return Vec::new() };
+        g.aretes.iter().enumerate().filter(|(_, e)| e.a == s || e.b == s).map(|(k, _)| k).collect()
+    }
+
+    /// La liaison `e` du graphe du verse `vi`, vue depuis sa classe choisie : le
+    /// slot de son côté, le pivot (le slot de l'autre côté, qui ne bouge pas), ses
+    /// degrés de liberté de simulation, et les briques qu'elle entraîne : la classe
+    /// choisie et tout ce qui y pend sans passer par cette liaison. Si l'autre
+    /// côté y pend aussi, la liaison est prise dans une boucle : rien ne bouge.
+    fn liaison_classe(&self, vi: usize, e: usize) -> Option<LiaisonClasse> {
+        let v = self.verses.get(vi)?;
+        let g = v.graphe.as_ref()?;
+        let s = *self.classe_choisie.get(&vi)?;
+        let a = g.aretes.get(e)?;
+        let (mien, fixe, autre) = if a.a == s { (&a.bout_a, &a.bout_b, a.b) } else if a.b == s { (&a.bout_b, &a.bout_a, a.a) } else { return None };
+        let pieces = self.pieces(v);
+        let cadre = |(inst, slot): &(usize, String)| pieces.iter().find(|p| p.inst.unwrap_or(0) == *inst).and_then(|p| p.slots().into_iter().find(|x| x.0 == *slot)).map(|x| (x.1, x.2));
+        let ((t1, mien), (t2, pivot)) = (cadre(mien)?, cadre(fixe)?);
+        let regl = reglages(&self.liaison_entre(&t1, &t2)?.ddl);
+        // Les classes entraînées : depuis la choisie, sans franchir la liaison
+        let mut vues = vec![false; g.classes.len()];
+        vues[s] = true;
+        let mut file = vec![s];
+        while let Some(c) = file.pop() {
+            for (k, x) in g.aretes.iter().enumerate() {
+                let suivante = if x.a == c { x.b } else if x.b == c { x.a } else { continue };
+                if k != e && !vues[suivante] {
+                    vues[suivante] = true;
+                    file.push(suivante);
+                }
+            }
+        }
+        let mobiles = if vues[autre] {
+            Err(format!("Boucle fermée : la classe {} rejoint la classe {} par un autre chemin.", s + 1, autre + 1))
+        } else {
+            Ok((0..g.classes.len()).filter(|c| vues[*c]).flat_map(|c| g.classes[c].iter().copied()).collect())
+        };
+        Some(LiaisonClasse { mien, pivot, regl, mobiles })
+    }
+
+    /// Joue le réglage `k` de la liaison choisie du verse `vi` de `delta` : chaque
+    /// brique entraînée tourne (ou glisse) autour du pivot.
+    fn jouer_classe(&mut self, vi: usize, k: usize, delta: f64) -> Result<(), String> {
+        let e = self.liaison_vue(vi).ok_or("aucune liaison choisie")?;
+        let lc = self.liaison_classe(vi, e).ok_or("liaison introuvable")?;
+        let r = lc.regl.get(k).ok_or(format!("pas de réglage {}", k + 1))?;
+        let mobiles = lc.mobiles?;
+        let poses: Vec<(usize, Pose)> = self.pieces(&self.verses[vi]).iter().filter_map(|p| Some((p.inst?, p.pose))).filter(|(i, _)| mobiles.contains(i)).map(|(i, p)| (i, jouer(p, lc.pivot, r, delta))).collect();
+        for (i, p) in poses {
+            self.placer(vi, i, p)?;
+        }
+        Ok(())
+    }
+
+    /// Une cellule verrouillée dont le verse a une classe choisie : toucher un cube
+    /// choisit une liaison de la classe ; les curseurs de la liaison choisie
+    /// déplacent les briques qu'elle entraîne.
+    fn dessiner_classe(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let Some(cel) = self.cellules.get(&f) else { return };
+        let vi = cel.verse;
+        let Some(&s) = self.classe_choisie.get(&vi) else { return };
+        let (_, mvp, _) = vue(&cel.cam, c);
+        let proj = projection(mvp, c);
+        let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
+        let choisie = self.liaison_vue(vi);
+        let mut choix: Option<Option<usize>> = None;
+        for e in self.liaisons_de_classe(vi) {
+            let Some(lc) = self.liaison_classe(vi, e) else { continue };
+            let Some((q, w)) = proj(en_f32(lc.pivot.0)) else { continue };
+            let z = (crate::glyphes::COTE * 0.6 * px / w).max(14.0 * cx.dp).min(40.0 * cx.dp);
+            if c.contains(q[0], q[1]) && cx.ui.click(sub_id(JONCTIONS, f as usize * 1000 + 500 + e), Rect::new(q[0] - z, q[1] - z, 2.0 * z, 2.0 * z), None) {
+                choix = Some(if choisie == Some(e) { None } else { Some(e) });
+            }
+        }
+        if let Some(lc) = choisie.and_then(|e| self.liaison_classe(vi, e)) {
+            let m = cx.ecart();
+            let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
+            let n = lc.regl.len().max(1);
+            let mut y = c.bottom() - m - h * n as f32 - m * (n - 1) as f32;
+            let nom = self.verses[vi].graphe.as_ref().and_then(|g| g.aretes.get(choisie.unwrap_or(0))).map_or(String::new(), |a| a.liaison.clone());
+            if lc.regl.is_empty() || lc.mobiles.is_err() {
+                let texte = match &lc.mobiles {
+                    Err(e) => e.clone(),
+                    Ok(_) => format!("{nom} : rien à régler"),
+                };
+                let mut x = 0.0;
+                cx.curseur(sub_id(CURSEURS, f as usize * 16 + 8), Rect::new(c.x + m, y, c.w - 2.0 * m, h), &texte, "", &mut x, 0.0, 1.0, 0.0);
+            } else {
+                let mut jeu = None;
+                for (k, r) in lc.regl.iter().enumerate() {
+                    let rect = Rect::new(c.x + m, y, c.w - 2.0 * m, h);
+                    y += h + m;
+                    let x = valeur(lc.mien, lc.pivot, r);
+                    let mut v = x as f32;
+                    let (titre, montre) = match r.jeu {
+                        Jeu::Rotation => ("Pivot", format!("{}°", fr(x.round()))),
+                        Jeu::Translation => ("Glissière", fr((x * 1000.0).round() / 1000.0)),
+                    };
+                    if cx.curseur(sub_id(CURSEURS, f as usize * 16 + 9 + k), rect, titre, &montre, &mut v, r.lo as f32, r.hi as f32, r.cran as f32) {
+                        jeu = Some((k, v as f64 - x));
+                    }
+                }
+                if let Some((k, d)) = jeu {
+                    self.active = f;
+                    if let Err(e) = self.jouer_classe(vi, k, d) {
+                        self.avis_assemblage = Some(e);
+                    }
+                }
+            }
+        }
+        if let Some(x) = choix {
+            self.active = f;
+            match x {
+                Some(e) => {
+                    self.liaison_choisie.insert(vi, (s, e));
+                }
+                None => {
+                    self.liaison_choisie.remove(&vi);
+                }
+            }
+        }
+    }
+
+    /// Pour le pilote : les liaisons de la classe choisie du verse `vi`.
+    pub(super) fn decrire_liaisons_classe(&self, vi: usize) -> String {
+        let Some(g) = self.verses.get(vi).and_then(|v| v.graphe.as_ref()) else { return String::new() };
+        let choisie = self.liaison_vue(vi);
+        let mut s = String::new();
+        for (n, e) in self.liaisons_de_classe(vi).into_iter().enumerate() {
+            let a = &g.aretes[e];
+            s += &format!("  liaison de classe {} : {}–{} « {} »{}", n + 1, a.a + 1, a.b + 1, a.liaison, if choisie == Some(e) { " (choisie)" } else { "" });
+            if let Some(lc) = self.liaison_classe(vi, e) {
+                match &lc.mobiles {
+                    Ok(m) => s += &format!(", entraîne {}", briques(m.len(), false)),
+                    Err(x) => s += &format!(", {x}"),
+                }
+                if choisie == Some(e) {
+                    for (k, r) in lc.regl.iter().enumerate() {
+                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, cran {})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, valeur(lc.mien, lc.pivot, r), r.lo, r.hi, r.cran);
+                    }
+                }
+            }
+            s += "\n";
+        }
+        s
+    }
+
+    /// Pilote : graphe-liaison <n|aucune>, graphe-regler <n> <valeur>, dans le verse
+    /// de la cellule active.
+    pub(super) fn piloter_classe(&mut self, m: &[String]) -> Result<String, String> {
+        let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+        let s = *self.classe_choisie.get(&vi).ok_or("aucune classe choisie : graphe-classe <n>")?;
+        let arg = |i: usize| m.get(i).map(|x| x.as_str()).unwrap_or("");
+        match arg(0) {
+            "graphe-liaison" => {
+                let ls = self.liaisons_de_classe(vi);
+                match arg(1) {
+                    "aucune" => {
+                        self.liaison_choisie.remove(&vi);
+                    }
+                    x => {
+                        let n: usize = x.parse().ok().filter(|n| (1..=ls.len()).contains(n)).ok_or(format!("graphe-liaison 1 à {} ou aucune", ls.len()))?;
+                        self.liaison_choisie.insert(vi, (s, ls[n - 1]));
+                    }
+                }
+            }
+            _ => {
+                let k: usize = arg(1).parse().map_err(|_| "graphe-regler <n> <valeur>".to_string())?;
+                let cible: f64 = lire_nombre(arg(2))?;
+                let e = self.liaison_vue(vi).ok_or("aucune liaison choisie : graphe-liaison <n>")?;
+                let lc = self.liaison_classe(vi, e).ok_or("liaison introuvable")?;
+                let r = lc.regl.get(k.max(1) - 1).ok_or(format!("pas de réglage {k}"))?;
+                let cible = if r.cran > 0.0 { (cible / r.cran).round() * r.cran } else { cible }.clamp(r.lo, r.hi);
+                let d = cible - valeur(lc.mien, lc.pivot, r);
+                self.jouer_classe(vi, k.max(1) - 1, d)?;
+                self.brouillon_a_ecrire = None;
+                self.ecrire_brouillon(vi)?;
+            }
+        }
+        Ok(self.decrire_liaisons_classe(vi))
+    }
+
     fn placer(&mut self, vi: usize, inst: usize, p: Pose) -> Result<(), String> {
         let k = self.brouillon_mut(vi)?;
         let x = k.instances.get_mut(inst).ok_or("brique introuvable")?;

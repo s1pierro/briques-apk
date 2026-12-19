@@ -41,6 +41,10 @@ pub struct Arete {
     pub a: usize,
     pub b: usize,
     pub liaison: String,
+    /// La première de ses jonctions : de chaque côté, le rang d'instance de la
+    /// brique et son slot (`bout_a` dans la classe `a`).
+    pub bout_a: (usize, String),
+    pub bout_b: (usize, String),
     /// Pivot, glissière, pivot glissant, rotule.
     pub genre: String,
     /// Ses degrés de liberté.
@@ -221,16 +225,16 @@ impl App {
         if pieces.len() != attendues || pieces.is_empty() {
             return None;
         }
-        let slots: Vec<Vec<(String, V, slots::Quat)>> = pieces.iter().map(|p| p.slots_monde()).collect();
-        // Les jonctions : (i, j, liaison, pivot, rotation du pivot)
+        let slots: Vec<_> = pieces.iter().map(|p| p.slots()).collect();
+        // Les jonctions : (i, j, liaison, slot de i, slot de j, pivot, rotation du pivot)
         let mut jonctions = Vec::new();
         for i in 0..pieces.len() {
             for j in i + 1..pieces.len() {
-                for (ta, pa, _) in &slots[i] {
-                    for (tb, pb, qb) in &slots[j] {
+                for (ia, ta, (pa, _)) in &slots[i] {
+                    for (ib, tb, (pb, qb)) in &slots[j] {
                         if longueur(sous(*pa, *pb)) < COINCIDENCE {
                             if let Some(l) = self.liaison_entre(ta, tb) {
-                                jonctions.push((i, j, l, *pb, *qb));
+                                jonctions.push((i, j, l, ia.clone(), ib.clone(), *pb, *qb));
                             }
                         }
                     }
@@ -239,7 +243,7 @@ impl App {
         }
         // Les classes : réunies par les jonctions rigides
         let mut parent: Vec<usize> = (0..pieces.len()).collect();
-        for (i, j, l, _, _) in &jonctions {
+        for (i, j, l, _, _, _, _) in &jonctions {
             if l.ddl.is_empty() {
                 let (a, b) = (racine(&mut parent, *i), racine(&mut parent, *j));
                 parent[a] = b;
@@ -259,8 +263,10 @@ impl App {
         }
         // Les liaisons cinématiques entre classes, les coaxiales regroupées
         let mut aretes: Vec<(Arete, Option<(V, V)>)> = Vec::new();
-        for (i, j, l, pivot, q) in &jonctions {
+        for (i, j, l, si, sj, pivot, q) in &jonctions {
             let (a, b) = (classe_de[*i], classe_de[*j]);
+            let (bi, bj) = ((pieces[*i].inst.unwrap_or(0), si.clone()), (pieces[*j].inst.unwrap_or(0), sj.clone()));
+            let (bout_a, bout_b) = if a < b { (bi, bj) } else { (bj, bi) };
             if l.ddl.is_empty() || a == b {
                 continue;
             }
@@ -282,7 +288,7 @@ impl App {
             });
             match meme {
                 Some((e, _)) => e.n += 1,
-                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), genre, f, n: 1 }, droite)),
+                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), bout_a, bout_b, genre, f, n: 1 }, droite)),
             }
         }
         let aretes: Vec<Arete> = aretes.into_iter().map(|(e, _)| e).collect();
@@ -312,6 +318,7 @@ impl App {
                 (false, true) => {
                     self.verses[vi].graphe = None;
                     self.classe_choisie.remove(&vi);
+                    self.liaison_choisie.remove(&vi);
                 }
                 _ => {}
             }
@@ -375,9 +382,14 @@ impl App {
         let pos = cadrer(&g.positions, zone, [64.0 * dp, 26.0 * dp], z);
         let ou = |i: usize| [pos[i][0] + dx, pos[i][1] + dy];
         // Les liaisons, leurs genres à côté du trait
-        for e in &g.aretes {
+        let liee = self.liaison_choisie.get(&vi).filter(|(c, _)| Some(*c) == choisie).map(|(_, e)| *e);
+        for (k, e) in g.aretes.iter().enumerate() {
             let (a, b) = (ou(e.a), ou(e.b));
-            cx.dl.line(a, b, 3.0 * dp, col.pale);
+            if liee == Some(k) {
+                cx.dl.line(a, b, 5.0 * dp, col.accent);
+            } else {
+                cx.dl.line(a, b, 3.0 * dp, col.pale);
+            }
             let t = if e.n > 1 { format!("{} ×{}", e.genre, e.n) } else { e.genre.clone() };
             let w = cx.measure(&t, 12.0) + 8.0 * dp;
             let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
@@ -452,6 +464,7 @@ impl App {
         }
         if let Some(i) = self.classe_choisie.get(&vi) {
             s += &format!("classe choisie : {}\n", i + 1);
+            s += &self.decrire_liaisons_classe(vi);
         }
         Ok(s)
     }
