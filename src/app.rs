@@ -36,14 +36,17 @@ use std::path::PathBuf;
 /// Les panneaux de l'application.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Panneau {
-    /// Ce qu'on a lu des exports de rBang : briques, méca, construction.
-    Catalogue,
+    /// Le catalogue, lu dans le stockage de Briques (rempli par les exports de rBang) :
+    /// les briques, la méca (types de slots, liaisons), les constructions.
+    Briques,
+    Meca,
+    Constructions,
     /// Les réglages de l'interface : apparence, clavier, fichiers.
     Interface,
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 5] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots)];
@@ -69,10 +72,19 @@ fn cle_mode(m: u32) -> String {
 }
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 2] = [(Panneau::Catalogue, Side::Start, Icon::List, "Catalogue"), (Panneau::Interface, Side::End, Icon::Sliders, "Interface")];
+/// Les trois panneaux du catalogue partagent le côté du début : un seul à la fois.
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 4] = [
+    (Panneau::Briques, Side::Start, Icon::Brique, "Briques"),
+    (Panneau::Meca, Side::Start, Icon::Meca, "Méca"),
+    (Panneau::Constructions, Side::Start, Icon::Constructions, "Constructions"),
+    (Panneau::Interface, Side::End, Icon::Sliders, "Interface"),
+];
 
-/// Les onglets du panneau Catalogue.
-const ONGLETS_CATALOGUE: [&str; 3] = ["Briques", "Méca", "Constructions"];
+/// Un nom de panneau, de mode ou d'onglet tel que le pilote l'écrit : sans accent ni
+/// majuscule.
+fn simple(s: &str) -> String {
+    s.to_lowercase().replace(['é', 'è'], "e").replace('-', " ")
+}
 
 /// Le dossier, sous la racine du stockage, où le navigateur dépose les exports de rBang.
 pub const DOSSIER_EXPORTS: &str = "Download";
@@ -840,9 +852,8 @@ pub struct App {
     pub clavier: Clavier,
     essai: Edition,
     onglet_interface: usize,
-    /// Les exports de rBang lus et l'onglet du panneau Catalogue.
+    /// Le catalogue lu dans le stockage de Briques.
     pub catalogue: Option<Catalogue>,
-    onglet_catalogue: usize,
     /// Le pavage en cellules, les verses (jamais retirés : un indice reste valable),
     /// ce qui appartient à chaque cellule, et la cellule active.
     surface: Surface,
@@ -877,7 +888,8 @@ pub struct App {
     /// La brique ou la construction (son id) dont la mise à la corbeille attend
     /// confirmation.
     jeter: Option<String>,
-    /// Le résultat du dernier geste du Catalogue (création, corbeille).
+    /// Le résultat du dernier geste des panneaux Briques et Constructions (création,
+    /// corbeille).
     avis_catalogue: Option<String>,
     /// Les axes du Modeleur : longueur, pas des graduations, taille des
     /// graduations (rapport au pas), comme « axes », « grad », « ratio » de rBang.
@@ -921,7 +933,6 @@ impl App {
             essai: Edition::default(),
             onglet_interface: 0,
             catalogue: None,
-            onglet_catalogue: 0,
             surface: Surface::new(0),
             verses: vec![Verse::vide("Verse 1".into())],
             cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true })]),
@@ -1441,7 +1452,7 @@ impl App {
             } else if v.brique.is_some() {
                 "Cette brique n'a pas d'arbre CSG : rien à modeler."
             } else {
-                "Le modeleur travaille sur un verse d'une seule brique : choisis-en une dans le Catalogue."
+                "Le modeleur travaille sur un verse d'une seule brique : choisis-en une dans le panneau Briques."
             };
             cx.note(&mut b, pourquoi);
             cx.body_end(b, &mut self.scrolls);
@@ -1922,7 +1933,7 @@ impl App {
             let pourquoi = if v.est_construction() {
                 "Ce verse montre une construction : les slots s'éditent sur un verse d'une seule brique."
             } else {
-                "Les slots s'éditent sur un verse d'une seule brique : choisis-en une dans le Catalogue."
+                "Les slots s'éditent sur un verse d'une seule brique : choisis-en une dans le panneau Briques."
             };
             cx.note(&mut b, pourquoi);
             cx.body_end(b, &mut self.scrolls);
@@ -2863,7 +2874,7 @@ impl App {
             (Side::End, false) => Rect::new(r.x, r.y, r.w, t),
         };
         cx.dl.rrect(bord, 0.0, col.ligne);
-        // L'en-tête : les onglets à gauche, ✕ à droite
+        // L'en-tête : le titre ou les onglets à gauche, ✕ à droite
         let head = h + 12.0 * d;
         let fermer = Rect::new(r.right() - h - 6.0 * d, r.y + 6.0 * d, h, h);
         if cx.ui.click(sub_id(id("fermer-panneau"), k), fermer, None) {
@@ -2885,17 +2896,19 @@ impl App {
     fn contenu_panneau(&mut self, cx: &mut Cx, p: Panneau, onglets: Rect, corps: Rect) {
         match p {
             Panneau::Interface => self.interface(cx, onglets, corps),
-            Panneau::Catalogue => self.panneau_catalogue(cx, onglets, corps),
+            _ => {
+                let titre = PANNEAUX.iter().find(|e| e.0 == p).map_or("", |e| e.3);
+                let texte = cx.couleurs().texte;
+                cx.text_at(onglets.x, onglets.cy(), titre, 15.0, texte);
+                self.panneau_catalogue(cx, p, corps);
+            }
         }
     }
 
-    /// Le panneau Catalogue : les briques (celles qui ont leur arbre CSG), la méca et la
-    /// construction, lues dans les derniers exports de rBang.
-    fn panneau_catalogue(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
-        cx.clip(Some(onglets));
-        self.onglet_catalogue = cx.tabs(id("onglets-catalogue"), onglets.x, onglets.y, &ONGLETS_CATALOGUE, self.onglet_catalogue);
-        cx.clip(None);
-        let scroll = sub_id(id("corps-catalogue"), self.onglet_catalogue);
+    /// Les panneaux du catalogue : les briques (celles qui ont leur arbre CSG), la méca,
+    /// les constructions, lues dans le stockage de Briques.
+    fn panneau_catalogue(&mut self, cx: &mut Cx, p: Panneau, corps: Rect) {
+        let scroll = sub_id(id("corps-catalogue"), p as usize);
         let mut b = cx.body(scroll, corps, &self.scrolls);
         let Some(c) = self.catalogue.take() else {
             cx.paragraph(&mut b, "Rien n'est lu tant que l'accès à tous les fichiers n'est pas accordé (panneau Interface › Système).");
@@ -2916,8 +2929,8 @@ impl App {
         let mut creer = false;
         let mut jeter_brique: Option<String> = None;
         let mut jeter_construction: Option<String> = None;
-        match self.onglet_catalogue {
-            0 => {
+        match p {
+            Panneau::Briques => {
                 stocker = cx.section_lien(&mut b, STOCKER, "STOCKAGE", "Importer depuis rBang");
                 let bilan = self.bilan_import.as_deref().unwrap_or("Range ces exports dans le dossier Briques (briques, méca, construction), au format de Briques.");
                 for ligne in bilan.lines() {
@@ -3001,7 +3014,7 @@ impl App {
                     cx.note(&mut b, &noms.join(", "));
                 }
             }
-            1 => {
+            Panneau::Meca => {
                 relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
                 cx.note(&mut b, &origine(&c.meca, "rbang-meca*.json"));
                 if let Some(m) = c.meca() {
@@ -3035,10 +3048,10 @@ impl App {
                     }
                 }
             }
-            _ => {
+            Panneau::Constructions | Panneau::Interface => {
                 relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTIONS", "Relire");
                 if c.constructions.is_empty() {
-                    cx.note(&mut b, "Aucune construction dans Briques/constructions : « Importer depuis rBang » dans l'onglet Briques en range une.");
+                    cx.note(&mut b, "Aucune construction dans Briques/constructions : « Importer depuis rBang » dans le panneau Briques en range une.");
                 } else {
                     cx.note(&mut b, "Toucher une construction l'ouvre dans un nouveau verse, montré par la cellule active.");
                 }
@@ -3270,7 +3283,7 @@ impl App {
             r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
         }
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
-        r += &format!("catalogue onglet {}, brique {}\n", ONGLETS_CATALOGUE[self.onglet_catalogue].to_lowercase(), self.brique_choisie().map_or("aucune", |b| b.as_str()));
+        r += &format!("catalogue brique {}\n", self.brique_choisie().map_or("aucune", |b| b.as_str()));
         r += &format!("rendu {}\n", self.etat_rendu());
         r
     }
@@ -3283,7 +3296,7 @@ impl App {
         Some(match m[0].as_str() {
             "panneau" => (|| {
                 let nom = m.get(1).ok_or("panneau <nom> [oui|non]")?;
-                let &(p, ..) = PANNEAUX.iter().find(|e| e.3.eq_ignore_ascii_case(nom)).ok_or(format!("panneau inconnu : {nom}"))?;
+                let &(p, ..) = PANNEAUX.iter().find(|e| simple(e.3) == simple(nom)).ok_or(format!("panneau inconnu : {nom}"))?;
                 let voulu = match m.get(2).map(|s| s.as_str()) {
                     None => !self.ouvert(p),
                     Some("oui") => true,
@@ -3312,7 +3325,6 @@ impl App {
                     return Err("mode <visualisation|modeleur|etapes|slots|liste des slots>".into());
                 }
                 let nom = m[1..].join(" ");
-                let simple = |s: &str| s.to_lowercase().replace('é', "e").replace('É', "e").replace('-', " ");
                 let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;
                 self.surface.changer_mode(self.active, i as u32);
                 Ok(format!("cellule {} en mode {}", self.active, MODES[i].0))
@@ -3670,12 +3682,6 @@ impl App {
                     None => Err("pas de racine du stockage".into()),
                 }
             }
-            "onglet" => (|| {
-                let nom = m.get(1).ok_or("onglet <briques|meca|constructions>")?;
-                let simple = |s: &str| s.to_lowercase().replace('é', "e");
-                self.onglet_catalogue = ONGLETS_CATALOGUE.iter().position(|o| simple(o).starts_with(&simple(nom))).ok_or(format!("onglet inconnu : {nom}"))?;
-                Ok(format!("onglet {}", ONGLETS_CATALOGUE[self.onglet_catalogue]))
-            })(),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
@@ -3691,7 +3697,6 @@ impl App {
                 let r = format!("brique {} ({}), {} slots", br.nom, br.id, br.slots.iter().map(|s| s.compte()).sum::<usize>());
                 let id = br.id.clone();
                 self.choisir(Some(id));
-                self.onglet_catalogue = 0;
                 Ok(r)
             })(),
             _ => return None,
