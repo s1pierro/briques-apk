@@ -53,6 +53,7 @@ Texte UTF-8, comme espace.txt :
     type = st-hvq44gj
     position = 0 0.2 0
     quaternion = -0.5 0.5 0.5 0.5
+    repetition = 2 1 0 0
 
     [etape step-umo5n0o]
     genre = cylinder
@@ -70,6 +71,12 @@ Texte UTF-8, comme espace.txt :
     nom = system plot
     a = step-umo5n0o
     b = step-9sqg65o
+
+Un slot est placé dans le repère CSG de la brique (celui des étapes),
+orienté par son quaternion (x y z w). Chaque `repetition = n dx dy dz` (les
+`repeats` de rBang) le recopie n fois au pas (dx, dy, dz) ; plusieurs
+répétitions font une grille (2 × 2 tenons d'une plaque 2x2 en un slot). Les
+slots répétés ont l'id `<id>#i_j`, la dernière répétition variant le plus vite.
 
 Les paramètres d'une étape sont ses clés libres : un nombre est un paramètre
 (`r`, `h`, `segs`, `n`, `dx`…), sinon c'est un renvoi à une autre étape (`a`,

@@ -2,7 +2,7 @@
 //! un fichier par objet. Ici le lecteur et l'écrivain communs, puis les quatre
 //! genres : brique, type de slot, liaison, construction.
 
-use crate::rbang::{Arbre, Brique, Construction, Ddl, Etape, Instance, Liaison, Slot, TypeSlot};
+use crate::rbang::{Arbre, Brique, Construction, Ddl, Etape, Instance, Liaison, Repetition, Slot, TypeSlot};
 use std::path::{Path, PathBuf};
 
 /// La version du format que ce lecteur comprend et que cet écrivain produit.
@@ -144,7 +144,7 @@ fn vecteur64(v: &[f64]) -> String {
     v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")
 }
 
-fn lire_vecteur64(s: Option<&str>, defaut: [f64; 3]) -> [f64; 3] {
+fn lire_vecteur64<const N: usize>(s: Option<&str>, defaut: [f64; N]) -> [f64; N] {
     let Some(s) = s else { return defaut };
     let v: Vec<f64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
     v.try_into().unwrap_or(defaut)
@@ -205,8 +205,11 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
     for sl in &b.slots {
         let mut s = chemin("slot", &sl.id);
         s.mettre("type", &sl.type_id);
-        s.mettre("position", vecteur(&sl.position));
-        s.mettre("quaternion", vecteur(&sl.quaternion));
+        s.mettre("position", vecteur64(&sl.position));
+        s.mettre("quaternion", vecteur64(&sl.quaternion));
+        for r in &sl.repetitions {
+            s.mettre("repetition", format!("{} {}", r.nombre, vecteur64(&r.pas)));
+        }
         out.push(s);
     }
     for e in b.csg.iter().flat_map(|a| &a.etapes) {
@@ -249,8 +252,18 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
             "slot" => slots.push(Slot {
                 id,
                 type_id: s.texte("type"),
-                position: lire_vecteur(s.get("position"), [0.0; 3]),
-                quaternion: lire_vecteur(s.get("quaternion"), [0.0, 0.0, 0.0, 1.0]),
+                position: lire_vecteur64(s.get("position"), [0.0; 3]),
+                quaternion: lire_vecteur64(s.get("quaternion"), [0.0, 0.0, 0.0, 1.0]),
+                repetitions: s
+                    .toutes("repetition")
+                    .filter_map(|v| {
+                        let n: Vec<f64> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                        match n[..] {
+                            [nombre, x, y, z] if nombre >= 1.0 => Some(Repetition { nombre: nombre as u32, pas: [x, y, z] }),
+                            _ => None,
+                        }
+                    })
+                    .collect(),
             }),
             "etape" => {
                 let (mut nombres, mut renvois) = (Vec::new(), Vec::new());

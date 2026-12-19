@@ -1418,10 +1418,10 @@ impl App {
             let r = Rect::new(xl, y, b.x + b.w - xl, h);
             let cle = sub_id(NOM_BRIQUE, f as usize);
             match self.saisie.as_mut().filter(|s| s.cle == cle) {
-                Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur, false),
                 None => {
                     let mut ed = Edition::new(&e.brique.nom);
-                    clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                    clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false, false);
                     if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle) {
                         nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::NomBrique, ed, erreur: false });
                     }
@@ -1544,11 +1544,12 @@ impl App {
                 for (j, ch) in champs.into_iter().enumerate() {
                     let cle = sub_id(CHAMPS, (f as usize * 100 + n) * 4 + j);
                     let r = Rect::new(xl + j as f32 * (w + ecart), y, w, h);
+                    let num = ch != Champ::Nom;
                     match self.saisie.as_mut().filter(|s| s.cle == cle && s.etape == et.id) {
-                        Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                        Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur, num),
                         None => {
                             let mut ed = Edition::new(&valeur_champ(et, &ch));
-                            clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                            clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false, num);
                             if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle || s.etape != et.id) {
                                 nouvelle = Some(Saisie { cle, verse: vi, etape: et.id.clone(), champ: ch, ed, erreur: false });
                             }
@@ -1669,10 +1670,10 @@ impl App {
                 let r = Rect::new(xl, y, (b.x + b.w - xl).min(140.0 * dp), h);
                 let cle = sub_id(CHAMPS_AXES, f as usize * 4 + j);
                 match self.saisie.as_mut().filter(|s| s.cle == cle) {
-                    Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                    Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur, true),
                     None => {
                         let mut ed = Edition::new(&fr(self.gizmo[j]));
-                        clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                        clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false, true);
                         if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle) {
                             nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::Axes(j), ed, erreur: false });
                         }
@@ -2458,7 +2459,7 @@ impl App {
                 }
                 for (i, br) in c.briques().iter().enumerate() {
                     let choisie = self.brique_choisie() == Some(&br.id);
-                    let info = format!("{} slots", br.slots.len());
+                    let info = format!("{} slots", br.slots.iter().map(|s| s.compte()).sum::<usize>());
                     if cx.row_info(&mut b, sub_id(LIGNES, i), &br.nom, Some(br.couleur), &info, choisie) {
                         self.choisir(if choisie { None } else { Some(br.id.clone()) });
                     }
@@ -2475,8 +2476,8 @@ impl App {
                     let mut types: Vec<(&str, usize)> = Vec::new();
                     for s in &br.slots {
                         match types.iter_mut().find(|t| t.0 == s.type_id) {
-                            Some(t) => t.1 += 1,
-                            None => types.push((s.type_id.as_str(), 1)),
+                            Some(t) => t.1 += s.compte(),
+                            None => types.push((s.type_id.as_str(), s.compte())),
                         }
                     }
                     let types: Vec<String> = types.iter().map(|(t, n)| format!("{n} × {}", c.nom_type(t))).collect();
@@ -3135,7 +3136,7 @@ impl App {
                     Err(_) => c.briques().iter().find(|b| b.nom.eq_ignore_ascii_case(&quoi) || b.id == quoi),
                 }
                 .ok_or(format!("brique introuvable : {quoi}"))?;
-                let r = format!("brique {} ({}), {} slots", br.nom, br.id, br.slots.len());
+                let r = format!("brique {} ({}), {} slots", br.nom, br.id, br.slots.iter().map(|s| s.compte()).sum::<usize>());
                 let id = br.id.clone();
                 self.choisir(Some(id));
                 self.onglet_catalogue = 0;

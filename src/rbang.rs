@@ -95,9 +95,60 @@ impl Arbre {
 pub struct Slot {
     pub id: String,
     pub type_id: String,
-    pub position: [f32; 3],
+    /// Dans le repère CSG de la brique (celui des étapes) ; en f64 comme rBang.
+    pub position: [f64; 3],
     /// x, y, z, w.
-    pub quaternion: [f32; 4],
+    pub quaternion: [f64; 4],
+    /// Les répétitions (`repeats` de rBang) : le slot est recopié `nombre` fois au
+    /// pas donné ; plusieurs répétitions font une grille.
+    pub repetitions: Vec<Repetition>,
+}
+
+/// Une répétition d'un slot : `nombre` slots, décalés de `pas` l'un après l'autre.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Repetition {
+    pub nombre: u32,
+    pub pas: [f64; 3],
+}
+
+impl Slot {
+    /// Le nombre de slots qu'il donne, répétitions étendues.
+    pub fn compte(&self) -> usize {
+        self.repetitions.iter().map(|r| r.nombre.max(1) as usize).product()
+    }
+
+    /// Les slots qu'il donne, répétitions étendues comme `expandSlots` de rBang :
+    /// produit des répétitions, la dernière variant le plus vite ; un slot répété
+    /// porte l'id `<id>#i_j`.
+    pub fn etendre(&self) -> Vec<(String, [f64; 3])> {
+        let comptes: Vec<u32> = self.repetitions.iter().map(|r| r.nombre.max(1)).collect();
+        if comptes.iter().all(|&n| n <= 1) {
+            return vec![(self.id.clone(), self.position)];
+        }
+        let mut out = Vec::with_capacity(self.compte());
+        let mut idx = vec![0u32; comptes.len()];
+        loop {
+            let mut p = self.position;
+            for (a, r) in self.repetitions.iter().enumerate() {
+                for (i, x) in p.iter_mut().enumerate() {
+                    *x += r.pas[i] * idx[a] as f64;
+                }
+            }
+            out.push((format!("{}#{}", self.id, idx.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("_")), p));
+            let mut a = comptes.len();
+            loop {
+                if a == 0 {
+                    return out;
+                }
+                a -= 1;
+                idx[a] += 1;
+                if idx[a] < comptes[a] {
+                    break;
+                }
+                idx[a] = 0;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +247,20 @@ fn vecteur<const N: usize>(j: Option<&J>, defaut: [f32; N]) -> [f32; N] {
     j.and_then(|v| v.nombres::<N>()).map(|v| v.map(|x| x as f32)).unwrap_or(defaut)
 }
 
+/// Les répétitions d'un slot de rBang : `repeats` (une liste), ou l'ancien
+/// `repeat` (une seule).
+fn repetitions(s: &J) -> Vec<Repetition> {
+    let une = |r: &J| Repetition {
+        nombre: r.get("count").and_then(J::num).unwrap_or(1.0).round().max(1.0) as u32,
+        pas: r.get("step").and_then(|v| v.nombres::<3>()).unwrap_or([0.0; 3]),
+    };
+    match (s.get("repeats").and_then(J::liste), s.get("repeat")) {
+        (Some(l), _) => l.iter().map(une).collect(),
+        (None, Some(r)) if r.get("count").is_some() => vec![une(r)],
+        _ => Vec::new(),
+    }
+}
+
 /// `#rrggbb` en couleur ; gris si illisible.
 pub fn couleur(s: &str) -> Color {
     let h = s.trim_start_matches('#');
@@ -248,7 +313,13 @@ fn brique(j: &J) -> Brique {
         .and_then(J::liste)
         .unwrap_or(&[])
         .iter()
-        .map(|s| Slot { id: texte(s, "id"), type_id: texte(s, "typeId"), position: vecteur(s.get("position"), [0.0; 3]), quaternion: vecteur(s.get("quaternion"), [0.0, 0.0, 0.0, 1.0]) })
+        .map(|s| Slot {
+            id: texte(s, "id"),
+            type_id: texte(s, "typeId"),
+            position: s.get("position").and_then(|v| v.nombres::<3>()).unwrap_or([0.0; 3]),
+            quaternion: s.get("quaternion").and_then(|v| v.nombres::<4>()).unwrap_or([0.0, 0.0, 0.0, 1.0]),
+            repetitions: repetitions(s),
+        })
         .collect();
     Brique {
         id: texte(j, "id"),

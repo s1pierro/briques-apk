@@ -234,9 +234,15 @@ impl Clavier {
     }
 
     pub fn ouvrir(&mut self, cible: Id) {
+        self.ouvrir_en(cible, false);
+    }
+
+    /// Ouvre le clavier pour `cible`, sur la couche des chiffres et des symboles
+    /// si le champ attend un nombre (`?123` / `ABC` reste là pour basculer).
+    pub fn ouvrir_en(&mut self, cible: Id, numerique: bool) {
         if self.cible != Some(cible) {
             self.cible = Some(cible);
-            self.symboles = false;
+            self.symboles = numerique;
         }
     }
 
@@ -576,14 +582,15 @@ impl Edition {
 pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier) {
     let d = cx.dp;
     let r = Rect::new(b.x, b.y + (cx.theme.marge * 0.4 * d).round(), b.w, cx.commande());
-    champ_dans(cx, b, r, cle, vide, ed, clavier, false);
+    champ_dans(cx, b, r, cle, vide, ed, clavier, false, false);
     b.y += r.h + (cx.theme.marge * 1.2 * d).round();
 }
 
 /// Un champ de texte placé en `r` dans une colonne de composants, sans la faire
 /// avancer (pour en mettre plusieurs sur une ligne). `erreur` : cadre rouge.
+/// `numerique` : le clavier s'ouvre sur la couche des chiffres.
 #[allow(clippy::too_many_arguments)]
-pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier, erreur: bool) {
+pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier, erreur: bool, numerique: bool) {
     let (d, col) = (cx.dp, cx.couleurs());
     let focus = clavier.cible == Some(cle);
     let pad = cx.pad() * 0.75;
@@ -593,7 +600,7 @@ pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut 
     let decalage = (xc - (r.w - 2.0 * pad)).max(0.0);
     cx.ui.region_add(cle, r, Sense::Click { scroll: Some(b.id()) });
     if let Some((x, _)) = cx.ui.clic_en(cle) {
-        clavier.ouvrir(cle);
+        clavier.ouvrir_en(cle, numerique);
         // Le curseur va au plus près du doigt
         let cible = x - (r.x + pad - decalage);
         let mut meilleur = (0, f32::MAX);
