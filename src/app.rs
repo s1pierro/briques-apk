@@ -50,7 +50,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [cellule], assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
@@ -623,6 +623,9 @@ pub struct Verse {
     /// La construction est un assemblage en cours (mode Assembleur), gardé dans
     /// Briques/brouillons tant qu'il n'est pas enregistré comme construction.
     pub brouillon: bool,
+    /// L'id de la construction enregistrée dont le brouillon est parti, que
+    /// « Enregistrer » réécrit.
+    pub origine: Option<String>,
 }
 
 /// La copie de travail d'une brique dans le modeleur. Elle ne touche jamais le
@@ -660,7 +663,7 @@ impl Copie {
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false }
+        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false, origine: None }
     }
 
     fn est_construction(&self) -> bool {
@@ -2740,6 +2743,9 @@ impl App {
             if let Some(id) = v.construction.as_ref().map(|k| &k.id).or(v.a_charger.as_ref()) {
                 s += &format!("{} = {id}\n", if v.brouillon { "brouillon" } else { "construction" });
             }
+            if let Some(o) = v.origine.as_ref().filter(|_| v.brouillon) {
+                s += &format!("origine = {o}\n");
+            }
             for i in &v.anciennes {
                 let (p, q) = (i.position, i.rotation);
                 s += &format!("instance = {} {} {} {} {} {} {} {} {}\n", i.id, i.brique, p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
@@ -2798,6 +2804,7 @@ impl App {
                 (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse::vide(String::new())).nom = v.to_string(),
                 (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse::vide(String::new())).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "construction") => verses.entry(*n).or_insert(Verse::vide(String::new())).a_charger = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Verse(n), "origine") => verses.entry(*n).or_insert(Verse::vide(String::new())).origine = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "brouillon") => {
                     let x = verses.entry(*n).or_insert(Verse::vide(String::new()));
                     x.a_charger = Some(v.to_string()).filter(|b| !b.is_empty());
@@ -3015,7 +3022,7 @@ impl App {
         let mut jeter_brique: Option<String> = None;
         let mut jeter_construction: Option<String> = None;
         let mut geste_meca: Option<GesteMeca> = None;
-        let mut enregistrer_assemblage: Option<usize> = None;
+        let mut enregistrer_assemblage: Option<(usize, bool)> = None;
         let mut nouvelle: Option<Saisie> = None;
         match p {
             Panneau::Briques => {
@@ -3113,9 +3120,22 @@ impl App {
                 if let Some((vi, v)) = actif.and_then(|vi| Some((vi, self.verses.get(vi)?))).filter(|(_, v)| v.brouillon) {
                     cx.section(&mut b, "ASSEMBLAGE EN COURS");
                     let n = v.construction.as_ref().map_or(0, |k| k.instances.len());
-                    cx.note(&mut b, &format!("« {} » : {n} briques, gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom));
-                    if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer comme construction"]).is_some() {
-                        enregistrer_assemblage = Some(vi);
+                    let origine = v.origine.as_ref().and_then(|o| c.constructions.iter().find(|k| &k.id == o));
+                    match origine {
+                        Some(o) => {
+                            cx.note(&mut b, &format!("« {} » : {n} briques, d'après la construction « {} », gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom, o.nom));
+                            match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer", "Enregistrer comme nouvelle construction"]) {
+                                Some(0) => enregistrer_assemblage = Some((vi, true)),
+                                Some(_) => enregistrer_assemblage = Some((vi, false)),
+                                None => {}
+                            }
+                        }
+                        None => {
+                            cx.note(&mut b, &format!("« {} » : {n} briques, gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom));
+                            if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer comme construction"]).is_some() {
+                                enregistrer_assemblage = Some((vi, false));
+                            }
+                        }
                     }
                 }
                 if let Some(x) = &self.avis_assemblage {
@@ -3172,8 +3192,8 @@ impl App {
         if let Some(id) = jeter_construction {
             self.avis_catalogue = Some(self.jeter_construction(&id).unwrap_or_else(|e| e));
         }
-        if let Some(vi) = enregistrer_assemblage {
-            self.avis_assemblage = Some(self.enregistrer_assemblage(vi).unwrap_or_else(|e| e));
+        if let Some((vi, sur_elle)) = enregistrer_assemblage {
+            self.avis_assemblage = Some(self.enregistrer_assemblage(vi, sur_elle).unwrap_or_else(|e| e));
         }
         if let Some(n) = nouvelle {
             if !self.valider_saisie() {
@@ -3355,7 +3375,14 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
             let brique = match v {
-                Some(Verse { construction: Some(k), brouillon, .. }) => format!("{} {}, {} briques posées, {} dessinées", if *brouillon { "assemblage en cours" } else { "construction" }, k.id, k.instances.len(), v.map_or(0, |v| self.objets(v, 0).len())),
+                Some(Verse { construction: Some(k), brouillon, origine, .. }) => format!(
+                    "{} {}{}, {} briques posées, {} dessinées",
+                    if *brouillon { "assemblage en cours" } else { "construction" },
+                    k.id,
+                    origine.as_ref().filter(|_| *brouillon).map_or(String::new(), |o| format!(" (d'après {o})")),
+                    k.instances.len(),
+                    v.map_or(0, |v| self.objets(v, 0).len())
+                ),
                 Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
                 Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
                 Some(Verse { edition: Some(e), .. }) => {

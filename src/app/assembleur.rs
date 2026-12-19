@@ -499,6 +499,8 @@ impl App {
             return Ok(());
         }
         let ms = maintenant_ms();
+        // Une construction du stockage : le brouillon la réécrira sur demande
+        let origine = v.construction.as_ref().map(|k| k.id.clone()).filter(|id| self.catalogue.as_ref().is_some_and(|c| c.constructions.iter().any(|k| &k.id == id)));
         let mut k = match (&v.construction, &v.brique) {
             (Some(k), _) => (**k).clone(),
             (None, Some(b)) => {
@@ -520,6 +522,7 @@ impl App {
         let v = &mut self.verses[vi];
         v.construction = Some(Arc::new(k));
         v.brouillon = true;
+        v.origine = origine;
         v.brique = None;
         v.edition = None;
         for x in self.cellules.values_mut().filter(|x| x.verse == vi) {
@@ -815,21 +818,38 @@ impl App {
         Ok(())
     }
 
-    /// Fait du brouillon du verse `vi` une construction du stockage (même id), et
-    /// efface le brouillon.
-    pub(super) fn enregistrer_assemblage(&mut self, vi: usize) -> Result<String, String> {
+    /// Fait du brouillon du verse `vi` une construction du stockage, et efface le
+    /// brouillon : `sur_elle`, il réécrit la construction dont il est parti (son
+    /// id) ; sinon il en devient une nouvelle (l'id du brouillon), nommée
+    /// autrement que l'origine.
+    pub(super) fn enregistrer_assemblage(&mut self, vi: usize, sur_elle: bool) -> Result<String, String> {
         let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
         let v = self.verses.get(vi).ok_or("verse introuvable")?;
         let k = v.construction.as_ref().filter(|_| v.brouillon).ok_or("ce verse n'a pas d'assemblage en cours")?;
         let mut k = (**k).clone();
+        let brouillon = k.id.clone();
+        let constructions: Vec<(String, String)> = self.catalogue.as_ref().map_or(Vec::new(), |c| c.constructions.iter().map(|x| (x.id.clone(), x.nom.clone())).collect());
+        if sur_elle {
+            let o = v.origine.clone().ok_or("cet assemblage n'est parti d'aucune construction enregistrée : « Enregistrer comme construction »")?;
+            k.id = o;
+        } else if constructions.iter().any(|(_, n)| *n == k.nom) {
+            let base = k.nom.clone();
+            k.nom = (2..).map(|n| format!("{base} ({n})")).find(|n| !constructions.iter().any(|(_, x)| x == n)).unwrap_or(base);
+        }
         k.modifiee = stock::date_iso(maintenant_ms());
         k.source = "briques".into();
         let chemin = st.enregistrer_construction(&k)?;
-        st.effacer_brouillon(&k.id);
-        let msg = format!("Enregistrée : {} ({}), {} briques, {}", k.nom, k.id, k.instances.len(), chemin.display());
+        st.effacer_brouillon(&brouillon);
+        let quoi = if sur_elle { "Réécrite" } else { "Enregistrée" };
+        let msg = format!("{quoi} : {} ({}), {} briques, {}", k.nom, k.id, k.instances.len(), chemin.display());
+        let contenu = format!("construction {}", k.id);
         let v = &mut self.verses[vi];
         v.construction = Some(Arc::new(k));
         v.brouillon = false;
+        v.origine = None;
+        for x in self.cellules.values_mut().filter(|x| x.verse == vi) {
+            x.cadree = Some(contenu.clone());
+        }
         self.relire();
         Ok(msg)
     }
@@ -883,8 +903,11 @@ impl App {
         match m[0].as_str() {
             "slots-ecran" => self.slots_ecran(cellule(1)?),
             "enregistrer-assemblage" => {
-                let vi = self.cellules.get(&cellule(1)?).map(|c| c.verse).ok_or("pas de cellule")?;
-                self.enregistrer_assemblage(vi)
+                let nouvelle = arg(1) == "nouvelle";
+                let i = if nouvelle { 2 } else { 1 };
+                let vi = self.cellules.get(&cellule(i)?).map(|c| c.verse).ok_or("pas de cellule")?;
+                let origine = self.verses.get(vi).is_some_and(|v| v.origine.is_some());
+                self.enregistrer_assemblage(vi, origine && !nouvelle)
             }
             "assembleur-choisir" => {
                 match arg(1) {

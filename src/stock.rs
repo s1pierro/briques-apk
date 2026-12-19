@@ -825,7 +825,7 @@ pub fn importer_rbang(st: &Stock, c: &crate::rbang::Catalogue) -> String {
     match (&c.construction, c.construction()) {
         (Some(src), Some(scene)) => {
             let (k, absents) = construction_de_scene(scene, &src.fichier, &briques, meca);
-            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |_| false, |k| st.enregistrer_construction(k)).texte("construction", true);
+            let mut s = ranger(&st.constructions(), std::slice::from_ref(&k), |k| &k.id, |k| k.source == "briques", |k| st.enregistrer_construction(k)).texte("construction", true);
             s += &format!("\n  {} ({}) : {} briques posées, {} types de briques, {} types de slots, {} liaisons", k.nom, k.id, k.instances.len(), k.briques.len(), k.types.len(), k.liaisons.len());
             if !absents.is_empty() {
                 s += &format!("\n  types de slots de ses briques absents de la méca : {}", absents.join(", "));
