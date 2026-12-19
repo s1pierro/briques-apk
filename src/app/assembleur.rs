@@ -929,14 +929,14 @@ impl App {
         // Retirer la brique sélectionnée : une corbeille parmi les icônes discrètes
         // du coin haut droit, à gauche de l'éclairage
         let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
-        if cx.icone_discrete(sub_id(RETIRER, f as usize), Rect::new(c.right() - 3.0 * h - m, c.y + m, h, h), Icon::Corbeille) {
+        if cx.icone_discrete(sub_id(RETIRER, f as usize), super::coin(c, 2, h, m), Icon::Corbeille) {
             self.active = f;
             self.avis_assemblage = Some(self.retirer(f).unwrap_or_else(|e| e));
             return;
         }
         // La retourner, si une de ses jonctions permet deux sens : à gauche de la
         // corbeille
-        if sel.inst.is_some() && self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).is_some() && cx.icone_discrete(sub_id(RETOURNER, f as usize), Rect::new(c.right() - 4.0 * h - m, c.y + m, h, h), Icon::Retourner) {
+        if sel.inst.is_some() && self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).is_some() && cx.icone_discrete(sub_id(RETOURNER, f as usize), super::coin(c, 3, h, m), Icon::Retourner) {
             self.active = f;
             self.avis_assemblage = Some(self.retourner_selection(f).unwrap_or_else(|e| e));
             return;

@@ -372,7 +372,7 @@ impl App {
         let bas = lignes.as_ref().map_or(0.0, |l| h * (l.len().min(6) as f32 + 1.0) + 16.0 * dp);
         let zone = Rect::new(c.x, c.y + 44.0 * dp, c.w, (c.h - 44.0 * dp - bas).max(40.0 * dp));
         let (dx, dy, z) = self.vues_graphe.get(&f).copied().unwrap_or((0.0, 0.0, 1.0));
-        let pos = cadrer(&g.positions, zone, [56.0 * dp, 36.0 * dp], z);
+        let pos = cadrer(&g.positions, zone, [64.0 * dp, 26.0 * dp], z);
         let ou = |i: usize| [pos[i][0] + dx, pos[i][1] + dy];
         // Les liaisons, leurs genres à côté du trait
         for e in &g.aretes {
@@ -394,21 +394,21 @@ impl App {
             cx.dl.rrect(etiquette, 4.0 * dp, [sr, sg, sb, 200]);
             cx.centered(etiquette, &t, 12.0, col.texte);
         }
-        // Les classes
-        let rayon = 15.0 * dp;
+        // Les classes : un pavé arrondi, son numéro et sa légende dedans
         let mut touchee = None;
         for (i, cl) in g.classes.iter().enumerate() {
             let p = ou(i);
-            let rect = Rect::new(p[0] - rayon, p[1] - rayon, 2.0 * rayon, 2.0 * rayon);
+            let (numero, legende) = (format!("{}", i + 1), briques(cl.len(), false));
+            let w = (cx.measure(&legende, 11.5).max(cx.measure(&numero, 14.0)) + 16.0 * dp).max(40.0 * dp);
+            let rect = Rect::new(p[0] - w / 2.0, p[1] - 19.0 * dp, w, 38.0 * dp);
             if choisie == Some(i) {
-                let e = rect.inset(-4.0 * dp);
-                cx.dl.rrect(e, e.h / 2.0, col.accent);
+                cx.dl.rrect(rect.inset(-3.0 * dp), 10.0 * dp, col.accent);
             }
             let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
-            cx.dl.rrect(rect, rayon, [cr, cg, cb, 255]);
-            cx.centered(rect, &format!("{}", i + 1), 13.0, [255, 255, 255, 255]);
-            cx.centered(Rect::new(p[0] - 40.0 * dp, p[1] + rayon, 80.0 * dp, 16.0 * dp), &briques(cl.len(), false), 11.0, col.pale);
-            if c.contains(p[0], p[1]) && cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + i), rect.inset(-6.0 * dp), None) {
+            cx.dl.rrect(rect, 8.0 * dp, [cr, cg, cb, 255]);
+            cx.centered(Rect::new(rect.x, rect.y + 2.0 * dp, w, 18.0 * dp), &numero, 14.0, [255, 255, 255, 255]);
+            cx.centered(Rect::new(rect.x, rect.y + 19.0 * dp, w, 16.0 * dp), &legende, 11.5, [255, 255, 255, 225]);
+            if c.contains(p[0], p[1]) && cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + i), rect.inset(-4.0 * dp), None) {
                 touchee = Some(i);
             }
         }

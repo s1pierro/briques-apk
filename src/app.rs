@@ -79,6 +79,15 @@ const FANTOME: f32 = 0.22;
 pub const FICHIER_ESPACE: &str = "espace.txt";
 
 /// Le nom d'un mode dans le fichier de l'espace : en minuscules.
+/// La place de la `k`-ième icône discrète du coin haut droit de la cellule `c`
+/// (côté `h`, marge `m`) : de droite à gauche, puis, quand la place manque, sur
+/// une rangée de plus en dessous.
+fn coin(c: Rect, k: usize, h: f32, m: f32) -> Rect {
+    let par_rangee = (((c.w - 2.0 * m) / h).floor() as usize).max(1);
+    let (rangee, rang) = (k / par_rangee, k % par_rangee);
+    Rect::new(c.right() - m - (rang as f32 + 1.0) * h, c.y + m + rangee as f32 * h, h, h)
+}
+
 fn cle_mode(m: u32) -> String {
     MODES.get(m as usize).map_or("?".into(), |m| m.0.to_lowercase().replace(' ', "-"))
 }
@@ -2778,7 +2787,8 @@ impl App {
                 }
                 continue;
             }
-            if c.h <= 2.0 * h || c.w <= 3.0 * h {
+            // Seule une cellule plus petite qu'une icône n'en montre aucune
+            if c.h <= h + 2.0 * m || c.w <= h + 2.0 * m {
                 continue;
             }
             // Les axes, puis les slots par-dessus
@@ -2791,12 +2801,12 @@ impl App {
             if self.mode(p.id) == MODE_ASSEMBLEUR {
                 self.dessiner_assembleur(cx, p.id, c);
             }
-            if cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
+            if cx.icone_discrete(sub_id(RECADRER, p.id as usize), coin(c, 0, h, m), Icon::Cadrer) {
                 self.active = p.id;
                 self.cadrer(p.id);
             }
             let e = self.cellules.get(&p.id).map_or(Eclairage::Standard, |x| x.eclairage);
-            if cx.icone_discrete(sub_id(ECLAIRAGE, p.id as usize), Rect::new(c.right() - 2.0 * h - m, c.y + m, h, h), Icon::Interrupteur(e.position())) {
+            if cx.icone_discrete(sub_id(ECLAIRAGE, p.id as usize), coin(c, 1, h, m), Icon::Interrupteur(e.position())) {
                 self.active = p.id;
                 if let Some(x) = self.cellules.get_mut(&p.id) {
                     x.eclairage = e.suivant();
