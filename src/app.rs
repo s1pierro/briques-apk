@@ -720,6 +720,9 @@ pub struct App {
     abandon: Option<u64>,
     /// Le résultat du dernier enregistrement du modeleur.
     avis_modeleur: Option<String>,
+    /// Par cellule Étapes : la copie et l'étape choisie au dernier dessin ; quand
+    /// elles changent, la liste défile pour montrer l'étape et ses champs.
+    vu: HashMap<CelluleId, (u64, Option<String>)>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -768,6 +771,7 @@ impl App {
             saisie: None,
             abandon: None,
             avis_modeleur: None,
+            vu: HashMap::new(),
             calcul: None,
             acces: false,
             racine: None,
@@ -1012,6 +1016,8 @@ impl App {
         let infos: HashMap<&str, &InfoEtape> = rendu.map(|r| r.par_etape.iter().map(|x| (x.id.as_str(), x)).collect()).unwrap_or_default();
         let mut choix = None;
         let mut hors = false;
+        let amener = self.vu.get(&f) != Some(&(e.uid, e.choisie.clone()));
+        let mut bloc: Option<(f32, f32)> = None;
         for (rang, g) in rangees(a).into_iter().enumerate() {
             let et = &a.etapes[g.i];
             if g.hors && !hors {
@@ -1039,7 +1045,7 @@ impl App {
                 }
                 if let Some(x) = info.filter(|x| !x.communes.is_empty()) {
                     let l: Vec<String> = x.communes.iter().map(|c| c.texte().replace('.', ",")).collect();
-                    details.push((format!("faces confondues entre a et b : {}", l.join(", ")), true));
+                    details.push((format!("faces confondues entre a et b : {}", l.join(", ")), defaut));
                 }
             }
             if est {
@@ -1078,6 +1084,7 @@ impl App {
                 choisie: est,
                 details,
             };
+            let y_ligne = b.y;
             if cx.ligne_arbre(&mut b, sub_id(LIGNES_ETAPES, f as usize * 10_000 + rang), &l) {
                 choix = Some(if est { None } else { Some(et.id.clone()) });
             }
@@ -1087,15 +1094,26 @@ impl App {
             // Les champs de l'étape choisie : nom, paramètres, déplacer, tourner,
             // échelle
             let (dp, pale) = (cx.dp, cx.couleurs().pale);
-            let x0 = b.x + (g.niveau as f32 + 1.0) * 18.0 * dp;
-            let xl = x0 + 74.0 * dp;
+            // Retrait fixe, quel que soit le niveau de l'étape : les cases gardent
+            // leur largeur au fond de l'arbre. Si trois cases ne tiennent pas à
+            // côté du libellé, le libellé passe au-dessus.
+            let x0 = b.x + 8.0 * dp;
             let h = (cx.commande() * 0.8).round();
             let ecart = 6.0 * dp;
+            let larg = |xl: f32, k: f32| (b.x + b.w - xl - ecart * (k - 1.0)) / k;
+            let dessus = larg(x0 + 70.0 * dp, 3.0) < 64.0 * dp;
             for (n, (libelle, champs)) in lignes_champs(et).into_iter().enumerate() {
-                let y = b.y + 3.0 * dp;
-                cx.text_at(x0, y + h / 2.0, &libelle, 13.5, pale);
                 let k = champs.len() as f32;
-                let w = ((b.x + b.w - xl - ecart * (k - 1.0)) / k).max(30.0 * dp);
+                let xl = if dessus && k > 1.0 { x0 } else { x0 + 70.0 * dp };
+                if dessus && k > 1.0 {
+                    cx.text_at(x0, b.y + 10.0 * dp, &libelle, 13.5, pale);
+                    b.y += 20.0 * dp;
+                }
+                let y = b.y + 3.0 * dp;
+                if !(dessus && k > 1.0) {
+                    cx.text_at(x0, y + h / 2.0, &libelle, 13.5, pale);
+                }
+                let w = larg(xl, k).max(30.0 * dp);
                 for (j, ch) in champs.into_iter().enumerate() {
                     let cle = sub_id(CHAMPS, (f as usize * 100 + n) * 4 + j);
                     let r = Rect::new(xl + j as f32 * (w + ecart), y, w, h);
@@ -1113,8 +1131,29 @@ impl App {
                 b.y += h + ecart;
             }
             b.y += 8.0 * dp;
+            bloc = Some((y_ligne, b.y));
         }
+        // L'étape choisie vient de changer : faire défiler le moins possible pour
+        // montrer sa ligne et ses champs (le haut d'abord s'ils dépassent la vue).
+        let (id_corps, vue) = (b.id(), b.rect());
+        let mut decale = 0.0;
+        if let (true, Some((y0, y1))) = (amener, bloc) {
+            if y1 > vue.bottom() {
+                decale = (y1 - vue.bottom()).min(y0 - vue.y);
+            } else if y0 < vue.y {
+                decale = y0 - vue.y;
+            }
+        }
+        let vu = (e.uid, e.choisie.clone());
         cx.body_end(b, &mut self.scrolls);
+        if amener && (bloc.is_some() || vu.1.is_none()) {
+            self.vu.insert(f, vu);
+        }
+        if decale != 0.0 {
+            if let Some(x) = self.scrolls.get_mut(&id_corps) {
+                x.0 += decale;
+            }
+        }
         if let Some(c) = choix {
             if let Some(e) = self.verses[vi].edition.as_mut() {
                 e.choisie = c;
