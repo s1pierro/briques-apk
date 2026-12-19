@@ -35,6 +35,7 @@ pub mod reglages;
 pub mod renderer;
 pub mod shell;
 pub mod stock;
+pub mod structure;
 pub mod surface;
 pub mod text;
 pub mod ui;

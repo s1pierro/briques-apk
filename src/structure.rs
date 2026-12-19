@@ -1,0 +1,382 @@
+//! Les changements de structure d'un arbre CSG (le modeleur, 0.12) : combiner une
+//! étape avec une autre, changer d'opération, changer un renvoi, supprimer,
+//! dupliquer, prendre pour racine, nettoyer.
+//!
+//! rBang évalue les étapes dans l'ordre de la liste et n'accepte un renvoi que
+//! vers une étape plus haut : après chaque changement, [`ordonner`] remet chaque
+//! étape après celles qu'elle utilise.
+
+use crate::rbang::{Arbre, Etape};
+use std::collections::{HashMap, HashSet};
+
+/// Les opérations booléennes.
+pub const BOOLEENS: [&str; 3] = ["union", "subtract", "intersect"];
+
+/// Les primitives, dans l'ordre de l'interface.
+pub const PRIMITIVES: [&str; 5] = ["cube", "cylinder", "cone", "sphere", "roundedBox"];
+
+/// Le nom que le Modeler de rBang donne à une étape neuve.
+pub fn libelle(genre: &str) -> &'static str {
+    match genre {
+        "cube" => "Cube",
+        "sphere" => "Sphère",
+        "cylinder" => "Cylindre",
+        "cone" => "Cône",
+        "roundedBox" => "Cube arrondi",
+        "union" => "Union",
+        "subtract" => "Soustraire",
+        "intersect" => "Intersection",
+        "repeat" => "Répétition",
+        _ => "Étape",
+    }
+}
+
+/// Les paramètres d'une étape neuve, ceux du Modeler de rBang.
+fn defauts(genre: &str) -> Vec<(String, f64)> {
+    let l: &[(&str, f64)] = match genre {
+        "cube" => &[("x", 2.0), ("y", 2.0), ("z", 2.0)],
+        "sphere" => &[("r", 1.0), ("segs", 24.0)],
+        "cylinder" => &[("r", 0.5), ("h", 2.0), ("segs", 24.0)],
+        "cone" => &[("r", 0.8), ("h", 2.0), ("segs", 24.0)],
+        "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.3), ("segs", 8.0)],
+        "repeat" => &[("n", 3.0), ("dx", 2.0), ("dy", 0.0), ("dz", 0.0)],
+        _ => &[],
+    };
+    l.iter().map(|(k, v)| (k.to_string(), *v)).collect()
+}
+
+/// Un id neuf, à la façon de rBang : « step- » et 7 caractères en base 36.
+pub fn nouvel_id(a: &Arbre, graine: &mut u64) -> String {
+    loop {
+        // xorshift : assez pour des ids qui ne se répètent pas dans un arbre
+        let mut x = *graine | 1;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *graine = x;
+        let mut s = String::from("step-");
+        let mut y = x;
+        for _ in 0..7 {
+            s.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(y % 36) as usize] as char);
+            y /= 36;
+        }
+        if a.etape(&s).is_none() {
+            return s;
+        }
+    }
+}
+
+fn neuve(id: String, genre: &str) -> Etape {
+    Etape {
+        id,
+        genre: genre.into(),
+        nom: libelle(genre).into(),
+        nombres: defauts(genre),
+        renvois: Vec::new(),
+        translation: [0.0; 3],
+        rotation: [0.0; 3],
+        echelle: [1.0; 3],
+        visible: true,
+    }
+}
+
+fn position(a: &Arbre, id: &str) -> Result<usize, String> {
+    a.etapes.iter().position(|e| e.id == id).ok_or_else(|| format!("étape {id} introuvable"))
+}
+
+/// Les étapes que `id` utilise, elle comprise.
+pub fn descendants(a: &Arbre, id: &str) -> HashSet<String> {
+    let mut vu = HashSet::new();
+    let mut pile = vec![id.to_string()];
+    while let Some(x) = pile.pop() {
+        if !vu.insert(x.clone()) {
+            continue;
+        }
+        if let Some(e) = a.etape(&x) {
+            pile.extend(e.renvois.iter().map(|(_, r)| r.clone()));
+        }
+    }
+    vu
+}
+
+/// Les étapes qui utilisent `id`, de près ou de loin, elle comprise : un renvoi
+/// de `id` vers l'une d'elles ferait une boucle.
+pub fn ascendants(a: &Arbre, id: &str) -> HashSet<String> {
+    a.etapes.iter().filter(|e| descendants(a, &e.id).contains(id)).map(|e| e.id.clone()).collect()
+}
+
+/// Les étapes que la racine atteint.
+pub fn dans_l_arbre(a: &Arbre) -> HashSet<String> {
+    if a.etape(&a.racine).is_some() { descendants(a, &a.racine) } else { HashSet::new() }
+}
+
+/// Fait renvoyer vers `nouveau` tout ce qui renvoyait vers `ancien` (la racine
+/// comprise), sauf l'étape `sauf`.
+fn rediriger(a: &mut Arbre, ancien: &str, nouveau: &str, sauf: &str) {
+    for e in a.etapes.iter_mut().filter(|e| e.id != sauf) {
+        for (_, r) in e.renvois.iter_mut().filter(|(_, r)| r == ancien) {
+            *r = nouveau.into();
+        }
+    }
+    if a.racine == ancien {
+        a.racine = nouveau.into();
+    }
+}
+
+/// Remet chaque étape après celles qu'elle utilise, en bougeant le moins possible :
+/// un parcours en profondeur dans l'ordre actuel de la liste.
+pub fn ordonner(a: &mut Arbre) {
+    let index: HashMap<String, usize> = a.etapes.iter().enumerate().map(|(i, e)| (e.id.clone(), i)).collect();
+    fn visite(a: &Arbre, i: usize, index: &HashMap<String, usize>, etat: &mut [u8], ordre: &mut Vec<usize>) {
+        if etat[i] != 0 {
+            return; // déjà rangée, ou en cours (boucle : laissée à sa place)
+        }
+        etat[i] = 1;
+        for (_, r) in &a.etapes[i].renvois {
+            if let Some(&j) = index.get(r) {
+                visite(a, j, index, etat, ordre);
+            }
+        }
+        etat[i] = 2;
+        ordre.push(i);
+    }
+    let mut etat = vec![0u8; a.etapes.len()];
+    let mut ordre = Vec::with_capacity(a.etapes.len());
+    for i in 0..a.etapes.len() {
+        visite(a, i, &index, &mut etat, &mut ordre);
+    }
+    let mut vieilles: Vec<Option<Etape>> = a.etapes.drain(..).map(Some).collect();
+    a.etapes = ordre.into_iter().filter_map(|i| vieilles[i].take()).collect();
+}
+
+/// L'autre opérande d'une combinaison.
+pub enum Autre {
+    /// Une primitive neuve de ce genre.
+    Primitive(String),
+    /// Une étape existante.
+    Etape(String),
+}
+
+/// Enveloppe l'étape `id` dans une opération neuve `op` (union, subtract,
+/// intersect : `id` en a, l'autre en b ; repeat : `id` en src). Ce qui renvoyait
+/// vers `id` renvoie vers l'opération. Renvoie l'étape à choisir ensuite : la
+/// primitive neuve, sinon l'opération.
+pub fn combiner(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, graine: &mut u64) -> Result<String, String> {
+    position(a, id)?;
+    let oid = nouvel_id(a, graine);
+    let mut o = neuve(oid.clone(), op);
+    let mut choisir = oid.clone();
+    if op == "repeat" {
+        o.renvois.push(("src".into(), id.into()));
+    } else if BOOLEENS.contains(&op) {
+        o.renvois.push(("a".into(), id.into()));
+        match autre {
+            Some(Autre::Primitive(g)) => {
+                if !PRIMITIVES.contains(&g.as_str()) {
+                    return Err(format!("primitive inconnue : {g}"));
+                }
+                let pid = nouvel_id(a, graine);
+                a.etapes.push(neuve(pid.clone(), &g));
+                o.renvois.push(("b".into(), pid.clone()));
+                choisir = pid;
+            }
+            Some(Autre::Etape(b)) => {
+                position(a, &b)?;
+                if ascendants(a, id).contains(&b) {
+                    return Err("cette étape utilise déjà l'étape choisie : le renvoi ferait une boucle".into());
+                }
+                o.renvois.push(("b".into(), b));
+            }
+            None => return Err("il manque l'autre opérande".into()),
+        }
+    } else {
+        return Err(format!("opération inconnue : {op}"));
+    }
+    a.etapes.push(o);
+    rediriger(a, id, &oid, &oid);
+    ordonner(a);
+    Ok(choisir)
+}
+
+/// Change l'opération d'une étape booléenne.
+pub fn changer_operation(a: &mut Arbre, id: &str, op: &str) -> Result<(), String> {
+    let i = position(a, id)?;
+    let e = &mut a.etapes[i];
+    if !BOOLEENS.contains(&e.genre.as_str()) || !BOOLEENS.contains(&op) {
+        return Err("seules union, soustraction et intersection s'échangent".into());
+    }
+    if e.nom == libelle(&e.genre) {
+        e.nom = libelle(op).into();
+    }
+    e.genre = op.into();
+    Ok(())
+}
+
+/// Échange a et b d'une étape booléenne.
+pub fn echanger(a: &mut Arbre, id: &str) -> Result<(), String> {
+    let i = position(a, id)?;
+    let e = &mut a.etapes[i];
+    if !BOOLEENS.contains(&e.genre.as_str()) {
+        return Err("seule une opération booléenne a un a et un b".into());
+    }
+    for (k, _) in e.renvois.iter_mut() {
+        *k = match k.as_str() {
+            "a" => "b".into(),
+            "b" => "a".into(),
+            _ => k.clone(),
+        };
+    }
+    e.renvois.sort_by(|x, y| x.0.cmp(&y.0));
+    Ok(())
+}
+
+/// Les étapes vers lesquelles `id` peut renvoyer sans faire de boucle.
+pub fn cibles_possibles(a: &Arbre, id: &str) -> HashSet<String> {
+    let interdites = ascendants(a, id);
+    a.etapes.iter().filter(|e| !interdites.contains(&e.id)).map(|e| e.id.clone()).collect()
+}
+
+/// Fait renvoyer le paramètre `cle` de `id` vers `cible`.
+pub fn changer_renvoi(a: &mut Arbre, id: &str, cle: &str, cible: &str) -> Result<(), String> {
+    position(a, cible)?;
+    if !cibles_possibles(a, id).contains(cible) {
+        return Err("cette étape utilise l'étape choisie : le renvoi ferait une boucle".into());
+    }
+    let i = position(a, id)?;
+    let e = &mut a.etapes[i];
+    match e.renvois.iter_mut().find(|(k, _)| k == cle) {
+        Some((_, r)) => *r = cible.into(),
+        None if (e.genre == "repeat" && cle == "src") || (BOOLEENS.contains(&e.genre.as_str()) && (cle == "a" || cle == "b")) => {
+            e.renvois.push((cle.into(), cible.into()));
+            e.renvois.sort_by(|x, y| x.0.cmp(&y.0));
+        }
+        None => return Err(format!("{} n'a pas de renvoi {cle}", e.id)),
+    }
+    ordonner(a);
+    Ok(())
+}
+
+/// Ce que [`supprimer`] enlèverait : l'étape, les parents repliés qui disparaissent
+/// et les sous-étapes que plus rien n'utilise. Sans rien changer.
+pub fn a_supprimer(a: &Arbre, id: &str) -> Result<Vec<String>, String> {
+    let mut b = a.clone();
+    supprimer(&mut b, id)?;
+    Ok(a.etapes.iter().filter(|e| b.etape(&e.id).is_none()).map(|e| e.id.clone()).collect())
+}
+
+/// Supprime l'étape `id` en repliant ses parents : une union ou une intersection
+/// qui perd un opérande, ou une soustraction qui perd ce qu'elle retire, est
+/// remplacée par l'opérande qui reste ; une soustraction qui perd sa base, ou une
+/// répétition qui perd son motif, disparaît à son tour. Un parent déplacé, tourné
+/// ou mis à l'échelle n'est pas remplacé (on perdrait sa transformation) : il
+/// devient une union d'un seul opérande. Les sous-étapes que plus rien n'utilise
+/// disparaissent aussi ; celles qui étaient déjà hors de l'arbre restent.
+/// Renvoie l'étape à choisir ensuite.
+pub fn supprimer(a: &mut Arbre, id: &str) -> Result<Option<String>, String> {
+    position(a, id)?;
+    if a.racine == id {
+        return Err("la racine ne se supprime pas : prends d'abord une autre étape pour racine".into());
+    }
+    let utilisees: HashSet<String> = a.etapes.iter().flat_map(|e| e.renvois.iter().map(|(_, r)| r.clone())).collect();
+    let mut enlever: Vec<String> = Vec::new();
+    let mut choisir = None;
+    let mut file = vec![id.to_string()];
+    while let Some(x) = file.pop() {
+        if enlever.contains(&x) {
+            continue;
+        }
+        enlever.push(x.clone());
+        let parents: Vec<usize> = (0..a.etapes.len()).filter(|&i| !enlever.contains(&a.etapes[i].id) && a.etapes[i].renvois.iter().any(|(_, r)| *r == x)).collect();
+        for p in parents {
+            let pe = &a.etapes[p];
+            let perdu_base = (pe.genre == "subtract" && pe.renvois.iter().any(|(k, r)| k == "a" && *r == x)) || pe.genre == "repeat";
+            let reste: Option<String> = pe.renvois.iter().find(|(_, r)| *r != x).map(|(_, r)| r.clone()).filter(|r| a.etape(r).is_some());
+            match (perdu_base, reste) {
+                (false, Some(r)) => {
+                    let pid = pe.id.clone();
+                    let transformee = pe.translation != [0.0; 3] || pe.rotation != [0.0; 3] || pe.echelle != [1.0; 3];
+                    if transformee {
+                        let pe = &mut a.etapes[p];
+                        pe.genre = "union".into();
+                        pe.renvois = vec![("a".into(), r)];
+                        choisir.get_or_insert(pid);
+                    } else {
+                        rediriger(a, &pid, &r, &pid);
+                        enlever.push(pid);
+                        choisir.get_or_insert(r);
+                    }
+                }
+                _ => {
+                    if a.racine == pe.id {
+                        return Err("supprimer cette étape viderait la racine".into());
+                    }
+                    file.push(pe.id.clone());
+                }
+            }
+        }
+    }
+    a.etapes.retain(|e| !enlever.contains(&e.id));
+    // Les sous-étapes que plus rien n'utilise, et qui étaient utilisées avant
+    let racine = a.racine.clone();
+    loop {
+        let encore: HashSet<String> = a.etapes.iter().flat_map(|e| e.renvois.iter().map(|(_, r)| r.clone())).collect();
+        let n = a.etapes.len();
+        a.etapes.retain(|e| e.id == racine || encore.contains(&e.id) || !utilisees.contains(&e.id));
+        if a.etapes.len() == n {
+            break;
+        }
+    }
+    ordonner(a);
+    Ok(choisir.filter(|c| a.etape(c).is_some()))
+}
+
+/// Duplique l'étape `id` et ses sous-étapes (ids neufs ; une sous-étape partagée
+/// n'est copiée qu'une fois) et réunit la copie à l'original par une union neuve.
+/// Renvoie la copie, à choisir ensuite.
+pub fn dupliquer(a: &mut Arbre, id: &str, graine: &mut u64) -> Result<String, String> {
+    position(a, id)?;
+    let sous = descendants(a, id);
+    let mut ids: HashMap<String, String> = HashMap::new();
+    for e in a.etapes.iter().filter(|e| sous.contains(&e.id)) {
+        let n = nouvel_id(a, graine);
+        ids.insert(e.id.clone(), n);
+    }
+    let copies: Vec<Etape> = a
+        .etapes
+        .iter()
+        .filter(|e| sous.contains(&e.id))
+        .map(|e| {
+            let mut c = e.clone();
+            c.id = ids[&e.id].clone();
+            for (_, r) in c.renvois.iter_mut() {
+                if let Some(n) = ids.get(r) {
+                    *r = n.clone();
+                }
+            }
+            if e.id == id {
+                c.nom = format!("{} (copie)", if e.nom.is_empty() { &e.id } else { &e.nom });
+                c.visible = true;
+            }
+            c
+        })
+        .collect();
+    a.etapes.extend(copies);
+    let copie = ids[id].clone();
+    combiner(a, id, "union", Some(Autre::Etape(copie.clone())), graine)?;
+    Ok(copie)
+}
+
+/// Prend `id` pour racine.
+pub fn prendre_racine(a: &mut Arbre, id: &str) -> Result<(), String> {
+    position(a, id)?;
+    a.racine = id.into();
+    Ok(())
+}
+
+/// Retire les étapes que la racine n'atteint pas ; renvoie leur nombre.
+pub fn nettoyer(a: &mut Arbre) -> usize {
+    let garder = dans_l_arbre(a);
+    let n = a.etapes.len();
+    a.etapes.retain(|e| garder.contains(&e.id));
+    n - a.etapes.len()
+}

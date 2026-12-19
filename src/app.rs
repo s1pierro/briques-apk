@@ -22,6 +22,7 @@ use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
 use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Source};
 use crate::stock::{self, Stock};
+use crate::structure::{self, Autre};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
@@ -41,7 +42,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
@@ -81,6 +82,7 @@ const ETAPES: Id = id("etapes");
 const LIGNES_ETAPES: Id = id("lignes-etapes");
 const CHAMPS: Id = id("champs-etape");
 const ACTIONS: Id = id("actions-modeleur");
+const STRUCT: Id = id("structure-etape");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -272,6 +274,35 @@ enum Champ {
     Nombre(String),
     /// (0 : déplacer, 1 : tourner, 2 : échelle ; l'axe).
     Vecteur(usize, usize),
+}
+
+/// Le menu ouvert de la rubrique Structure de l'étape choisie.
+#[derive(Clone, PartialEq)]
+enum Menu {
+    /// Choisir l'opération qui enveloppe l'étape.
+    Combiner,
+    /// L'opération est choisie (son genre) : choisir l'autre opérande.
+    Operande(String),
+    /// L'autre opérande sera une étape existante.
+    Existante(String),
+    /// Changer ce renvoi (a, b, src).
+    Renvoi(String),
+    /// Confirmer la suppression.
+    Supprimer,
+}
+
+/// Un geste de la rubrique Structure, appliqué après le dessin.
+enum Geste {
+    Menu(Option<Menu>),
+    Combiner(String, Autre),
+    Repeter,
+    Operation(String),
+    Echanger,
+    Renvoi(String, String),
+    Supprimer,
+    Dupliquer,
+    Racine,
+    Nettoyer,
 }
 
 /// Le champ du modeleur qui a le focus, et le texte en cours de saisie.
@@ -723,6 +754,10 @@ pub struct App {
     /// Par cellule Étapes : la copie et l'étape choisie au dernier dessin ; quand
     /// elles changent, la liste défile pour montrer l'étape et ses champs.
     vu: HashMap<CelluleId, (u64, Option<String>)>,
+    /// Le menu de structure ouvert : la cellule, l'étape, le menu.
+    structure: Option<(CelluleId, String, Menu)>,
+    /// Pour les ids des étapes neuves.
+    graine: u64,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -772,6 +807,8 @@ impl App {
             abandon: None,
             avis_modeleur: None,
             vu: HashMap::new(),
+            structure: None,
+            graine: maintenant_ms(),
             calcul: None,
             acces: false,
             racine: None,
@@ -890,6 +927,54 @@ impl App {
             self.abandon = None;
         }
         Ok(())
+    }
+
+    /// Change la structure de l'arbre de la copie de travail du verse `vi` ; `f`
+    /// renvoie l'étape à choisir ensuite.
+    fn structurer(&mut self, vi: usize, f: impl FnOnce(&mut Arbre, &mut u64) -> Result<Option<String>, String>) -> Result<(), String> {
+        if !self.valider_saisie() {
+            return Err("valeur refusée dans le champ en cours".into());
+        }
+        self.clavier.fermer();
+        let mut graine = self.graine;
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
+        let mut b = a.clone();
+        let choisir = f(&mut b, &mut graine)?;
+        self.graine = graine;
+        e.choisie = choisir.filter(|c| b.etape(c).is_some());
+        if b != *a {
+            *a = b;
+            e.revision += 1;
+            self.abandon = None;
+        }
+        self.structure = None;
+        self.avis_modeleur = None;
+        Ok(())
+    }
+
+    /// Applique un geste de structure à l'étape `id` du verse `vi`, montré par la
+    /// cellule `f`.
+    fn geste(&mut self, f: CelluleId, vi: usize, id: String, g: Geste) -> Result<(), String> {
+        let garder = Some(id.clone());
+        match g {
+            Geste::Menu(m) => {
+                self.structure = m.map(|m| (f, id, m));
+                Ok(())
+            }
+            Geste::Combiner(op, autre) => self.structurer(vi, |a, s| structure::combiner(a, &id, &op, Some(autre), s).map(Some)),
+            Geste::Repeter => self.structurer(vi, |a, s| structure::combiner(a, &id, "repeat", None, s).map(Some)),
+            Geste::Operation(op) => self.structurer(vi, |a, _| structure::changer_operation(a, &id, &op).map(|_| garder)),
+            Geste::Echanger => self.structurer(vi, |a, _| structure::echanger(a, &id).map(|_| garder)),
+            Geste::Renvoi(cle, cible) => self.structurer(vi, |a, _| structure::changer_renvoi(a, &id, &cle, &cible).map(|_| garder)),
+            Geste::Supprimer => self.structurer(vi, |a, _| structure::supprimer(a, &id)),
+            Geste::Dupliquer => self.structurer(vi, |a, s| structure::dupliquer(a, &id, s).map(Some)),
+            Geste::Racine => self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| garder)),
+            Geste::Nettoyer => self.structurer(vi, |a, _| {
+                structure::nettoyer(a);
+                Ok(garder)
+            }),
+        }
     }
 
     /// Applique la saisie en cours ; faux (et la saisie reste, en rouge) si la valeur
@@ -1017,12 +1102,16 @@ impl App {
         let mut choix = None;
         let mut hors = false;
         let amener = self.vu.get(&f) != Some(&(e.uid, e.choisie.clone()));
+        let mut geste: Option<Geste> = None;
         let mut bloc: Option<(f32, f32)> = None;
         for (rang, g) in rangees(a).into_iter().enumerate() {
             let et = &a.etapes[g.i];
             if g.hors && !hors {
                 hors = true;
                 cx.section(&mut b, "HORS DE L'ARBRE");
+                if cx.liens(&mut b, sub_id(STRUCT, f as usize * 16 + 6), &["Retirer les étapes hors de l'arbre"]).is_some() {
+                    geste = Some(Geste::Nettoyer);
+                }
             }
             let est = e.choisie.as_deref() == Some(et.id.as_str());
             let info = infos.get(et.id.as_str());
@@ -1132,6 +1221,103 @@ impl App {
             }
             b.y += 8.0 * dp;
             bloc = Some((y_ligne, b.y));
+            // La rubrique Structure de l'étape choisie
+            let menu = self.structure.as_ref().filter(|(c, i, _)| *c == f && *i == et.id).map(|x| x.2.clone());
+            let nom = if et.nom.is_empty() { et.id.clone() } else { et.nom.clone() };
+            let booleen = structure::BOOLEENS.contains(&et.genre.as_str());
+            let sid = |k: usize| sub_id(STRUCT, f as usize * 16 + k);
+            match &menu {
+                None => {
+                    let mut l = vec!["Combiner", "Dupliquer"];
+                    if a.racine != et.id {
+                        l.extend(["Supprimer", "Prendre pour racine"]);
+                    }
+                    match cx.liens(&mut b, sid(0), &l).map(|i| l[i]) {
+                        Some("Combiner") => geste = Some(Geste::Menu(Some(Menu::Combiner))),
+                        Some("Dupliquer") => geste = Some(Geste::Dupliquer),
+                        Some("Supprimer") => geste = Some(Geste::Menu(Some(Menu::Supprimer))),
+                        Some(_) => geste = Some(Geste::Racine),
+                        None => {}
+                    }
+                    let mut l2: Vec<(String, Geste)> = Vec::new();
+                    if booleen {
+                        for op in structure::BOOLEENS.iter().filter(|op| **op != et.genre) {
+                            l2.push((format!("En {}", genre_fr(op)), Geste::Operation(op.to_string())));
+                        }
+                        l2.push(("Échanger a et b".into(), Geste::Echanger));
+                    }
+                    let cles: &[&str] = if booleen { &["a", "b"] } else if et.genre == "repeat" { &["src"] } else { &[] };
+                    for k in cles {
+                        l2.push((format!("Changer {k}"), Geste::Menu(Some(Menu::Renvoi(k.to_string())))));
+                    }
+                    if !l2.is_empty() {
+                        let r: Vec<&str> = l2.iter().map(|x| x.0.as_str()).collect();
+                        if let Some(i) = cx.liens(&mut b, sid(1), &r) {
+                            geste = Some(l2.swap_remove(i).1);
+                        }
+                    }
+                }
+                Some(Menu::Combiner) => {
+                    cx.note(&mut b, &format!("Envelopper « {nom} » dans :"));
+                    match cx.liens(&mut b, sid(2), &["Union", "Soustraction", "Intersection", "Répétition", "Fermer"]) {
+                        Some(i) if i < 3 => geste = Some(Geste::Menu(Some(Menu::Operande(structure::BOOLEENS[i].into())))),
+                        Some(3) => geste = Some(Geste::Repeter),
+                        Some(_) => geste = Some(Geste::Menu(None)),
+                        None => {}
+                    }
+                }
+                Some(Menu::Operande(op)) => {
+                    cx.note(&mut b, &format!("{} : « {nom} » en a, et en b :", genre_fr(op)));
+                    let mut l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
+                    l.extend(["Une étape existante", "Fermer"]);
+                    let n = structure::PRIMITIVES.len();
+                    match cx.liens(&mut b, sid(3), &l) {
+                        Some(i) if i < n => geste = Some(Geste::Combiner(op.clone(), Autre::Primitive(structure::PRIMITIVES[i].into()))),
+                        Some(i) if i == n => geste = Some(Geste::Menu(Some(Menu::Existante(op.clone())))),
+                        Some(_) => geste = Some(Geste::Menu(None)),
+                        None => {}
+                    }
+                }
+                Some(Menu::Existante(op)) | Some(Menu::Renvoi(op)) => {
+                    let renvoi = matches!(menu, Some(Menu::Renvoi(_)));
+                    let possibles = structure::cibles_possibles(a, &et.id);
+                    cx.note(&mut b, &if renvoi { format!("{op} de « {nom} » renvoie vers :") } else { format!("{} : « {nom} » en a, et en b l'étape :", genre_fr(op)) });
+                    let cibles: Vec<(String, String)> = rangees(a)
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, g)| !g.deja && possibles.contains(&a.etapes[g.i].id))
+                        .map(|(n, g)| (format!("{}.\u{a0}{}", n + 1, nom_etape(a, &a.etapes[g.i].id)), a.etapes[g.i].id.clone()))
+                        .collect();
+                    let mut l: Vec<&str> = cibles.iter().map(|x| x.0.as_str()).collect();
+                    l.push("Fermer");
+                    if let Some(i) = cx.liens(&mut b, sid(4), &l) {
+                        geste = Some(match cibles.get(i) {
+                            None => Geste::Menu(None),
+                            Some((_, c)) if renvoi => Geste::Renvoi(op.clone(), c.clone()),
+                            Some((_, c)) => Geste::Combiner(op.clone(), Autre::Etape(c.clone())),
+                        });
+                    }
+                }
+                Some(Menu::Supprimer) => match structure::a_supprimer(a, &et.id) {
+                    Ok(l) => {
+                        let noms: Vec<String> = l.iter().map(|x| nom_etape(a, x)).collect();
+                        let combien = if l.len() == 1 { "1 étape".to_string() } else { format!("{} étapes", l.len()) };
+                        cx.note(&mut b, &format!("Supprimer enlève {combien} : {}.", noms.join(", ")));
+                        match cx.liens(&mut b, sid(5), &["Confirmer la suppression", "Fermer"]) {
+                            Some(0) => geste = Some(Geste::Supprimer),
+                            Some(_) => geste = Some(Geste::Menu(None)),
+                            None => {}
+                        }
+                    }
+                    Err(x) => {
+                        cx.note(&mut b, &x);
+                        if cx.liens(&mut b, sid(5), &["Fermer"]).is_some() {
+                            geste = Some(Geste::Menu(None));
+                        }
+                    }
+                },
+            }
+            b.y += 8.0 * dp;
         }
         // L'étape choisie vient de changer : faire défiler le moins possible pour
         // montrer sa ligne et ses champs (le haut d'abord s'ils dépassent la vue).
@@ -1157,6 +1343,13 @@ impl App {
         if let Some(c) = choix {
             if let Some(e) = self.verses[vi].edition.as_mut() {
                 e.choisie = c;
+            }
+            self.structure = None;
+        }
+        if let Some(g) = geste {
+            let id = self.verses[vi].edition.as_ref().and_then(|e| e.choisie.clone()).unwrap_or_default();
+            if let Err(x) = self.geste(f, vi, id, g) {
+                self.avis_modeleur = Some(x);
             }
         }
         // Un autre champ prend le focus : le précédent est validé d'abord
@@ -2258,6 +2451,62 @@ impl App {
                 }
                 let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
                 Ok(format!("{etape} : {quoi} modifié ({} modifications)", e.revision))
+            })(),
+            "combiner" | "operation" | "echanger" | "renvoi" | "supprimer" | "dupliquer" | "racine" | "nettoyer" => (|| {
+                let f = self.active;
+                let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+                let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
+                let id = e.choisie.clone().unwrap_or_default();
+                if id.is_empty() && m[0] != "nettoyer" {
+                    return Err("aucune étape choisie".to_string());
+                }
+                let op = |x: &str| -> Result<String, String> {
+                    Ok(match x {
+                        "union" => "union",
+                        "soustraction" => "subtract",
+                        "intersection" => "intersect",
+                        "repetition" => "repeat",
+                        _ => return Err(format!("opération inconnue : {x}")),
+                    }
+                    .into())
+                };
+                let numero = |x: &str| -> Result<String, String> {
+                    let n: usize = x.parse().map_err(|_| format!("numéro d'étape attendu : {x}"))?;
+                    rangees(a).get(n.wrapping_sub(1)).map(|g| a.etapes[g.i].id.clone()).ok_or(format!("pas d'étape {n}"))
+                };
+                let g = match m[0].as_str() {
+                    "combiner" => {
+                        let o = op(m.get(1).ok_or("combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n]")?)?;
+                        if o == "repeat" {
+                            Geste::Repeter
+                        } else {
+                            let x = m.get(2).ok_or("l'autre opérande : cube, cylindre, cone, sphere, boite ou un numéro d'étape")?;
+                            let autre = match x.as_str() {
+                                "cube" => Autre::Primitive("cube".into()),
+                                "cylindre" => Autre::Primitive("cylinder".into()),
+                                "cone" => Autre::Primitive("cone".into()),
+                                "sphere" => Autre::Primitive("sphere".into()),
+                                "boite" => Autre::Primitive("roundedBox".into()),
+                                n => Autre::Etape(numero(n)?),
+                            };
+                            Geste::Combiner(o, autre)
+                        }
+                    }
+                    "operation" => Geste::Operation(op(m.get(1).ok_or("operation <union|soustraction|intersection>")?)?),
+                    "echanger" => Geste::Echanger,
+                    "renvoi" => Geste::Renvoi(m.get(1).ok_or("renvoi <a|b|src> <n>")?.clone(), numero(m.get(2).ok_or("renvoi <a|b|src> <n>")?)?),
+                    "supprimer" => Geste::Supprimer,
+                    "dupliquer" => Geste::Dupliquer,
+                    "racine" => Geste::Racine,
+                    _ => Geste::Nettoyer,
+                };
+                self.geste(f, vi, id, g)?;
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
+                let hors = a.etapes.len() - structure::dans_l_arbre(a).len();
+                let choisie = e.choisie.as_ref().map_or("aucune".to_string(), |c| format!("{} {}", c, nom_etape(a, c)));
+                Ok(format!("{} étapes ({hors} hors de l'arbre), racine {}, étape choisie {choisie}, révision {}", a.etapes.len(), a.racine, e.revision))
             })(),
             "enregistrer" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
