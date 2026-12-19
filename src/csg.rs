@@ -398,6 +398,9 @@ pub struct Maillage {
     pub triangles: usize,
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// Le point du repère de la brique (l'origine CSG) qui a été mis au centre :
+    /// cette origine est en `-decalage` dans le maillage.
+    pub decalage: [f32; 3],
 }
 
 /// Les triangles du volume, à facettes, teints de `couleur`, recentrés sur
@@ -410,7 +413,7 @@ pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
 /// entière, pour une étape du modeleur montrée à sa place) au lieu du sien.
 pub fn maillage_centre(v: &Volume, couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
     let (ps, tris) = booleens::triangles(v);
-    let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3] };
+    let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3] };
     for t in &tris {
         let [a, b, c] = t.map(|i| ps[i]);
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
@@ -446,6 +449,7 @@ pub fn maillage_centre(v: &Volume, couleur: [f32; 3], centre: Option<[f32; 3]>) 
         m.min[i] -= c[i];
         m.max[i] -= c[i];
     }
+    m.decalage = c;
     m
 }
 

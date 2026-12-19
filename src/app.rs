@@ -42,7 +42,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
@@ -86,6 +86,8 @@ const STRUCT: Id = id("structure-etape");
 const NOM_BRIQUE: Id = id("nom-brique");
 const COULEURS_BRIQUE: Id = id("pastilles-brique");
 const GESTES_CATALOGUE: Id = id("gestes-catalogue");
+const REPERE: Id = id("repere-orientation");
+const CHAMPS_AXES: Id = id("champs-axes");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -276,6 +278,8 @@ enum Champ {
     Nom,
     /// Le nom de la brique elle-même (en tête du mode Étapes).
     NomBrique,
+    /// Un réglage des axes du Modeleur (0 : longueur, 1 : pas, 2 : taille).
+    Axes(usize),
     Nombre(String),
     /// (0 : déplacer, 1 : tourner, 2 : échelle ; l'axe).
     Vecteur(usize, usize),
@@ -349,7 +353,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique => String::new(),
+        Champ::NomBrique | Champ::Axes(_) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -389,10 +393,42 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) => {}
     }
     Ok(())
 }
+
+/// Les réglages des axes du Modeleur par défaut : longueur, pas, taille.
+const GIZMO: [f64; 3] = [3.0, 0.5, 0.08];
+
+/// Refuse des réglages d'axes absurdes ou trop lourds à dessiner.
+fn gizmo_valide(g: [f64; 3]) -> Result<(), String> {
+    let [l, p, t] = g;
+    if !(0.1..=100.0).contains(&l) {
+        return Err("longueur des axes : de 0,1 à 100".into());
+    }
+    if !(0.01..=100.0).contains(&p) || l / p > 400.0 {
+        return Err("pas des graduations : au moins 0,01, et pas plus de 400 graduations par axe".into());
+    }
+    if !(0.0..=1.0).contains(&t) {
+        return Err("taille des graduations : de 0 à 1 (rapport au pas)".into());
+    }
+    Ok(())
+}
+
+/// La vue d'une caméra dans un rectangle : la matrice de vue, la matrice
+/// complète (projection × vue), et la place de l'œil.
+fn vue(c: &Camera, r: Rect) -> (Mat4, Mat4, [f32; 3]) {
+    let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
+    let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
+    let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
+    // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
+    let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
+    (view, math::mul(&proj, &view), eye)
+}
+
+/// Les couleurs des axes X, Y, Z (celles de rBang).
+const COULEURS_AXES: [Color; 3] = [[0xDD, 0x33, 0x33, 255], [0x33, 0xBB, 0x44, 255], [0x33, 0x77, 0xDD, 255]];
 
 /// Une clé de rendu du modeleur en (copie, révision, suite : « /étape » ou vide).
 fn cle_edition(k: &str) -> Option<(u64, u32, &str)> {
@@ -594,6 +630,9 @@ struct Cellule {
     cadree: Option<String>,
     /// L'éclairage, choisi par l'interrupteur de la cellule.
     eclairage: Eclairage,
+    /// En mode Modeleur : les axes tracés à l'origine CSG (le repère
+    /// d'orientation du coin les montre ou les cache).
+    axes: bool,
 }
 
 /// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
@@ -802,6 +841,9 @@ pub struct App {
     jeter: Option<String>,
     /// Le résultat du dernier geste du Catalogue (création, corbeille).
     avis_catalogue: Option<String>,
+    /// Les axes du Modeleur : longueur, pas des graduations, taille des
+    /// graduations (rapport au pas), comme « axes », « grad », « ratio » de rBang.
+    gizmo: [f64; 3],
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -840,7 +882,7 @@ impl App {
             onglet_catalogue: 0,
             surface: Surface::new(0),
             verses: vec![Verse::vide("Verse 1".into())],
-            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard })]),
+            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true })]),
             active: 1,
             rendus: HashMap::new(),
             detail: None,
@@ -855,6 +897,7 @@ impl App {
             graine: maintenant_ms(),
             jeter: None,
             avis_catalogue: None,
+            gizmo: GIZMO,
             calcul: None,
             acces: false,
             racine: None,
@@ -964,6 +1007,14 @@ impl App {
     /// Modifie un champ de l'étape `etape` de la copie de travail du verse `vi` ; une
     /// révision de plus si la valeur change.
     fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        if let Champ::Axes(j) = champ {
+            let x: f64 = texte.trim().replace(',', ".").parse().map_err(|_| format!("« {} » n'est pas un nombre", texte.trim()))?;
+            let mut g = self.gizmo;
+            g[*j] = x;
+            gizmo_valide(g)?;
+            self.gizmo = g;
+            return Ok(());
+        }
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         if *champ == Champ::NomBrique {
             let t = texte.trim();
@@ -985,6 +1036,110 @@ impl App {
             self.abandon = None;
         }
         Ok(())
+    }
+
+    /// Les axes du Modeleur dans la cellule `f` (rectangle `c`) : à l'origine CSG de
+    /// la brique, X, Y, Z gradués (demi-axes négatifs pâles), et dans le coin bas
+    /// gauche un repère d'orientation qui tourne avec la vue ; le toucher montre ou
+    /// cache les axes. Dessinés par-dessus la brique, comme le mode « x-ray » de
+    /// rBang.
+    fn dessiner_axes(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let Some(cel) = self.cellules.get(&f) else { return };
+        let (view, mvp, _) = vue(&cel.cam, c);
+        let (dp, couleurs) = (cx.dp, cx.couleurs());
+        let avec_alpha = |col: Color, a: f32| -> Color { [col[0], col[1], col[2], (col[3] as f32 * a) as u8] };
+        cx.clip(Some(c));
+        let decalage = self
+            .verse_de(f)
+            .and_then(|v| v.edition.as_ref())
+            .and_then(|e| self.rendus.get(&self.cle_prete(e.cle())))
+            .and_then(|r| r.maillage.as_ref())
+            .map(|m| m.decalage);
+        if let (true, Some(d)) = (cel.axes, decalage) {
+            let o = [-d[0], -d[1], -d[2]];
+            let [l, pas, taille] = self.gizmo;
+            // Un point de la scène à l'écran, avec sa profondeur ; rien derrière l'œil
+            let proj = |p: [f32; 3]| -> Option<([f32; 2], f32)> {
+                let x = mvp[0] * p[0] + mvp[4] * p[1] + mvp[8] * p[2] + mvp[12];
+                let y = mvp[1] * p[0] + mvp[5] * p[1] + mvp[9] * p[2] + mvp[13];
+                let w = mvp[3] * p[0] + mvp[7] * p[1] + mvp[11] * p[2] + mvp[15];
+                (w > 0.03).then(|| ([c.x + (x / w + 1.0) / 2.0 * c.w, c.y + (1.0 - y / w) / 2.0 * c.h], w))
+            };
+            // Pixels par unité de la scène à la profondeur 1
+            let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
+            for (k, col) in COULEURS_AXES.iter().enumerate() {
+                let pt = |t: f64| -> [f32; 3] { std::array::from_fn(|i| o[i] + if i == k { t as f32 } else { 0.0 }) };
+                let mut segment = |a: f64, b: f64, epais: f32, coul: Color| {
+                    let n = 24;
+                    for s in 0..n {
+                        let (t0, t1) = (a + (b - a) * s as f64 / n as f64, a + (b - a) * (s + 1) as f64 / n as f64);
+                        if let (Some((p0, _)), Some((p1, _))) = (proj(pt(t0)), proj(pt(t1))) {
+                            cx.dl.line(p0, p1, epais, coul);
+                        }
+                    }
+                };
+                segment(0.0, -0.55 * l, 1.2 * dp, avec_alpha(*col, 0.3));
+                segment(0.0, l, 2.0 * dp, *col);
+                // La pointe : un chevron dans la direction de l'axe à l'écran
+                if let (Some((bout, _)), Some((avant, _))) = (proj(pt(l)), proj(pt(0.97 * l))) {
+                    let (dx, dy) = (bout[0] - avant[0], bout[1] - avant[1]);
+                    let n = (dx * dx + dy * dy).sqrt();
+                    if n > 0.01 {
+                        let (ux, uy) = (dx / n, dy / n);
+                        let (a, e) = (10.0 * dp, 5.0 * dp);
+                        for sgn in [-1.0, 1.0] {
+                            cx.dl.line(bout, [bout[0] - ux * a + sgn * uy * e, bout[1] - uy * a - sgn * ux * e], 2.0 * dp, *col);
+                        }
+                    }
+                }
+                // Les graduations, cotées aux entiers
+                let n = (l / pas).floor() as i64;
+                for i in -n..=n {
+                    let t = i as f64 * pas;
+                    if i == 0 || t < -0.55 * l {
+                        continue;
+                    }
+                    let Some((q, w)) = proj(pt(t)) else { continue };
+                    let r = ((pas * taille) as f32 * px / w).clamp(1.2 * dp, 9.0 * dp);
+                    let coul = avec_alpha(*col, if t > 0.0 { 0.85 } else { 0.3 });
+                    cx.dl.rrect(Rect::new(q[0] - r, q[1] - r, 2.0 * r, 2.0 * r), r, coul);
+                    if (t - t.round()).abs() < 1e-9 && t > 0.0 {
+                        cx.text_at(q[0] + r + 3.0 * dp, q[1] - 7.0 * dp, &fr(t), 11.5, *col);
+                    }
+                }
+            }
+            if let Some((q, _)) = proj(o) {
+                let r = 3.5 * dp;
+                cx.dl.rrect(Rect::new(q[0] - r, q[1] - r, 2.0 * r, 2.0 * r), r, avec_alpha(couleurs.texte, 0.55));
+            }
+        }
+        // Le repère d'orientation, dans le coin bas gauche
+        let cote = 64.0 * dp;
+        let m = cx.ecart();
+        let r = Rect::new(c.x + m, c.bottom() - cote - m, cote, cote);
+        let toucher = cx.ui.click(sub_id(REPERE, f as usize), r, None);
+        let fond = if cx.ui.pressed(sub_id(REPERE, f as usize)) { couleurs.puce } else { avec_alpha(couleurs.surface, 0.7) };
+        cx.dl.rrect(r, 8.0 * dp, fond);
+        let (cxm, cym, long) = (r.cx(), r.cy(), cote * 0.3);
+        // De l'axe le plus loin au plus proche
+        let mut ordre: Vec<usize> = (0..3).collect();
+        ordre.sort_by(|&a, &b| view[4 * a + 2].total_cmp(&view[4 * b + 2]));
+        for k in ordre {
+            let (vx, vy) = (view[4 * k], view[4 * k + 1]);
+            let bout = [cxm + vx * long, cym - vy * long];
+            let col = if cel.axes { COULEURS_AXES[k] } else { avec_alpha(COULEURS_AXES[k], 0.4) };
+            cx.dl.line([cxm, cym], bout, 2.0 * dp, col);
+            let nom = ["X", "Y", "Z"][k];
+            let lx = cxm + vx * (long + 9.0 * dp) - cx.measure(nom, 11.5) / 2.0;
+            cx.text_at(lx, cym - vy * (long + 9.0 * dp), nom, 11.5, col);
+        }
+        cx.clip(None);
+        if toucher {
+            self.active = f;
+            if let Some(x) = self.cellules.get_mut(&f) {
+                x.axes = !x.axes;
+            }
+        }
     }
 
     /// Change la couleur de la brique de la copie de travail du verse `vi`.
@@ -1502,6 +1657,31 @@ impl App {
             }
             b.y += 8.0 * dp;
         }
+        // Les réglages des axes du Modeleur
+        {
+            cx.section(&mut b, "AXES DU MODELEUR");
+            let (dp, pale) = (cx.dp, cx.couleurs().pale);
+            let h = (cx.commande() * 0.8).round();
+            let xl = b.x + 70.0 * dp;
+            for (j, libelle) in ["longueur", "pas", "taille"].iter().enumerate() {
+                let y = b.y + 3.0 * dp;
+                cx.text_at(b.x, y + h / 2.0, libelle, 13.5, pale);
+                let r = Rect::new(xl, y, (b.x + b.w - xl).min(140.0 * dp), h);
+                let cle = sub_id(CHAMPS_AXES, f as usize * 4 + j);
+                match self.saisie.as_mut().filter(|s| s.cle == cle) {
+                    Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                    None => {
+                        let mut ed = Edition::new(&fr(self.gizmo[j]));
+                        clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                        if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle) {
+                            nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::Axes(j), ed, erreur: false });
+                        }
+                    }
+                }
+                b.y += h + 6.0 * dp;
+            }
+            cx.note(&mut b, "Longueur des axes, pas des graduations (cotées aux entiers), taille des graduations par rapport au pas. Toucher le repère X Y Z, en bas à gauche du Modeleur, montre ou cache les axes.");
+        }
         // L'étape choisie vient de changer : faire défiler le moins possible pour
         // montrer sa ligne et ses champs (le haut d'abord s'ils dépassent la vue).
         let (id_corps, vue) = (b.id(), b.rect());
@@ -1739,7 +1919,7 @@ impl App {
             match ch {
                 Changement::Partagee { de, nouvelle } => {
                     // Les deux moitiés, plus étroites, se recadrent
-                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard });
+                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true });
                     self.cellules.insert(nouvelle, Cellule { cadree: None, ..c });
                     if let Some(c) = self.cellules.get_mut(&de) {
                         c.cadree = None;
@@ -1962,6 +2142,9 @@ impl App {
             if c.h <= 2.0 * h || c.w <= 3.0 * h {
                 continue;
             }
+            if self.mode(p.id) == MODE_MODELEUR {
+                self.dessiner_axes(cx, p.id, c);
+            }
             if cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
                 self.active = p.id;
                 self.cadrer(p.id);
@@ -1999,6 +2182,9 @@ impl App {
         let mut s = String::from("# Espace de travail de Briques : le pavage en cellules, les verses, et ce que\n# montre chaque cellule. Réécrit par l'application, relu à son lancement et à\n# chaque retour. camera = lacet tangage distance x y z (point visé).\n\n");
         s += &format!("pavage = {}\n", self.surface.ecrire_avec(&cle_mode));
         s += &format!("active = {}\n", self.active);
+        if self.gizmo != GIZMO {
+            s += &format!("axes = {} {} {}\n", self.gizmo[0], self.gizmo[1], self.gizmo[2]);
+        }
         for (i, v) in self.verses.iter().enumerate() {
             s += &format!("\n[verse {}]\nnom = {}\n", i + 1, v.nom);
             if let Some(b) = &v.brique {
@@ -2024,6 +2210,9 @@ impl App {
             if c.eclairage != Eclairage::Standard {
                 s += &format!("eclairage = {}\n", c.eclairage.nom());
             }
+            if !c.axes {
+                s += "axes = non\n";
+            }
         }
         s
     }
@@ -2042,7 +2231,7 @@ impl App {
         let mut verses: std::collections::BTreeMap<usize, Verse> = Default::default();
         // Chaque cellule, avec le numéro de son verse dans le fichier
         let mut cellules: HashMap<CelluleId, (usize, Cellule)> = HashMap::new();
-        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard });
+        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true });
         let mut section = Section::Aucune;
         for l in texte.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(t) = l.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
@@ -2076,6 +2265,15 @@ impl App {
                     let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     if let [yaw, pitch, dist, x, y, z] = n[..] {
                         cellules.entry(*f).or_insert_with(neuve).1.cam = Camera { yaw, pitch: pitch.clamp(-1.5, 1.5), dist: dist.clamp(DIST.0, DIST.1), target: [x, y, z] };
+                    }
+                }
+                (Section::Cellule(f), "axes") => cellules.entry(*f).or_insert_with(neuve).1.axes = v != "non",
+                (Section::Aucune, "axes") => {
+                    let n: Vec<f64> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    if let [l, p, t] = n[..] {
+                        if gizmo_valide([l, p, t]).is_ok() {
+                            self.gizmo = [l, p, t];
+                        }
                     }
                 }
                 (Section::Cellule(f), "eclairage") => cellules.entry(*f).or_insert_with(neuve).1.eclairage = Eclairage::de(v).unwrap_or_default(),
@@ -2753,6 +2951,24 @@ impl App {
                 Ok(format!("{} étapes ({hors} hors de l'arbre), racine {}, étape choisie {choisie}, révision {}", a.etapes.len(), a.racine, e.revision))
             })(),
             "nouvelle-brique" => self.nouvelle_brique(),
+            "axes" => (|| {
+                match m.get(1).map(|x| x.as_str()) {
+                    Some("oui") | Some("non") => {
+                        let c = self.cellules.get_mut(&self.active).ok_or("pas de cellule active")?;
+                        c.axes = m[1] == "oui";
+                    }
+                    Some(_) => {
+                        let n: Vec<f64> = m[1..].iter().filter_map(|x| x.replace(',', ".").parse().ok()).collect();
+                        let [l, p, t] = n[..] else { return Err("axes [oui|non] ou axes <longueur> <pas> <taille>".to_string()) };
+                        gizmo_valide([l, p, t])?;
+                        self.gizmo = [l, p, t];
+                    }
+                    None => {}
+                }
+                let montres = self.cellules.get(&self.active).is_some_and(|c| c.axes);
+                let [l, p, t] = self.gizmo;
+                Ok(format!("cellule {} : axes {}, longueur {}, pas {}, taille {}", self.active, if montres { "montrés" } else { "cachés" }, fr(l), fr(p), fr(t)))
+            })(),
             "corbeille" => (|| {
                 let id = m.get(2).ok_or("corbeille <brique|construction> <id>")?.clone();
                 match m.get(1).map(|x| x.as_str()) {
@@ -2936,17 +3152,12 @@ impl App {
             if r.w < 1.0 || r.h < 1.0 {
                 continue;
             }
-            let c = cel.cam;
-            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
-            let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
-            let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
-            // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
-            let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
+            let (_, mvp, eye) = vue(&cel.cam, r);
             let Some(v) = self.verses.get(cel.verse) else { continue };
             if !self.en_3d(p.id) {
                 continue;
             }
-            vues.push(Vue3d { rect: r, mvp: math::mul(&proj, &view), objets: self.objets(v, self.mode(p.id)), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
+            vues.push(Vue3d { rect: r, mvp, objets: self.objets(v, self.mode(p.id)), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;
         Scene {
