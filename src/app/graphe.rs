@@ -167,6 +167,42 @@ fn disposer(n: usize, aretes: &[(usize, usize)]) -> Vec<[f32; 2]> {
     p.iter().map(|q| [(q[0] - c[0]) / e, (q[1] - c[1]) / e]).collect()
 }
 
+/// La disposition `p` (dans [-1, 1]²) à l'écran, dans `zone` moins ses `marges` :
+/// tournée pour que son grand axe suive le grand côté de la zone, puis agrandie
+/// (sans déformer) jusqu'à la remplir, et zoomée de `z` autour du centre.
+fn cadrer(p: &[[f32; 2]], zone: Rect, marges: [f32; 2], z: f32) -> Vec<[f32; 2]> {
+    let n = p.len().max(1) as f32;
+    let m = [p.iter().map(|q| q[0]).sum::<f32>() / n, p.iter().map(|q| q[1]).sum::<f32>() / n];
+    // Le grand axe : l'angle de la covariance
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for q in p {
+        let (x, y) = (q[0] - m[0], q[1] - m[1]);
+        sxx += x * x;
+        syy += y * y;
+        sxy += x * y;
+    }
+    let axe = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let voulu = if zone.h > zone.w { std::f32::consts::FRAC_PI_2 } else { 0.0 };
+    let (s, c) = (voulu - axe).sin_cos();
+    let t: Vec<[f32; 2]> = p.iter().map(|q| {
+        let (x, y) = (q[0] - m[0], q[1] - m[1]);
+        [x * c - y * s, x * s + y * c]
+    }).collect();
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for q in &t {
+        for k in 0..2 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    let libre = [(zone.w - 2.0 * marges[0]).max(1.0), (zone.h - 2.0 * marges[1]).max(1.0)];
+    // L'échelle que permet chaque côté (un côté sans étendue ne limite pas)
+    let e = (0..2).filter(|&k| hi[k] - lo[k] > 1e-3).map(|k| libre[k] / (hi[k] - lo[k])).fold(f32::MAX, f32::min);
+    let e = if e == f32::MAX { 0.0 } else { e } * z;
+    let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    t.iter().map(|q| [zone.cx() + (q[0] - centre[0]) * e, zone.y + zone.h / 2.0 + (q[1] - centre[1]) * e]).collect()
+}
+
 fn racine(p: &mut [usize], mut i: usize) -> usize {
     while p[i] != i {
         p[i] = p[p[i]];
@@ -321,28 +357,44 @@ impl App {
             cx.clip(None);
             return;
         };
+        // En tête, sur deux lignes : les comptes, la mobilité
         let (n, cc, l, sf, m) = g.mobilite();
-        let tete = format!("{n} classe{} · {l} liaison{} · M = 6({n} − {cc} − {l}) + {sf} = {m}", if n > 1 { "s" } else { "" }, if l > 1 { "s" } else { "" });
-        let tete = cx.raccourcir(&tete, 13.5, c.w - 20.0 * dp);
-        cx.text_at(c.x + 10.0 * dp, c.y + 16.0 * dp, &tete, 13.5, col.texte);
+        let comptes = format!("{n} classe{} · {l} liaison{}", if n > 1 { "s" } else { "" }, if l > 1 { "s" } else { "" });
+        let formule = format!("M = 6({n} − {cc} − {l}) + {sf} = {m}");
+        for (k, t) in [comptes, formule].iter().enumerate() {
+            let t = cx.raccourcir(t, 13.5, c.w - 20.0 * dp);
+            cx.text_at(c.x + 10.0 * dp, c.y + (14.0 + 18.0 * k as f32) * dp, &t, 13.5, if k == 0 { col.texte } else { col.pale });
+        }
+        // La place du dessin : sous l'en-tête, au-dessus de la liste des briques
+        let choisie = self.classe_choisie.get(&vi).copied().filter(|i| *i < g.classes.len());
+        let lignes = choisie.map(|i| self.briques_de(vi, &g.classes[i]));
+        let h = 18.0 * dp;
+        let bas = lignes.as_ref().map_or(0.0, |l| h * (l.len().min(6) as f32 + 1.0) + 16.0 * dp);
+        let zone = Rect::new(c.x, c.y + 44.0 * dp, c.w, (c.h - 44.0 * dp - bas).max(40.0 * dp));
         let (dx, dy, z) = self.vues_graphe.get(&f).copied().unwrap_or((0.0, 0.0, 1.0));
-        let r = 0.36 * c.w.min(c.h - 40.0 * dp).max(40.0 * dp) * z;
-        let centre = [c.cx() + dx, c.y + 32.0 * dp + (c.h - 32.0 * dp) / 2.0 + dy];
-        let ou = |i: usize| [centre[0] + g.positions[i][0] * r, centre[1] + g.positions[i][1] * r];
-        // Les liaisons, leurs genres au milieu
+        let pos = cadrer(&g.positions, zone, [56.0 * dp, 36.0 * dp], z);
+        let ou = |i: usize| [pos[i][0] + dx, pos[i][1] + dy];
+        // Les liaisons, leurs genres à côté du trait
         for e in &g.aretes {
             let (a, b) = (ou(e.a), ou(e.b));
-            cx.dl.line(a, b, 2.0 * dp, col.pale);
+            cx.dl.line(a, b, 3.0 * dp, col.pale);
             let t = if e.n > 1 { format!("{} ×{}", e.genre, e.n) } else { e.genre.clone() };
             let w = cx.measure(&t, 12.0) + 8.0 * dp;
-            let (mx, my) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+            let (ux, uy) = (b[0] - a[0], b[1] - a[1]);
+            let lg = (ux * ux + uy * uy).sqrt().max(1e-3);
+            // La normale vers la droite (ou le haut d'un trait horizontal)
+            let (mut nx, mut ny) = (-uy / lg, ux / lg);
+            if nx < -1e-3 || (nx.abs() <= 1e-3 && ny > 0.0) {
+                (nx, ny) = (-nx, -ny);
+            }
+            let ecart = w / 2.0 * nx.abs() + 9.0 * dp * ny.abs() + 4.0 * dp;
+            let (mx, my) = ((a[0] + b[0]) / 2.0 + nx * ecart, (a[1] + b[1]) / 2.0 + ny * ecart);
             let etiquette = Rect::new(mx - w / 2.0, my - 9.0 * dp, w, 18.0 * dp);
             let [sr, sg, sb, _] = col.fond;
-            cx.dl.rrect(etiquette, 4.0 * dp, [sr, sg, sb, 220]);
+            cx.dl.rrect(etiquette, 4.0 * dp, [sr, sg, sb, 200]);
             cx.centered(etiquette, &t, 12.0, col.texte);
         }
         // Les classes
-        let choisie = self.classe_choisie.get(&vi).copied();
         let rayon = 15.0 * dp;
         let mut touchee = None;
         for (i, cl) in g.classes.iter().enumerate() {
@@ -361,9 +413,7 @@ impl App {
             }
         }
         // Les briques de la classe choisie, au bas
-        if let Some(i) = choisie.filter(|i| *i < g.classes.len()) {
-            let lignes = self.briques_de(vi, &g.classes[i]);
-            let h = 18.0 * dp;
+        if let (Some(i), Some(lignes)) = (choisie, lignes) {
             let haut = h * (lignes.len().min(6) as f32 + 1.0) + 8.0 * dp;
             let b = Rect::new(c.x + 8.0 * dp, c.bottom() - haut - 8.0 * dp, c.w - 16.0 * dp, haut);
             let [sr, sg, sb, _] = col.surface;
