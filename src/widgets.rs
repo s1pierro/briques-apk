@@ -234,6 +234,21 @@ impl Cx<'_> {
         self.text.measure(s, px)
     }
 
+    /// `s` tel quel s'il tient dans la largeur `w`, sinon raccourci d'un « … ».
+    pub fn raccourcir(&mut self, s: &str, size: f32, w: f32) -> String {
+        if self.measure(s, size) <= w {
+            return s.to_string();
+        }
+        let mut c: Vec<char> = s.chars().collect();
+        while c.pop().is_some() {
+            let t = format!("{}…", c.iter().collect::<String>().trim_end());
+            if self.measure(&t, size) <= w {
+                return t;
+            }
+        }
+        "…".into()
+    }
+
     fn label(&mut self, x: f32, cy: f32, s: &str, size: f32, color: Color) {
         let px = self.px(size);
         let base = cy + self.text.center_offset(px);
@@ -629,6 +644,12 @@ impl Cx<'_> {
 
     /// Ligne de liste bord à bord. Renvoie vrai à l'appui.
     pub fn row(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, selected: bool) -> bool {
+        self.ligne_liste(b, id, label, swatch, selected, 0.0)
+    }
+
+    /// Ligne de liste dont le libellé, raccourci s'il le faut, laisse `droite` libre
+    /// au bout de la ligne.
+    fn ligne_liste(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, selected: bool, droite: f32) -> bool {
         let r = Rect::new(b.rect.x, b.y, b.rect.w, (self.theme.ligne * self.dp).round());
         let c = self.couleurs();
         let clicked = self.ui.click(id, r, Some(b.id));
@@ -641,7 +662,8 @@ impl Cx<'_> {
             self.dl.rrect(Rect::new(x, r.cy() - s / 2.0, s, s), 6.0 * self.dp * self.theme.arrondi.max(0.2), sw);
             x += s + 12.0 * self.dp;
         }
-        self.label(x, r.cy(), label, 16.0, if selected { c.accent } else { c.texte });
+        let label = self.raccourcir(label, 16.0, b.x + b.w - droite - x);
+        self.label(x, r.cy(), &label, 16.0, if selected { c.accent } else { c.texte });
         b.y += r.h;
         clicked
     }
@@ -649,7 +671,8 @@ impl Cx<'_> {
     /// Ligne de liste avec, à droite, une indication pâle (un nombre, un état).
     pub fn row_info(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, info: &str, selected: bool) -> bool {
         let (y, c) = (b.y, self.couleurs());
-        let clicked = self.row(b, id, label, swatch, selected);
+        let droite = if info.is_empty() { 0.0 } else { self.measure(info, 14.0) + 10.0 * self.dp };
+        let clicked = self.ligne_liste(b, id, label, swatch, selected, droite);
         if !info.is_empty() {
             let cy = y + (b.y - y) / 2.0;
             self.text_right(b.x + b.w, cy, info, 14.0, c.pale);
@@ -701,7 +724,8 @@ impl Cx<'_> {
             let gx = b.x + l.niveau as f32 * pas + pas / 2.0;
             self.dl.line([gx, mi + 10.0 * dp * k], [gx, bas_y], trait_, gris);
         }
-        // Le rôle, la pastille, le nom ; le résumé à droite s'il tient
+        // Le rôle, la pastille, le nom ; le résumé à droite tant que le nom garde au
+        // moins la moitié de la place (sinon le nom seul), le nom raccourci au besoin
         let mut x = x_nom;
         if !l.role.is_empty() {
             self.label(x, mi, &l.role, 13.5, if l.choisie { c.accent } else { c.pale });
@@ -712,9 +736,12 @@ impl Cx<'_> {
             self.dl.rrect(Rect::new(x, mi - s / 2.0, s, s), s / 2.0, rouge);
             x += s + 6.0 * dp;
         }
-        self.label(x, mi, &l.nom, 16.0, if l.choisie { c.accent } else { c.texte });
-        x += self.measure(&l.nom, 16.0);
-        if !l.resume.is_empty() && x + 12.0 * dp + self.measure(&l.resume, 14.0) <= b.x + b.w {
+        let place = b.x + b.w - x;
+        let resume = if l.resume.is_empty() { 0.0 } else { self.measure(&l.resume, 14.0) + 12.0 * dp };
+        let montrer = resume > 0.0 && place - resume >= (place * 0.5).min(self.measure(&l.nom, 16.0));
+        let nom = self.raccourcir(&l.nom, 16.0, if montrer { place - resume } else { place });
+        self.label(x, mi, &nom, 16.0, if l.choisie { c.accent } else { c.texte });
+        if montrer {
             self.text_right(b.x + b.w, mi, &l.resume, 14.0, c.pale);
         }
         let mut y = r.y + h1;
