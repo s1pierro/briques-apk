@@ -22,6 +22,8 @@ use crate::csg::{self, Maillage};
 use crate::diagnostic::{self, Diagnostic};
 use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance, Repetition, Source};
 use crate::slots;
+mod meca;
+use meca::{CopieMeca, GesteMeca};
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
 use std::collections::HashMap;
@@ -46,7 +48,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 5] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots)];
@@ -114,6 +116,9 @@ const GESTES_SLOT: Id = id("gestes-slot");
 const ACTIONS_SLOTS: Id = id("actions-slots");
 const SLOTS_3D: Id = id("slots-3d");
 const PILOTE: Id = id("barre-pilote");
+const LIGNES_MECA: Id = id("lignes-meca");
+const GESTES_MECA: Id = id("gestes-meca");
+const CHAMPS_MECA: Id = id("champs-meca");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -315,6 +320,11 @@ enum Champ {
     Repetition(usize, usize),
     /// L'angle des liens « tourner » des slots.
     Angle,
+    /// Le nom du type de slot ou de la liaison choisi dans le panneau Méca.
+    NomMeca,
+    /// Un degré de liberté de la liaison choisie (assemblage ? ; son rang ; 0 à 2 :
+    /// l'axe, 3 min, 4 max, 5 pas, 6 amortissement).
+    Ddl(bool, usize, usize),
 }
 
 /// Un geste de l'édition des slots, appliqué après le dessin.
@@ -400,7 +410,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::Ddl(..) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -440,7 +450,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::Ddl(..) => {}
     }
     Ok(())
 }
@@ -898,6 +908,14 @@ pub struct App {
     choix_type: bool,
     /// L'angle des liens « tourner » des slots, en degrés.
     angle_slot: f64,
+    /// La copie de travail de la méca, le type ou la liaison choisi, l'avis du
+    /// dernier geste, l'abandon à confirmer, la paire en cours de choix (son
+    /// premier type une fois touché).
+    meca_copie: Option<CopieMeca>,
+    meca_choix: Option<String>,
+    avis_meca: Option<String>,
+    abandon_meca: bool,
+    paire: Option<Option<String>>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -953,6 +971,11 @@ impl App {
             gizmo: GIZMO,
             choix_type: false,
             angle_slot: 90.0,
+            meca_copie: None,
+            meca_choix: None,
+            avis_meca: None,
+            abandon_meca: false,
+            paire: None,
             calcul: None,
             acces: false,
             racine: None,
@@ -1062,6 +1085,9 @@ impl App {
     /// Modifie un champ de l'étape `etape` de la copie de travail du verse `vi` ; une
     /// révision de plus si la valeur change.
     fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        if let Champ::NomMeca | Champ::Ddl(..) = champ {
+            return self.modifier_meca(etape, champ, texte);
+        }
         if *champ == Champ::Angle {
             let x = lire_nombre(texte)?;
             if x == 0.0 || x.abs() > 360.0 {
@@ -1377,7 +1403,11 @@ impl App {
         match self.modifier(s.verse, &s.etape, &s.champ, &s.ed.texte) {
             Ok(()) => true,
             Err(x) => {
-                self.avis_modeleur = Some(x);
+                if let Champ::NomMeca | Champ::Ddl(..) = s.champ {
+                    self.avis_meca = Some(x);
+                } else {
+                    self.avis_modeleur = Some(x);
+                }
                 self.saisie = Some(Saisie { erreur: true, ..s });
                 false
             }
@@ -1819,7 +1849,7 @@ impl App {
     fn glyphes_slots(&self, e: &Copie, d: [f32; 3]) -> Vec<(Arc<Maillage>, Mat4, f32)> {
         let g = crate::glyphes::glyphes();
         let choisi = e.slot.as_deref();
-        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
+        let meca = self.meca_vue();
         let mut o = Vec::new();
         for s in &e.brique.slots {
             let est = Some(s.id.as_str()) == choisi;
@@ -1939,7 +1969,8 @@ impl App {
             cx.body_end(b, &mut self.scrolls);
             return;
         };
-        let meca = self.catalogue.as_ref().and_then(|c| c.meca());
+        // La méca en cours de modification, s'il y en a une
+        let meca = self.meca_copie.as_ref().map(|x| &x.meca).or_else(|| self.catalogue.as_ref().and_then(|c| c.meca()));
         let nom_type = |id: &str| -> String {
             match meca.and_then(|m| m.nom_type(id)) {
                 Some(n) => n.to_string(),
@@ -2929,6 +2960,8 @@ impl App {
         let mut creer = false;
         let mut jeter_brique: Option<String> = None;
         let mut jeter_construction: Option<String> = None;
+        let mut geste_meca: Option<GesteMeca> = None;
+        let mut nouvelle: Option<Saisie> = None;
         match p {
             Panneau::Briques => {
                 stocker = cx.section_lien(&mut b, STOCKER, "STOCKAGE", "Importer depuis rBang");
@@ -3017,36 +3050,7 @@ impl App {
             Panneau::Meca => {
                 relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
                 cx.note(&mut b, &origine(&c.meca, "rbang-meca*.json"));
-                if let Some(m) = c.meca() {
-                    cx.section(&mut b, "TYPES DE SLOTS");
-                    for (i, t) in m.types.iter().enumerate() {
-                        let n = c.briques().iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).count();
-                        cx.row_info(&mut b, sub_id(LIGNES, 100 + i), &t.nom, None, &format!("{n} briques"), false);
-                    }
-                    let inconnus = c.types_inconnus();
-                    if !inconnus.is_empty() {
-                        cx.section(&mut b, "TYPES ABSENTS DE LA MÉCA");
-                        for (i, (t, briques)) in inconnus.iter().enumerate() {
-                            cx.row_info(&mut b, sub_id(LIGNES, 200 + i), t, None, "", false);
-                            if !briques.is_empty() {
-                                cx.note(&mut b, &format!("Utilisé par {}", briques.join(", ")));
-                            }
-                        }
-                    }
-                    cx.section(&mut b, "LIAISONS");
-                    for (i, l) in m.liaisons.iter().enumerate() {
-                        let genre = if l.genre == "weld" { "soudée".to_string() } else { format!("{} ddl", l.ddl.len()) };
-                        cx.row_info(&mut b, sub_id(LIGNES, 300 + i), &l.nom, None, &genre, false);
-                        let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{} + {}", c.nom_type(a), c.nom_type(z))).collect();
-                        cx.note(&mut b, &format!("Emboîte : {}", paires.join(" ; ")));
-                        if !l.ddl.is_empty() {
-                            cx.note(&mut b, &format!("Simulation : {}", ddls(&l.ddl)));
-                        }
-                        if !l.ddl_assemblage.is_empty() {
-                            cx.note(&mut b, &format!("Assemblage : {}", ddls(&l.ddl_assemblage)));
-                        }
-                    }
-                }
+                geste_meca = self.contenu_meca(cx, &mut b, &c, &mut nouvelle);
             }
             Panneau::Constructions | Panneau::Interface => {
                 relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTIONS", "Relire");
@@ -3099,6 +3103,23 @@ impl App {
         }
         if let Some(id) = jeter_construction {
             self.avis_catalogue = Some(self.jeter_construction(&id).unwrap_or_else(|e| e));
+        }
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.avis_meca = None;
+            self.saisie = Some(n);
+        }
+        if let Some(g) = geste_meca {
+            // Un geste valide d'abord le champ en cours
+            if self.valider_saisie() {
+                self.saisie = None;
+                self.avis_meca = None;
+                if let Err(x) = self.geste_meca(g) {
+                    self.avis_meca = Some(x);
+                }
+            }
         }
         if relire {
             // Relire à la demande : les fichiers ont pu être modifiés à la main
@@ -3284,6 +3305,9 @@ impl App {
         }
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r += &format!("catalogue brique {}\n", self.brique_choisie().map_or("aucune", |b| b.as_str()));
+        if let Some(x) = &self.meca_copie {
+            r += &format!("méca : copie de travail, {} modifications\n", x.revision);
+        }
         r += &format!("rendu {}\n", self.etat_rendu());
         r
     }
@@ -3682,6 +3706,7 @@ impl App {
                     None => Err("pas de racine du stockage".into()),
                 }
             }
+            "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
@@ -3773,8 +3798,8 @@ fn liens_copie(cx: &mut Cx, b: &mut Body, id: Id, e: &Copie, abandon: Option<u64
     a
 }
 
-/// Une rangée de champs numériques sous un libellé (au-dessus s'ils ne tiennent
-/// pas à côté). Le champ qui prend le focus devient `nouvelle`.
+/// Une rangée de champs sous un libellé (au-dessus s'ils ne tiennent pas à côté),
+/// numériques sauf un nom. Le champ qui prend le focus devient `nouvelle`.
 #[allow(clippy::too_many_arguments)]
 fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, cle: impl Fn(usize) -> Id, libelle: &str, champs: Vec<(Champ, String)>, vi: usize, objet: &str) {
     let (dp, pale) = (cx.dp, cx.couleurs().pale);
@@ -3793,15 +3818,16 @@ fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier
     if !dessus {
         cx.text_at(x0, y + h / 2.0, libelle, 13.5, pale);
     }
-    let w = if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
+    let texte = champs.iter().any(|c| c.0 == Champ::NomMeca);
+    let w = if texte { larg(xl) } else if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
     for (j, (ch, valeur)) in champs.into_iter().enumerate() {
         let c = cle(j);
         let r = Rect::new(xl + j as f32 * (w + ecart), y, w, h);
         match saisie.as_mut().filter(|s| s.cle == c && s.etape == objet) {
-            Some(s) => clavier::champ_dans(cx, b, r, c, "", &mut s.ed, clavier, s.erreur, true),
+            Some(s) => clavier::champ_dans(cx, b, r, c, "", &mut s.ed, clavier, s.erreur, !texte),
             None => {
                 let mut ed = Edition::new(&valeur);
-                clavier::champ_dans(cx, b, r, c, "", &mut ed, clavier, false, true);
+                clavier::champ_dans(cx, b, r, c, "", &mut ed, clavier, false, !texte);
                 if clavier.cible == Some(c) && saisie.as_ref().map_or(true, |s| s.cle != c || s.etape != objet) {
                     *nouvelle = Some(Saisie { cle: c, verse: vi, etape: objet.to_string(), champ: ch, ed, erreur: false });
                 }

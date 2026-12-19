@@ -81,19 +81,25 @@ pub fn orientation(q: Quat) -> String {
 
 /// Un id de slot libre, comme ceux de rBang : « sl- » et 7 caractères.
 pub fn nouvel_id(slots: &[Slot], graine: &mut u64) -> String {
+    id_libre("sl-", |s| slots.iter().any(|t| t.id == s), graine)
+}
+
+/// Un id libre à la manière de rBang : `prefixe` et 7 caractères en base 36, que
+/// `pris` ne connaît pas.
+pub fn id_libre(prefixe: &str, pris: impl Fn(&str) -> bool, graine: &mut u64) -> String {
     loop {
         let mut x = *graine | 1;
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
         *graine = x;
-        let mut s = String::from("sl-");
+        let mut s = String::from(prefixe);
         let mut y = x;
         for _ in 0..7 {
             s.push(char::from_digit((y % 36) as u32, 36).unwrap());
             y /= 36;
         }
-        if !slots.iter().any(|t| t.id == s) {
+        if !pris(&s) {
             return s;
         }
     }

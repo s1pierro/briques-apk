@@ -93,6 +93,10 @@ Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.
     id = st-hvq44gj
     nom = system stud
 
+Modifié dans Briques (panneau Méca), un type de slot ou une liaison gagne
+`source = briques` et `modifiee = <date ISO>` : un nouvel import depuis rBang ne
+le réécrit plus. Sans ces lignes, il vient de rBang.
+
 ## Liaison
 
     format = briques-liaison 1
@@ -170,7 +174,8 @@ constructions/<id>.construction ; espace.txt n'en garde que l'id
 
 ## Corbeille
 
-Supprimer une brique ou une construction depuis le Catalogue déplace son fichier
-dans `corbeille/` (à côté de `briques/` et `constructions/`), hors du catalogue.
+Supprimer une brique, une construction, un type de slot ou une liaison déplace son
+fichier dans `corbeille/` (à côté de `briques/` et `constructions/`), hors du
+catalogue.
 Pour la récupérer, remettre le fichier dans son dossier. Un nom déjà pris dans la
 corbeille reçoit un numéro (`br-xxx-1.brique`).

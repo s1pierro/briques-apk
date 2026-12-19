@@ -1,0 +1,586 @@
+//! Le panneau Méca : les types de slots et les liaisons, modifiés dans une copie de
+//! travail de toute la méca, enregistrée ou abandonnée en bloc. Un type ou une
+//! liaison venu de rBang se modifie sur place : enregistré, il devient `source =
+//! briques` et un nouvel import ne le réécrit plus. Un type qui sert encore (à une
+//! brique, à une liaison) ne se supprime pas.
+
+use super::*;
+use crate::rbang::{Liaison, Meca, TypeSlot};
+
+/// Les genres de degrés de liberté de rBang, et leur nom en clair.
+const GENRES: [(&str, &str); 4] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique")];
+
+fn genre_clair(g: &str) -> &str {
+    GENRES.iter().find(|x| x.0 == g).map_or(g, |x| x.1)
+}
+
+/// La copie de travail de la méca.
+pub(super) struct CopieMeca {
+    pub meca: Meca,
+    pub revision: u32,
+}
+
+/// Un geste du panneau Méca, appliqué après le dessin. Le booléen des degrés de
+/// liberté : vrai pour ceux de l'assemblage.
+pub(super) enum GesteMeca {
+    Choisir(Option<String>),
+    NouveauType,
+    NouvelleLiaison,
+    /// Supprimer le type ou la liaison choisi.
+    Supprimer,
+    Souder(bool),
+    /// Le choix d'une paire : l'ouvrir, y prendre un type, le fermer.
+    PaireDebut,
+    PaireType(String),
+    PaireAnnuler,
+    RetirerPaire(usize),
+    AjouterDdl(bool),
+    RetirerDdl(bool, usize),
+    GenreDdl(bool, usize, &'static str),
+    Enregistrer,
+    Abandonner,
+}
+
+/// « de rBang », ou « modifié dans Briques le … ».
+fn provenance(source: &str, modifiee: &str) -> String {
+    match source {
+        "rbang" => "de rBang".into(),
+        _ if modifiee.is_empty() => "créé dans Briques, pas encore enregistré".into(),
+        _ => format!("modifié dans Briques le {}", modifiee.get(..10).unwrap_or(modifiee)),
+    }
+}
+
+fn liaison<'a>(m: &'a mut Meca, id: &str) -> Result<&'a mut Liaison, String> {
+    m.liaisons.iter_mut().find(|l| l.id == id).ok_or_else(|| "aucune liaison choisie".to_string())
+}
+
+fn liste(l: &mut Liaison, assemblage: bool) -> &mut Vec<Ddl> {
+    if assemblage {
+        &mut l.ddl_assemblage
+    } else {
+        &mut l.ddl
+    }
+}
+
+fn borne(x: Option<f32>) -> String {
+    x.map_or(String::new(), |v| fr(v as f64))
+}
+
+impl App {
+    /// La méca montrée et modifiée : la copie de travail, sinon celle du catalogue.
+    pub(super) fn meca_vue(&self) -> Option<&Meca> {
+        self.meca_copie.as_ref().map(|x| &x.meca).or_else(|| self.catalogue.as_ref().and_then(|c| c.meca()))
+    }
+
+    /// Le contenu du panneau Méca (`c` : le catalogue, sorti de `self` le temps du
+    /// dessin) ; rend le geste touché.
+    pub(super) fn contenu_meca(&mut self, cx: &mut Cx, b: &mut Body, c: &Catalogue, nouvelle: &mut Option<Saisie>) -> Option<GesteMeca> {
+        let m = match &self.meca_copie {
+            Some(x) => x.meca.clone(),
+            None => c.meca().cloned().unwrap_or_default(),
+        };
+        let mut geste = None;
+        let g = |k: usize| sub_id(GESTES_MECA, k);
+        if let Some(x) = self.meca_copie.as_ref().filter(|x| x.revision > 0) {
+            cx.note(b, &format!("Copie de travail : {} modification{}.", x.revision, if x.revision > 1 { "s" } else { "" }));
+            let abandon = if self.abandon_meca { "Confirmer l'abandon" } else { "Abandonner" };
+            match cx.liens(b, g(0), &["Enregistrer", abandon]) {
+                Some(0) => geste = Some(GesteMeca::Enregistrer),
+                Some(_) => geste = Some(GesteMeca::Abandonner),
+                None => {}
+            }
+        }
+        if let Some(x) = &self.avis_meca {
+            cx.note(b, x);
+        }
+        let nom_type = |id: &str| m.nom_type(id).map_or(id.to_string(), |n| n.to_string());
+        let briques: Vec<&Brique> = c.briques().iter().chain(&c.sans_csg).collect();
+        let choix = self.meca_choix.clone();
+        // Les types de slots
+        if cx.section_lien(b, g(1), "TYPES DE SLOTS", "Nouveau type") {
+            geste = Some(GesteMeca::NouveauType);
+        }
+        for (i, t) in m.types.iter().enumerate() {
+            let usagers: Vec<&str> = briques.iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).map(|br| br.nom.as_str()).collect();
+            let est = choix.as_deref() == Some(t.id.as_str());
+            if cx.row_info(b, sub_id(LIGNES_MECA, i), &t.nom, None, &format!("{} briques", usagers.len()), est) {
+                geste = Some(GesteMeca::Choisir(if est { None } else { Some(t.id.clone()) }));
+            }
+            if !est {
+                continue;
+            }
+            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, |j| sub_id(CHAMPS_MECA, j), "nom", vec![(Champ::NomMeca, t.nom.clone())], 0, &t.id);
+            cx.note(b, &format!("{} · {}", t.id, provenance(&t.source, &t.modifiee)));
+            if !usagers.is_empty() {
+                cx.note(b, &format!("Utilisé par {}", usagers.join(", ")));
+            }
+            let cites: Vec<&str> = m.liaisons.iter().filter(|l| l.paires.iter().any(|(a, z)| *a == t.id || *z == t.id)).map(|l| l.nom.as_str()).collect();
+            if !cites.is_empty() {
+                cx.note(b, &format!("Cité par {}", cites.join(", ")));
+            }
+            if cx.liens(b, g(2), &["Supprimer le type"]).is_some() {
+                geste = Some(GesteMeca::Supprimer);
+            }
+            b.y += 6.0 * cx.dp;
+        }
+        let inconnus = c.types_inconnus();
+        if !inconnus.is_empty() {
+            cx.section(b, "TYPES ABSENTS DE LA MÉCA");
+            for (i, (t, br)) in inconnus.iter().enumerate() {
+                cx.row_info(b, sub_id(LIGNES_MECA, 200 + i), t, None, "", false);
+                if !br.is_empty() {
+                    cx.note(b, &format!("Utilisé par {}", br.join(", ")));
+                }
+            }
+        }
+        // Les liaisons
+        if cx.section_lien(b, g(3), "LIAISONS", "Nouvelle liaison") {
+            geste = Some(GesteMeca::NouvelleLiaison);
+        }
+        for (i, l) in m.liaisons.iter().enumerate() {
+            let est = choix.as_deref() == Some(l.id.as_str());
+            let genre = if l.genre == "weld" { "soudée".to_string() } else { format!("{} ddl", l.ddl.len()) };
+            if cx.row_info(b, sub_id(LIGNES_MECA, 300 + i), &l.nom, None, &genre, est) {
+                geste = Some(GesteMeca::Choisir(if est { None } else { Some(l.id.clone()) }));
+            }
+            let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{} + {}", nom_type(a), nom_type(z))).collect();
+            if !est {
+                cx.note(b, &format!("Emboîte : {}", if paires.is_empty() { "rien".into() } else { paires.join(" ; ") }));
+                if !l.ddl.is_empty() {
+                    cx.note(b, &format!("Simulation : {}", ddls(&l.ddl)));
+                }
+                if !l.ddl_assemblage.is_empty() {
+                    cx.note(b, &format!("Assemblage : {}", ddls(&l.ddl_assemblage)));
+                }
+                continue;
+            }
+            let cle = |rang: usize| move |j: usize| sub_id(CHAMPS_MECA, 16 + rang * 4 + j);
+            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(0), "nom", vec![(Champ::NomMeca, l.nom.clone())], 0, &l.id);
+            cx.note(b, &format!("{} · {}", l.id, provenance(&l.source, &l.modifiee)));
+            let soudee = l.genre == "weld";
+            cx.note(b, if soudee { "Soudée : rigide en simulation." } else { "Libre : ses degrés de liberté jouent en simulation." });
+            if cx.liens(b, g(4), &[if soudee { "Rendre libre" } else { "Souder" }]).is_some() {
+                geste = Some(GesteMeca::Souder(!soudee));
+            }
+            // Les paires
+            cx.section(b, "EMBOÎTE");
+            for (k, p) in paires.iter().enumerate() {
+                cx.note(b, &format!("{}. {p}", k + 1));
+            }
+            match &self.paire {
+                None => {
+                    let mut r = vec!["Ajouter une paire".to_string()];
+                    r.extend((0..paires.len()).map(|k| format!("Retirer la {}", k + 1)));
+                    let r: Vec<&str> = r.iter().map(|x| x.as_str()).collect();
+                    match cx.liens(b, g(5), &r) {
+                        Some(0) => geste = Some(GesteMeca::PaireDebut),
+                        Some(k) => geste = Some(GesteMeca::RetirerPaire(k - 1)),
+                        None => {}
+                    }
+                }
+                Some(premier) => {
+                    cx.note(b, &match premier {
+                        None => "Premier type de la paire :".to_string(),
+                        Some(a) => format!("{} + … : second type", nom_type(a)),
+                    });
+                    let mut r: Vec<&str> = m.types.iter().map(|t| t.nom.as_str()).collect();
+                    r.push("Annuler");
+                    match cx.liens(b, g(6), &r) {
+                        Some(k) if k < m.types.len() => geste = Some(GesteMeca::PaireType(m.types[k].id.clone())),
+                        Some(_) => geste = Some(GesteMeca::PaireAnnuler),
+                        None => {}
+                    }
+                }
+            }
+            // Les degrés de liberté
+            for (asm, ddl, titre) in [(false, &l.ddl, "SIMULATION"), (true, &l.ddl_assemblage, "ASSEMBLAGE")] {
+                let a = asm as usize;
+                if cx.section_lien(b, g(7 + a), &format!("DDL {titre}"), "Ajouter") {
+                    geste = Some(GesteMeca::AjouterDdl(asm));
+                }
+                for (k, d) in ddl.iter().enumerate() {
+                    cx.note(b, &format!("{}. {}", k + 1, genre_clair(&d.genre)));
+                    let autres: Vec<(&'static str, String)> = GENRES.iter().filter(|x| x.0 != d.genre).map(|x| (x.0, format!("En {}", x.1))).collect();
+                    let mut r: Vec<&str> = autres.iter().map(|x| x.1.as_str()).collect();
+                    r.push("Retirer");
+                    match cx.liens(b, g(16 + (a * 32 + k) * 2), &r) {
+                        Some(j) if j < autres.len() => geste = Some(GesteMeca::GenreDdl(asm, k, autres[j].0)),
+                        Some(_) => geste = Some(GesteMeca::RetirerDdl(asm, k)),
+                        None => {}
+                    }
+                    let rang = 1 + (a * 32 + k) * 3;
+                    let axe: Vec<(Champ, String)> = (0..3).map(|j| (Champ::Ddl(asm, k, j), fr(d.axe[j] as f64))).collect();
+                    rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang), "axe", axe, 0, &l.id);
+                    let bornes = vec![(Champ::Ddl(asm, k, 3), borne(d.min)), (Champ::Ddl(asm, k, 4), borne(d.max)), (Champ::Ddl(asm, k, 5), borne(d.pas))];
+                    rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 1), "min max pas", bornes, 0, &l.id);
+                    if !asm {
+                        rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 2), "amortis.", vec![(Champ::Ddl(asm, k, 6), borne(d.amortissement))], 0, &l.id);
+                    }
+                }
+                if ddl.is_empty() {
+                    cx.note(b, "Aucun.");
+                }
+            }
+            if !l.ddl.is_empty() || !l.ddl_assemblage.is_empty() {
+                cx.note(b, "Axe dans le repère du slot ; min, max, pas vides : sans limite.");
+            }
+            if cx.liens(b, g(9), &["Supprimer la liaison"]).is_some() {
+                geste = Some(GesteMeca::Supprimer);
+            }
+            b.y += 6.0 * cx.dp;
+        }
+        geste
+    }
+
+    /// Modifie la méca dans la copie de travail (créée au besoin) ; une révision de
+    /// plus si elle change.
+    fn changer_meca(&mut self, f: impl FnOnce(&mut Meca) -> Result<(), String>) -> Result<(), String> {
+        let mut m = match &self.meca_copie {
+            Some(x) => x.meca.clone(),
+            None => self.catalogue.as_ref().and_then(|c| c.meca()).cloned().unwrap_or_default(),
+        };
+        let avant = m.clone();
+        f(&mut m)?;
+        if m != avant {
+            let revision = self.meca_copie.as_ref().map_or(0, |x| x.revision) + 1;
+            self.meca_copie = Some(CopieMeca { meca: m, revision });
+            self.abandon_meca = false;
+        }
+        Ok(())
+    }
+
+    /// Un champ du panneau Méca : le nom du type ou de la liaison `id`, ou une valeur
+    /// d'un de ses degrés de liberté (vide : sans limite).
+    pub(super) fn modifier_meca(&mut self, id: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        match *champ {
+            Champ::NomMeca => {
+                let t = texte.trim().to_string();
+                if t.is_empty() {
+                    return Err("le nom ne peut pas être vide".into());
+                }
+                self.changer_meca(|m| {
+                    if let Some(x) = m.types.iter_mut().find(|x| x.id == id) {
+                        x.nom = t;
+                    } else {
+                        liaison(m, id)?.nom = t;
+                    }
+                    Ok(())
+                })
+            }
+            Champ::Ddl(asm, i, k) => {
+                let v = if texte.trim().is_empty() { None } else { Some(lire_nombre(texte)? as f32) };
+                self.changer_meca(|m| {
+                    let d = liste(liaison(m, id)?, asm).get_mut(i).ok_or("degré de liberté introuvable")?;
+                    match k {
+                        0..=2 => {
+                            let mut a = d.axe;
+                            a[k] = v.ok_or("l'axe a trois composantes")?;
+                            if a == [0.0; 3] {
+                                return Err("l'axe ne peut pas être nul".into());
+                            }
+                            d.axe = a;
+                        }
+                        3 => d.min = v,
+                        4 => d.max = v,
+                        5 if v.is_some_and(|p| p <= 0.0) => return Err("le pas est positif".into()),
+                        5 => d.pas = v,
+                        _ if v.is_some_and(|x| x < 0.0) => return Err("l'amortissement est positif ou nul".into()),
+                        _ => d.amortissement = v,
+                    }
+                    if let (Some(a), Some(z)) = (d.min, d.max) {
+                        if a > z {
+                            return Err("min dépasse max".into());
+                        }
+                    }
+                    Ok(())
+                })
+            }
+            _ => Err("champ étranger à la méca".into()),
+        }
+    }
+
+    /// Le type de slot ou la liaison choisi, et qui s'en sert : (briques, copies de
+    /// travail, liaisons) pour un type.
+    fn usages_type(&self, id: &str) -> (Vec<String>, usize, Vec<String>) {
+        let sert = |br: &Brique| br.slots.iter().any(|s| s.type_id == id);
+        let briques: Vec<String> = self.catalogue.as_ref().map(|c| c.briques().iter().chain(&c.sans_csg).filter(|b| sert(*b)).map(|b| b.nom.clone()).collect()).unwrap_or_default();
+        let copies = self.verses.iter().filter_map(|v| v.edition.as_ref()).filter(|e| sert(&e.brique)).count();
+        let liaisons: Vec<String> = self.meca_vue().map(|m| m.liaisons.iter().filter(|l| l.paires.iter().any(|(a, z)| a == id || z == id)).map(|l| l.nom.clone()).collect()).unwrap_or_default();
+        (briques, copies, liaisons)
+    }
+
+    pub(super) fn geste_meca(&mut self, g: GesteMeca) -> Result<(), String> {
+        if !matches!(g, GesteMeca::Abandonner) {
+            self.abandon_meca = false;
+        }
+        let choix = self.meca_choix.clone().unwrap_or_default();
+        let type_ = matches!(g, GesteMeca::NouveauType);
+        match g {
+            GesteMeca::Choisir(x) => {
+                self.meca_choix = x;
+                self.paire = None;
+            }
+            GesteMeca::NouveauType | GesteMeca::NouvelleLiaison => {
+                let pris: Vec<String> = self.meca_vue().map(|m| m.types.iter().map(|t| t.id.clone()).chain(m.liaisons.iter().map(|l| l.id.clone())).collect()).unwrap_or_default();
+                let mut graine = self.graine;
+                let id = slots::id_libre(if type_ { "st-" } else { "li-" }, |s| pris.iter().any(|x| x == s), &mut graine);
+                self.graine = graine;
+                let (source, modifiee) = (String::from("briques"), String::new());
+                let i = id.clone();
+                self.changer_meca(move |m| {
+                    if type_ {
+                        m.types.push(TypeSlot { id: i, nom: "nouveau type".into(), source, modifiee });
+                    } else {
+                        m.liaisons.push(Liaison { id: i, nom: "nouvelle liaison".into(), genre: String::new(), paires: Vec::new(), ddl: Vec::new(), ddl_assemblage: Vec::new(), source, modifiee });
+                    }
+                    Ok(())
+                })?;
+                self.meca_choix = Some(id);
+                self.paire = None;
+            }
+            GesteMeca::Supprimer => {
+                let est_type = self.meca_vue().is_some_and(|m| m.types.iter().any(|t| t.id == choix));
+                if est_type {
+                    let (briques, copies, liaisons) = self.usages_type(&choix);
+                    let mut usages = Vec::new();
+                    if !briques.is_empty() {
+                        usages.push(format!("{} brique{} ({})", briques.len(), if briques.len() > 1 { "s" } else { "" }, briques.join(", ")));
+                    }
+                    if copies > 0 {
+                        usages.push(format!("{copies} copie{} de travail", if copies > 1 { "s" } else { "" }));
+                    }
+                    if !liaisons.is_empty() {
+                        usages.push(format!("{} liaison{} ({})", liaisons.len(), if liaisons.len() > 1 { "s" } else { "" }, liaisons.join(", ")));
+                    }
+                    if !usages.is_empty() {
+                        return Err(format!("Ce type sert encore : {}. Retire-le d'abord.", usages.join(", ")));
+                    }
+                    self.changer_meca(|m| {
+                        m.types.retain(|t| t.id != choix);
+                        Ok(())
+                    })?;
+                } else {
+                    self.changer_meca(|m| {
+                        liaison(m, &choix)?;
+                        m.liaisons.retain(|l| l.id != choix);
+                        Ok(())
+                    })?;
+                }
+                self.meca_choix = None;
+                self.paire = None;
+            }
+            GesteMeca::Souder(oui) => self.changer_meca(|m| {
+                liaison(m, &choix)?.genre = if oui { "weld".into() } else { String::new() };
+                Ok(())
+            })?,
+            GesteMeca::PaireDebut => self.paire = Some(None),
+            GesteMeca::PaireAnnuler => self.paire = None,
+            GesteMeca::PaireType(t) => match self.paire.take() {
+                None => {}
+                Some(None) => self.paire = Some(Some(t)),
+                Some(Some(a)) => self.changer_meca(|m| {
+                    let l = liaison(m, &choix)?;
+                    if l.paires.iter().any(|(x, y)| (*x == a && *y == t) || (*x == t && *y == a)) {
+                        return Err("cette paire y est déjà".into());
+                    }
+                    l.paires.push((a, t));
+                    Ok(())
+                })?,
+            },
+            GesteMeca::RetirerPaire(i) => self.changer_meca(|m| {
+                let l = liaison(m, &choix)?;
+                if i >= l.paires.len() {
+                    return Err(format!("pas de paire {}", i + 1));
+                }
+                l.paires.remove(i);
+                Ok(())
+            })?,
+            GesteMeca::AjouterDdl(asm) => self.changer_meca(|m| {
+                liste(liaison(m, &choix)?, asm).push(Ddl { genre: "rotation".into(), axe: [0.0, 0.0, 1.0], min: None, max: None, pas: None, amortissement: if asm { None } else { Some(0.0) } });
+                Ok(())
+            })?,
+            GesteMeca::RetirerDdl(asm, i) => self.changer_meca(|m| {
+                let l = liste(liaison(m, &choix)?, asm);
+                if i >= l.len() {
+                    return Err(format!("pas de degré de liberté {}", i + 1));
+                }
+                l.remove(i);
+                Ok(())
+            })?,
+            GesteMeca::GenreDdl(asm, i, genre) => self.changer_meca(|m| {
+                liste(liaison(m, &choix)?, asm).get_mut(i).ok_or("degré de liberté introuvable")?.genre = genre.into();
+                Ok(())
+            })?,
+            GesteMeca::Enregistrer => {
+                let msg = self.enregistrer_meca()?;
+                self.avis_meca = Some(msg);
+            }
+            GesteMeca::Abandonner => {
+                if self.abandon_meca {
+                    self.meca_copie = None;
+                    self.abandon_meca = false;
+                    self.paire = None;
+                    self.avis_meca = Some("Modifications de la méca abandonnées.".into());
+                } else {
+                    self.abandon_meca = true;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Écrit ce que la copie de travail change : les types et liaisons nouveaux ou
+    /// modifiés (marqués `briques`, datés), et met à la corbeille ceux qu'elle a
+    /// retirés.
+    pub(super) fn enregistrer_meca(&mut self) -> Result<String, String> {
+        if !self.valider_saisie() {
+            return Err("valeur refusée dans le champ en cours".into());
+        }
+        let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
+        let Some(x) = self.meca_copie.take() else { return Ok("Rien à enregistrer.".into()) };
+        let avant = self.catalogue.as_ref().and_then(|c| c.meca()).cloned().unwrap_or_default();
+        let date = stock::date_iso(maintenant_ms());
+        let (mut ecrits, mut jetes) = (0, 0);
+        let r = (|| -> Result<(), String> {
+            for t in &x.meca.types {
+                if avant.types.iter().find(|a| a.id == t.id) != Some(t) {
+                    st.enregistrer_type_slot(&TypeSlot { source: "briques".into(), modifiee: date.clone(), ..t.clone() })?;
+                    ecrits += 1;
+                }
+            }
+            for l in &x.meca.liaisons {
+                if avant.liaisons.iter().find(|a| a.id == l.id) != Some(l) {
+                    st.enregistrer_liaison(&Liaison { source: "briques".into(), modifiee: date.clone(), ..l.clone() })?;
+                    ecrits += 1;
+                }
+            }
+            for a in avant.types.iter().filter(|a| !x.meca.types.iter().any(|t| t.id == a.id)) {
+                st.jeter_type_slot(&a.id)?;
+                jetes += 1;
+            }
+            for a in avant.liaisons.iter().filter(|a| !x.meca.liaisons.iter().any(|l| l.id == a.id)) {
+                st.jeter_liaison(&a.id)?;
+                jetes += 1;
+            }
+            Ok(())
+        })();
+        self.relire();
+        if let Err(e) = r {
+            // Ce qui est écrit l'est ; le reste attend dans la copie
+            self.meca_copie = Some(x);
+            return Err(e);
+        }
+        Ok(format!("Méca enregistrée : {ecrits} écrit{}, {jetes} à la corbeille.", if ecrits > 1 { "s" } else { "" }))
+    }
+
+    /// La méca pour le pilote : types et liaisons numérotés, la copie, le choix.
+    fn decrire_meca(&self) -> String {
+        let Some(m) = self.meca_vue() else { return "pas de méca".into() };
+        let mut r = match &self.meca_copie {
+            Some(x) => format!("méca : copie de travail, {} modifications", x.revision),
+            None => "méca : pas de copie de travail".into(),
+        };
+        r += &format!(", choix {}\n", self.meca_choix.as_deref().unwrap_or("aucun"));
+        for (i, t) in m.types.iter().enumerate() {
+            r += &format!("type {} {} « {} » ({})\n", i + 1, t.id, t.nom, provenance(&t.source, &t.modifiee));
+        }
+        for (i, l) in m.liaisons.iter().enumerate() {
+            let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{a}+{z}")).collect();
+            r += &format!("liaison {} {} « {} » ({}){} ; paires {} ; sim [{}] ; asm [{}]\n", i + 1, l.id, l.nom, provenance(&l.source, &l.modifiee), if l.genre == "weld" { ", soudée" } else { "" }, paires.join(" "), ddls_pilote(&l.ddl), ddls_pilote(&l.ddl_assemblage));
+        }
+        if let Some(p) = &self.paire {
+            r += &format!("paire en cours : {}\n", p.as_deref().unwrap_or("premier type"));
+        }
+        if let Some(x) = &self.avis_meca {
+            r += &format!("avis : {x}\n");
+        }
+        r
+    }
+
+    /// Les commandes `meca…` du pilote.
+    pub(super) fn piloter_meca(&mut self, m: &[String]) -> Result<String, String> {
+        let arg = |i: usize| m.get(i).map(|s| s.as_str()).unwrap_or("");
+        let nombre = |i: usize| -> Result<usize, String> { arg(i).parse::<usize>().ok().filter(|n| *n > 0).ok_or(format!("« {} » : un numéro à partir de 1", arg(i))) };
+        let types: Vec<String> = self.meca_vue().map(|x| x.types.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
+        let un_type = |i: usize| -> Result<String, String> { types.get(nombre(i)? - 1).cloned().ok_or(format!("pas de type {}", arg(i))) };
+        let g = match m[0].as_str() {
+            "meca" => return Ok(self.decrire_meca()),
+            "meca-choisir" => match arg(1) {
+                "aucun" => GesteMeca::Choisir(None),
+                "type" => GesteMeca::Choisir(Some(un_type(2)?)),
+                "liaison" => {
+                    let l = self.meca_vue().and_then(|x| x.liaisons.get(nombre(2).ok()? - 1)).map(|l| l.id.clone());
+                    GesteMeca::Choisir(Some(l.ok_or(format!("pas de liaison {}", arg(2)))?))
+                }
+                _ => return Err("meca-choisir <type n | liaison n | aucun>".into()),
+            },
+            "meca-nouveau" => match arg(1) {
+                "type" => GesteMeca::NouveauType,
+                "liaison" => GesteMeca::NouvelleLiaison,
+                _ => return Err("meca-nouveau <type|liaison>".into()),
+            },
+            "meca-nom" => {
+                let id = self.meca_choix.clone().ok_or("rien de choisi")?;
+                self.modifier_meca(&id, &Champ::NomMeca, &m[1..].join(" "))?;
+                return Ok(self.decrire_meca());
+            }
+            "meca-supprimer" => GesteMeca::Supprimer,
+            "meca-souder" => GesteMeca::Souder(arg(1) != "non"),
+            "meca-paire" => match arg(1) {
+                "ajouter" => {
+                    let (a, z) = (un_type(2)?, un_type(3)?);
+                    self.geste_meca(GesteMeca::PaireDebut)?;
+                    self.geste_meca(GesteMeca::PaireType(a))?;
+                    GesteMeca::PaireType(z)
+                }
+                "retirer" => GesteMeca::RetirerPaire(nombre(2)? - 1),
+                _ => return Err("meca-paire <ajouter n n | retirer i>".into()),
+            },
+            "meca-ddl" => {
+                let asm = match arg(1) {
+                    "sim" => false,
+                    "asm" => true,
+                    _ => return Err("meca-ddl <sim|asm> <ajouter | retirer i | genre i g | axe i x y z | bornes i min max pas | amortissement i v> (- : sans limite)".into()),
+                };
+                let valeur = |i: usize| if arg(i) == "-" { String::new() } else { arg(i).to_string() };
+                match arg(2) {
+                    "ajouter" => GesteMeca::AjouterDdl(asm),
+                    "retirer" => GesteMeca::RetirerDdl(asm, nombre(3)? - 1),
+                    "genre" => {
+                        let g = GENRES.iter().find(|x| x.0 == arg(4) || x.1 == arg(4)).ok_or("genre : rotation, translation, rotule, cylindrique")?;
+                        GesteMeca::GenreDdl(asm, nombre(3)? - 1, g.0)
+                    }
+                    quoi @ ("axe" | "bornes" | "amortissement") => {
+                        let id = self.meca_choix.clone().ok_or("rien de choisi")?;
+                        let i = nombre(3)? - 1;
+                        let ks: &[usize] = match quoi {
+                            "axe" => &[0, 1, 2],
+                            "bornes" => &[3, 4, 5],
+                            _ => &[6],
+                        };
+                        for (j, k) in ks.iter().enumerate() {
+                            self.modifier_meca(&id, &Champ::Ddl(asm, i, *k), &valeur(4 + j))?;
+                        }
+                        return Ok(self.decrire_meca());
+                    }
+                    _ => return Err("meca-ddl <sim|asm> <ajouter|retirer|genre|axe|bornes|amortissement> …".into()),
+                }
+            }
+            "meca-enregistrer" => GesteMeca::Enregistrer,
+            "meca-abandonner" => {
+                self.abandon_meca = true;
+                GesteMeca::Abandonner
+            }
+            x => return Err(format!("commande méca inconnue : {x}")),
+        };
+        self.avis_meca = None;
+        self.geste_meca(g)?;
+        Ok(self.decrire_meca())
+    }
+}
+
+/// Des degrés de liberté pour le pilote : « rotation 0 0 1 min..max pas amort ».
+fn ddls_pilote(d: &[Ddl]) -> String {
+    let o = |x: Option<f32>| x.map_or("-".to_string(), |v| v.to_string());
+    d.iter().map(|x| format!("{} {} {} {} {}..{} pas {} amort {}", x.genre, x.axe[0], x.axe[1], x.axe[2], o(x.min), o(x.max), o(x.pas), o(x.amortissement))).collect::<Vec<_>>().join(" ; ")
+}

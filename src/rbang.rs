@@ -175,6 +175,10 @@ pub struct Brique {
 pub struct TypeSlot {
     pub id: String,
     pub nom: String,
+    /// `rbang` à l'import ; `briques` une fois modifié dans Briques (un nouvel import
+    /// ne le réécrit plus), avec la date de la modification.
+    pub source: String,
+    pub modifiee: String,
 }
 
 /// Un degré de liberté d'une liaison.
@@ -201,6 +205,9 @@ pub struct Liaison {
     /// Les degrés de liberté en simulation (`dof`) et à l'assemblage (`asmDof`).
     pub ddl: Vec<Ddl>,
     pub ddl_assemblage: Vec<Ddl>,
+    /// Comme pour un type de slot : `rbang` ou `briques`, et la date.
+    pub source: String,
+    pub modifiee: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -351,6 +358,8 @@ fn liaisons(j: Option<&J>) -> Vec<Liaison> {
             paires: l.get("pairs").and_then(J::liste).unwrap_or(&[]).iter().map(|p| (texte(p, "typeA"), texte(p, "typeB"))).collect(),
             ddl: ddl(l.get("dof")),
             ddl_assemblage: ddl(l.get("asmDof")),
+            source: "rbang".into(),
+            modifiee: String::new(),
         })
         .collect()
 }
@@ -373,7 +382,7 @@ pub fn lire_briques(t: &str) -> Result<Vec<Brique>, String> {
 pub fn lire_meca(t: &str) -> Result<Meca, String> {
     let j = lire_json(t)?;
     let types = j.get("slotTypes").ok_or("ce n'est pas un export méca (rbang-meca.json)")?;
-    let types = entrees(Some(types)).iter().map(|(id, s)| TypeSlot { id: if texte(s, "id").is_empty() { id.clone() } else { texte(s, "id") }, nom: texte(s, "name") }).collect();
+    let types = entrees(Some(types)).iter().map(|(id, s)| TypeSlot { id: if texte(s, "id").is_empty() { id.clone() } else { texte(s, "id") }, nom: texte(s, "name"), source: "rbang".into(), modifiee: String::new() }).collect();
     Ok(Meca { types, liaisons: liaisons(j.get("liaisons")) })
 }
 
