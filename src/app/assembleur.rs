@@ -19,12 +19,19 @@
 //! assemblage, qui s'accroche en bloc par le slot capturé, dans une cellule de
 //! n'importe quel mode (à l'origine d'un verse vide).
 //!
+//! Une liaison dont deux degrés de liberté d'assemblage ont des axes opposés
+//! (rBang : +Z et -Z) permet deux sens : la brique se retourne d'un demi-tour
+//! autour de l'axe X du slot ciblé, par le pivot. Au dépôt, le sens qui chevauche
+//! le moins l'emporte (slots qui coïncident sans être compatibles, slots et
+//! centres tombés dans une brique de l'autre côté) ; une brique seule
+//! sélectionnée se retourne par l'icône voisine de la corbeille.
+//!
 //! Un verse modifié devient un brouillon : une construction gardée dans
 //! Briques/brouillons et nommée par espace.txt, jusqu'à « Enregistrer comme
 //! construction » (panneau Constructions).
 
 use super::*;
-use crate::rbang::Liaison;
+use crate::rbang::{Ddl, Liaison};
 use crate::slots::Quat;
 
 /// La capture du doigt posé sur une brique.
@@ -32,6 +39,7 @@ const GLISSE: Id = id("glisse-assembleur");
 const JONCTIONS: Id = id("jonctions-assembleur");
 const CURSEURS: Id = id("curseurs-assembleur");
 const RETIRER: Id = id("retirer-assembleur");
+const RETOURNER: Id = id("retourner-assembleur");
 /// La distance sous laquelle deux slots coïncident, donc sont occupés (rBang).
 const COINCIDENCE: f64 = 0.12;
 /// La transparence de la copie en cours de pose, et de la brique sélectionnée.
@@ -111,6 +119,8 @@ pub(super) struct Cible {
     pose: Pose,
     /// Le slot ciblé (rien dans un verse vide : la copie va à l'origine).
     slot: Option<(String, Pose)>,
+    /// Retournée parce que l'autre sens chevauchait davantage.
+    retournee: bool,
 }
 
 pub(super) struct Glisse {
@@ -273,6 +283,65 @@ fn jouer(pose: Pose, pivot: Pose, r: &Reglage, delta: f64) -> Pose {
         }
         Jeu::Translation => (std::array::from_fn(|i| pose.0[i] + a[i] * delta), pose.1),
     }
+}
+
+/// Vrai si deux degrés de liberté d'assemblage ont des axes opposés : la liaison
+/// permet deux sens.
+fn deux_sens(ddl: &[Ddl]) -> bool {
+    let axes: Vec<[f64; 3]> = ddl.iter().map(|d| norme(d.axe.map(|x| x as f64))).collect();
+    axes.iter().enumerate().any(|(i, a)| axes[i + 1..].iter().any(|b| a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < -0.999))
+}
+
+/// La pose `pose` retournée : un demi-tour autour de l'axe X du repère `pivot`,
+/// par son origine.
+fn retourner(pose: Pose, pivot: Pose) -> Pose {
+    let q = autour(norme(slots::tourner(pivot.1, [1.0, 0.0, 0.0])), 180.0);
+    let t = slots::tourner(q, std::array::from_fn(|i| pose.0[i] - pivot.0[i]));
+    (std::array::from_fn(|i| pivot.0[i] + t[i]), unite(slots::produit(q, pose.1)))
+}
+
+/// Les distances le long du rayon (o, d), dans le repère du maillage, où il
+/// traverse un triangle de `m`.
+fn traversees(m: &Maillage, o: [f64; 3], d: [f64; 3], mut f: impl FnMut(f64)) {
+    for tri in m.sommets.chunks_exact(33) {
+        let p = |j: usize| -> [f64; 3] { std::array::from_fn(|k| tri[j * 11 + k] as f64) };
+        let (a, b, c) = (p(0), p(1), p(2));
+        let e1: [f64; 3] = std::array::from_fn(|k| b[k] - a[k]);
+        let e2: [f64; 3] = std::array::from_fn(|k| c[k] - a[k]);
+        let pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+        let det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let tv: [f64; 3] = std::array::from_fn(|k| o[k] - a[k]);
+        let u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+        let v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+        if t > 1e-6 {
+            f(t);
+        }
+    }
+}
+
+/// Vrai si le point `p` (monde) est à l'intérieur de la brique `pc` : dans sa
+/// boîte, en retrait d'une marge (un point posé sur sa surface n'y est pas), et
+/// d'un nombre impair de traversées par un rayon oblique.
+fn dedans(pc: &Piece, p: [f64; 3]) -> bool {
+    const MARGE: f64 = 0.02;
+    let l = slots::tourner(inverse(pc.pose.1), std::array::from_fn(|k| p[k] - pc.pose.0[k]));
+    if (0..3).any(|k| l[k] < pc.m.min[k] as f64 + MARGE || l[k] > pc.m.max[k] as f64 - MARGE) {
+        return false;
+    }
+    let mut n = 0;
+    traversees(&pc.m, l, norme([0.5774, 0.5887, 0.5658]), |_| n += 1);
+    n % 2 == 1
 }
 
 /// Le rayon du doigt (x, y) dans la vue de la caméra `c` (rectangle `r`).
@@ -506,7 +575,7 @@ impl App {
         let sauf = if meme { prise.inst } else { None };
         // Un verse vide reçoit la copie à l'origine
         if v.brique.is_none() && !v.est_construction() {
-            return Some(Cible { cellule: f, verse: cel.verse, pose: ([0.0; 3], slots::DROIT), slot: None });
+            return Some(Cible { cellule: f, verse: cel.verse, pose: ([0.0; 3], slots::DROIT), slot: None, retournee: false });
         }
         if prise.slot.is_empty() || !self.en_3d(f) {
             return None;
@@ -517,8 +586,61 @@ impl App {
         let libre = |i: usize, p: [f64; 3]| !tous.iter().any(|(j, _, _, s)| *j != i && distance(s.0, p) < COINCIDENCE);
         let (o, d) = rayon(&cel.cam, r, x, y);
         let (i, point) = toucher(&pieces, sauf, o, d)?;
-        let (_, id, _, s) = tous.iter().filter(|(j, _, t, s)| *j == i && self.liaison_entre(&prise.type_id, t).is_some() && libre(i, s.0)).min_by(|a, b| distance(a.3 .0, point).total_cmp(&distance(b.3 .0, point)))?;
-        Some(Cible { cellule: f, verse: cel.verse, pose: accrocher(*s, prise.local), slot: Some((id.clone(), *s)) })
+        let (_, id, t, s) = tous.iter().filter(|(j, _, t, s)| *j == i && self.liaison_entre(&prise.type_id, t).is_some() && libre(i, s.0)).min_by(|a, b| distance(a.3 .0, point).total_cmp(&distance(b.3 .0, point)))?;
+        let droit = accrocher(*s, prise.local);
+        // Une liaison à deux sens : celui qui chevauche le moins
+        let mut pose = droit;
+        let mut retournee = false;
+        if self.liaison_entre(&prise.type_id, t).is_some_and(|l| deux_sens(&l.ddl_assemblage)) {
+            let envers = retourner(droit, *s);
+            let cible: Vec<&Piece> = pieces.iter().filter(|p| sauf.is_none() || p.inst != sauf).collect();
+            let (a, b) = (self.chevauchements(prise, droit, &cible), self.chevauchements(prise, envers, &cible));
+            if b.0 < a.0 || (b.0 == a.0 && b.1 > a.1) {
+                (pose, retournee) = (envers, true);
+            }
+        }
+        Some(Cible { cellule: f, verse: cel.verse, pose, slot: Some((id.clone(), *s)), retournee })
+    }
+
+    /// Ce que le bloc saisi, posé à `pose` (repère du bloc), chevauche des briques
+    /// `cible` : (chevauchements, connexions). Un chevauchement : deux slots qui
+    /// coïncident sans liaison qui les relie, ou un slot (non emboîté) ou le centre
+    /// d'une brique à l'intérieur d'une brique de l'autre côté. Une connexion : deux
+    /// slots qui coïncident par une liaison.
+    fn chevauchements(&self, prise: &Prise, pose: Pose, cible: &[&Piece]) -> (usize, usize) {
+        let bloc: Vec<Piece> = prise.bloc.iter().map(|(b, m, p)| Piece { inst: None, brique: b, pose: composer(pose, *p), m: m.clone() }).collect();
+        let les_slots = |ps: &[&Piece]| -> Vec<(usize, String, Pose)> { ps.iter().enumerate().flat_map(|(i, p)| p.slots().into_iter().map(move |(_, t, s)| (i, t, s))).collect() };
+        let refs: Vec<&Piece> = bloc.iter().collect();
+        let (a, b) = (les_slots(&refs), les_slots(cible));
+        let (mut chevauche, mut connexions) = (0, 0);
+        let mut emboite_a = vec![false; a.len()];
+        let mut emboite_b = vec![false; b.len()];
+        for (ia, (_, ta, sa)) in a.iter().enumerate() {
+            for (ib, (_, tb, sb)) in b.iter().enumerate() {
+                if distance(sa.0, sb.0) >= COINCIDENCE {
+                    continue;
+                }
+                if self.liaison_entre(ta, tb).is_some() {
+                    connexions += 1;
+                    emboite_a[ia] = true;
+                    emboite_b[ib] = true;
+                } else {
+                    chevauche += 1;
+                }
+            }
+        }
+        // Les points d'un côté dans les briques de l'autre
+        let centre = |p: &Piece| composer(p.pose, (std::array::from_fn(|k| ((p.m.min[k] + p.m.max[k]) / 2.0) as f64), slots::DROIT)).0;
+        let points = |ps: &[&Piece], s: &[(usize, String, Pose)], emboite: &[bool]| -> Vec<[f64; 3]> {
+            ps.iter().map(|p| centre(*p)).chain(s.iter().zip(emboite).filter(|(_, e)| !**e).map(|((_, _, x), _)| x.0)).collect()
+        };
+        for p in points(&refs, &a, &emboite_a) {
+            chevauche += cible.iter().filter(|c| dedans(c, p)).count();
+        }
+        for p in points(cible, &b, &emboite_b) {
+            chevauche += refs.iter().filter(|c| dedans(c, p)).count();
+        }
+        (chevauche, connexions)
     }
 
     /// Fait du verse `vi` un brouillon s'il ne l'est pas : sa construction copiée
@@ -580,11 +702,36 @@ impl App {
         st.enregistrer_brouillon(k).map(|_| ())
     }
 
+    /// Retourne la brique sélectionnée de la cellule `f` sur sa jonction choisie
+    /// (sinon la première) dont la liaison permet deux sens.
+    fn retourner_selection(&mut self, f: CelluleId) -> Result<String, String> {
+        let sel = self.selection.get(&f).cloned().ok_or("aucune brique sélectionnée")?;
+        let inst = sel.inst.ok_or("la brique seule d'un verse n'a pas de jonction")?;
+        let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+        let (pose, nom, liaison) = {
+            let pieces = self.pieces(&self.verses[vi]);
+            let i = pieces.iter().position(|p| p.inst == Some(inst)).ok_or("brique introuvable")?;
+            let j = self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).ok_or("aucune jonction de cette brique ne permet deux sens")?;
+            (retourner(pieces[i].pose, j.pivot), pieces[i].brique.nom.clone(), j.liaison)
+        };
+        self.placer(vi, inst, pose)?;
+        self.brouillon_a_ecrire = None;
+        self.ecrire_brouillon(vi)?;
+        Ok(format!("{nom} retournée sur sa jonction « {liaison} »."))
+    }
+
+    /// La jonction de la brique `i` à retourner : la choisie si sa liaison permet
+    /// deux sens, sinon la première qui le permet.
+    fn jonction_a_retourner(&self, pieces: &[Piece], i: usize, choisie: Option<&Jonction>) -> Option<JonctionVue> {
+        let choisie = choisie.and_then(|j| self.jonction_vue(pieces, i, j)).filter(|j| deux_sens(&j.ddl));
+        choisie.or_else(|| self.jonctions(pieces, i).into_iter().find(|j| deux_sens(&j.ddl)))
+    }
+
     /// Pose le bloc saisi dans le verse de la cible : une copie dans un autre verse
     /// (un verse vide reçoit une brique du catalogue seule), un déplacement dans le
     /// sien.
     fn poser(&mut self, prise: &Prise, c: &Cible) -> Result<String, String> {
-        let ou = c.slot.as_ref().map_or(String::new(), |s| format!(", slot {} sur slot {}", prise.slot, s.0));
+        let ou = c.slot.as_ref().map_or(String::new(), |s| format!(", slot {} sur slot {}{}", prise.slot, s.0, if c.retournee { ", retournée" } else { "" }));
         let pose = (en_f32(c.pose.0), en_f32(c.pose.1));
         // Un déplacement dans son propre verse
         if c.verse == prise.verse {
@@ -774,6 +921,13 @@ impl App {
         if cx.icone_discrete(sub_id(RETIRER, f as usize), Rect::new(c.right() - 3.0 * h - m, c.y + m, h, h), Icon::Corbeille) {
             self.active = f;
             self.avis_assemblage = Some(self.retirer(f).unwrap_or_else(|e| e));
+            return;
+        }
+        // La retourner, si une de ses jonctions permet deux sens : à gauche de la
+        // corbeille
+        if sel.inst.is_some() && self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).is_some() && cx.icone_discrete(sub_id(RETOURNER, f as usize), Rect::new(c.right() - 4.0 * h - m, c.y + m, h, h), Icon::Retourner) {
+            self.active = f;
+            self.avis_assemblage = Some(self.retourner_selection(f).unwrap_or_else(|e| e));
             return;
         }
         // Les jonctions : un toucher choisit (ou ne choisit plus)
@@ -1048,6 +1202,11 @@ impl App {
                 }
                 self.verrouiller(f, oui);
                 Ok(format!("cellule {f} {}", if oui { "verrouillée" } else { "déverrouillée" }))
+            }
+            "assembleur-retourner" => {
+                let msg = self.retourner_selection(f)?;
+                self.avis_assemblage = Some(msg.clone());
+                Ok(msg)
             }
             "assembleur-retirer" => {
                 let msg = self.retirer(f)?;
