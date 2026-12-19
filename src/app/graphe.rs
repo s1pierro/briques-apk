@@ -1,0 +1,407 @@
+//! Le graphe des classes d'équivalence d'un assemblage, calculé quand une cellule
+//! Assembleur de son verse est verrouillée, et le mode Graphe qui le présente.
+//!
+//! Comme rBang (AsmVerse.computeComponents) : une jonction (deux slots qui
+//! coïncident par une liaison de la méca) est rigide si sa liaison n'a aucun
+//! degré de liberté de simulation ; les briques reliées par des jonctions rigides
+//! forment une classe d'équivalence. Les autres jonctions entre deux classes sont
+//! les liaisons cinématiques, arêtes du graphe ; celles d'une même liaison entre
+//! les deux mêmes classes, coaxiales, n'en font qu'une (signalée « ×n »).
+//!
+//! La mobilité, de Grübler généralisée : M = 6(n − c − l) + Σf, n classes, c
+//! composantes connexes du graphe, l liaisons, f leurs degrés de liberté.
+
+use super::*;
+
+const NOEUDS: Id = id("noeuds-graphe");
+/// Deux slots coïncident sous cette distance (rBang).
+const COINCIDENCE: f64 = 0.12;
+/// Deux jonctions sont coaxiales si leurs axes sont parallèles et leurs pivots sur
+/// une même droite, à cette distance près.
+const COAXIAL: f64 = 0.1;
+
+/// Les couleurs des classes, tour à tour.
+pub(super) const COULEURS: [[u8; 3]; 8] = [[0xE0, 0x6C, 0x4F], [0x4F, 0x9D, 0xE0], [0x5C, 0xC0, 0x6A], [0xE0, 0xB0, 0x40], [0xA0, 0x6C, 0xE0], [0x40, 0xC0, 0xC0], [0xE0, 0x60, 0xA8], [0x9A, 0xA0, 0x50]];
+
+#[derive(Clone, Debug)]
+pub struct Graphe {
+    /// La construction dont il est tiré.
+    pub construction: String,
+    /// Chaque classe : les rangs d'instance de ses briques.
+    pub classes: Vec<Vec<usize>>,
+    pub aretes: Vec<Arete>,
+    /// La disposition des classes, dans [-1, 1]².
+    pub positions: Vec<[f32; 2]>,
+    /// Les composantes connexes du graphe.
+    pub composantes: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Arete {
+    pub a: usize,
+    pub b: usize,
+    pub liaison: String,
+    /// Pivot, glissière, pivot glissant, rotule.
+    pub genre: String,
+    /// Ses degrés de liberté.
+    pub f: u32,
+    /// Les jonctions coaxiales regroupées.
+    pub n: usize,
+}
+
+impl Graphe {
+    /// (n, c, l, Σf, M).
+    pub fn mobilite(&self) -> (usize, usize, usize, u32, i64) {
+        let (n, c, l) = (self.classes.len(), self.composantes, self.aretes.len());
+        let f: u32 = self.aretes.iter().map(|a| a.f).sum();
+        (n, c, l, f, 6 * (n as i64 - c as i64 - l as i64) + f as i64)
+    }
+}
+
+type V = [f64; 3];
+
+fn sous(a: V, b: V) -> V {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn scal(a: V, b: V) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn longueur(a: V) -> f64 {
+    scal(a, a).sqrt()
+}
+
+/// Les degrés de liberté de simulation d'une liaison, sans compter deux fois un
+/// axe et son opposé : (nombre, genre, premier axe).
+fn jeu(ddl: &[Ddl]) -> (u32, String, Option<V>) {
+    let mut vus: Vec<(String, V)> = Vec::new();
+    for d in ddl {
+        let a = d.axe.map(|x| x as f64);
+        let l = longueur(a);
+        let a = if l < 1e-9 { [0.0, 0.0, 1.0] } else { a.map(|x| x / l) };
+        if !vus.iter().any(|(g, b)| *g == d.genre && scal(a, *b).abs() > 0.999) {
+            vus.push((d.genre.clone(), a));
+        }
+    }
+    let f = vus
+        .iter()
+        .map(|(g, _)| match g.as_str() {
+            "rotation" | "translation" => 1,
+            "cylindrical" => 2,
+            "ball" => 3,
+            _ => 0,
+        })
+        .sum();
+    let noms: Vec<&str> = vus
+        .iter()
+        .map(|(g, _)| match g.as_str() {
+            "rotation" => "pivot",
+            "translation" => "glissière",
+            "cylindrical" => "pivot glissant",
+            "ball" => "rotule",
+            _ => "?",
+        })
+        .collect();
+    let genre = noms.join(" + ");
+    let mut lettres = genre.chars();
+    let genre = lettres.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + lettres.as_str());
+    (f, genre, vus.iter().find(|(g, _)| g != "ball").map(|(_, a)| *a))
+}
+
+/// La disposition des classes, par forces (Fruchterman-Reingold), depuis un
+/// cercle : déterministe.
+fn disposer(n: usize, aretes: &[(usize, usize)]) -> Vec<[f32; 2]> {
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![[0.0, 0.0]];
+    }
+    let mut p: Vec<[f32; 2]> = (0..n)
+        .map(|i| {
+            let t = i as f32 / n as f32 * std::f32::consts::TAU;
+            [t.cos(), t.sin()]
+        })
+        .collect();
+    let k = (4.0 / n as f32).sqrt();
+    let mut temp = 0.2f32;
+    for _ in 0..300 {
+        let mut d = vec![[0.0f32; 2]; n];
+        for i in 0..n {
+            for j in 0..n {
+                if i != j {
+                    let (dx, dy) = (p[i][0] - p[j][0], p[i][1] - p[j][1]);
+                    let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+                    let f = k * k / l;
+                    d[i][0] += dx / l * f;
+                    d[i][1] += dy / l * f;
+                }
+            }
+        }
+        for &(a, b) in aretes {
+            let (dx, dy) = (p[a][0] - p[b][0], p[a][1] - p[b][1]);
+            let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+            let f = l * l / k;
+            d[a][0] -= dx / l * f;
+            d[a][1] -= dy / l * f;
+            d[b][0] += dx / l * f;
+            d[b][1] += dy / l * f;
+        }
+        for i in 0..n {
+            let l = (d[i][0] * d[i][0] + d[i][1] * d[i][1]).sqrt().max(1e-6);
+            let s = l.min(temp) / l;
+            p[i][0] += d[i][0] * s;
+            p[i][1] += d[i][1] * s;
+        }
+        temp *= 0.985;
+    }
+    // Ramenée dans [-1, 1]²
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for q in &p {
+        for k in 0..2 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    let e = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-6) / 2.0;
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    p.iter().map(|q| [(q[0] - c[0]) / e, (q[1] - c[1]) / e]).collect()
+}
+
+fn racine(p: &mut [usize], mut i: usize) -> usize {
+    while p[i] != i {
+        p[i] = p[p[i]];
+        i = p[i];
+    }
+    i
+}
+
+impl App {
+    /// Le graphe du verse `vi`, si toutes ses briques sont prêtes.
+    fn calculer_graphe(&self, vi: usize) -> Option<Graphe> {
+        let v = self.verses.get(vi)?;
+        let k = v.construction.as_ref();
+        let pieces = self.pieces(v);
+        let attendues = k.map_or(usize::from(v.brique.is_some()), |k| k.instances.len());
+        if pieces.len() != attendues || pieces.is_empty() {
+            return None;
+        }
+        let slots: Vec<Vec<(String, V, slots::Quat)>> = pieces.iter().map(|p| p.slots_monde()).collect();
+        // Les jonctions : (i, j, liaison, pivot, rotation du pivot)
+        let mut jonctions = Vec::new();
+        for i in 0..pieces.len() {
+            for j in i + 1..pieces.len() {
+                for (ta, pa, _) in &slots[i] {
+                    for (tb, pb, qb) in &slots[j] {
+                        if longueur(sous(*pa, *pb)) < COINCIDENCE {
+                            if let Some(l) = self.liaison_entre(ta, tb) {
+                                jonctions.push((i, j, l, *pb, *qb));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Les classes : réunies par les jonctions rigides
+        let mut parent: Vec<usize> = (0..pieces.len()).collect();
+        for (i, j, l, _, _) in &jonctions {
+            if l.ddl.is_empty() {
+                let (a, b) = (racine(&mut parent, *i), racine(&mut parent, *j));
+                parent[a] = b;
+            }
+        }
+        let mut rang: HashMap<usize, usize> = HashMap::new();
+        let mut classes: Vec<Vec<usize>> = Vec::new();
+        let mut classe_de = vec![0; pieces.len()];
+        for (i, p) in pieces.iter().enumerate() {
+            let r = racine(&mut parent, i);
+            let c = *rang.entry(r).or_insert_with(|| {
+                classes.push(Vec::new());
+                classes.len() - 1
+            });
+            classe_de[i] = c;
+            classes[c].push(p.inst.unwrap_or(0));
+        }
+        // Les liaisons cinématiques entre classes, les coaxiales regroupées
+        let mut aretes: Vec<(Arete, Option<(V, V)>)> = Vec::new();
+        for (i, j, l, pivot, q) in &jonctions {
+            let (a, b) = (classe_de[*i], classe_de[*j]);
+            if l.ddl.is_empty() || a == b {
+                continue;
+            }
+            let (f, genre, axe) = jeu(&l.ddl);
+            let droite = axe.map(|x| (*pivot, slots::tourner(*q, x)));
+            let (a, b) = (a.min(b), a.max(b));
+            let meme = aretes.iter_mut().find(|(e, d)| {
+                e.a == a
+                    && e.b == b
+                    && e.liaison == l.nom
+                    && match (d, droite) {
+                        (Some((p0, u)), Some((p1, w))) => {
+                            let d = sous(p1, *p0);
+                            scal(*u, w).abs() > 0.999 && longueur(sous(d, u.map(|x| x * scal(d, *u)))) < COAXIAL
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    }
+            });
+            match meme {
+                Some((e, _)) => e.n += 1,
+                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), genre, f, n: 1 }, droite)),
+            }
+        }
+        let aretes: Vec<Arete> = aretes.into_iter().map(|(e, _)| e).collect();
+        // Les composantes connexes du graphe
+        let mut p: Vec<usize> = (0..classes.len()).collect();
+        for e in &aretes {
+            let (x, y) = (racine(&mut p, e.a), racine(&mut p, e.b));
+            p[x] = y;
+        }
+        let composantes = (0..classes.len()).filter(|&i| racine(&mut p, i) == i).count();
+        let positions = disposer(classes.len(), &aretes.iter().map(|e| (e.a, e.b)).collect::<Vec<_>>());
+        let id = k.map_or(v.brique.clone().unwrap_or_default(), |k| k.id.clone());
+        Some(Graphe { construction: id, classes, aretes, positions, composantes })
+    }
+
+    /// Calcule le graphe des verses qu'une cellule Assembleur verrouillée montre
+    /// (dès que leurs briques sont prêtes), et l'oublie au déverrouillage.
+    pub(super) fn suivre_graphes(&mut self) {
+        for vi in 0..self.verses.len() {
+            let verrouille = self.cellules.iter().any(|(f, c)| c.verse == vi && self.verrouillee(*f));
+            match (verrouille, self.verses[vi].graphe.is_some()) {
+                (true, false) => {
+                    if let Some(g) = self.calculer_graphe(vi) {
+                        self.verses[vi].graphe = Some(Arc::new(g));
+                    }
+                }
+                (false, true) => {
+                    self.verses[vi].graphe = None;
+                    self.classe_choisie.remove(&vi);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// La classe choisie du verse `vi` : les rangs d'instance de ses briques.
+    pub(super) fn instances_choisies(&self, vi: usize) -> Option<&[usize]> {
+        let g = self.verses.get(vi)?.graphe.as_ref()?;
+        g.classes.get(*self.classe_choisie.get(&vi)?).map(|c| c.as_slice())
+    }
+
+    /// Les briques d'une classe, par nom : « ×2 brique technic 1x1 ».
+    fn briques_de(&self, vi: usize, classe: &[usize]) -> Vec<String> {
+        let Some(k) = self.verses.get(vi).and_then(|v| v.construction.as_ref()) else {
+            return self.verses.get(vi).and_then(|v| v.brique.as_deref()).and_then(|b| self.brique_par_id(b)).map(|b| vec![b.nom.clone()]).unwrap_or_default();
+        };
+        let mut noms: Vec<(String, usize)> = Vec::new();
+        for i in classe {
+            let Some(x) = k.instances.get(*i) else { continue };
+            let nom = k.briques.iter().find(|b| b.id == x.brique).map_or(x.brique.clone(), |b| b.nom.clone());
+            match noms.iter_mut().find(|(n, _)| *n == nom) {
+                Some((_, c)) => *c += 1,
+                None => noms.push((nom, 1)),
+            }
+        }
+        noms.into_iter().map(|(n, c)| if c > 1 { format!("×{c} {n}") } else { n }).collect()
+    }
+
+    /// Le mode Graphe de la cellule `f` (rectangle `c`) : les classes en pastilles,
+    /// les liaisons en traits, la mobilité en tête, les briques de la classe
+    /// touchée au bas. Un doigt déplace le dessin, deux le zooment.
+    pub(super) fn contenu_graphe(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let col = cx.couleurs();
+        let dp = cx.dp;
+        let Some(vi) = self.cellules.get(&f).map(|x| x.verse) else { return };
+        let Some(v) = self.verses.get(vi) else { return };
+        cx.clip(Some(c));
+        let Some(g) = v.graphe.clone() else {
+            let t = format!("Verrouille une cellule Assembleur de « {} » pour calculer son graphe.", v.nom);
+            let t = cx.raccourcir(&t, 13.5, c.w - 24.0 * dp);
+            cx.centered(c, &t, 13.5, col.pale);
+            cx.clip(None);
+            return;
+        };
+        let (n, cc, l, sf, m) = g.mobilite();
+        let tete = format!("{n} classe{} · {l} liaison{} · M = 6({n} − {cc} − {l}) + {sf} = {m}", if n > 1 { "s" } else { "" }, if l > 1 { "s" } else { "" });
+        let tete = cx.raccourcir(&tete, 13.5, c.w - 20.0 * dp);
+        cx.text_at(c.x + 10.0 * dp, c.y + 16.0 * dp, &tete, 13.5, col.texte);
+        let (dx, dy, z) = self.vues_graphe.get(&f).copied().unwrap_or((0.0, 0.0, 1.0));
+        let r = 0.36 * c.w.min(c.h - 40.0 * dp).max(40.0 * dp) * z;
+        let centre = [c.cx() + dx, c.y + 32.0 * dp + (c.h - 32.0 * dp) / 2.0 + dy];
+        let ou = |i: usize| [centre[0] + g.positions[i][0] * r, centre[1] + g.positions[i][1] * r];
+        // Les liaisons, leurs genres au milieu
+        for e in &g.aretes {
+            let (a, b) = (ou(e.a), ou(e.b));
+            cx.dl.line(a, b, 2.0 * dp, col.pale);
+            let t = if e.n > 1 { format!("{} ×{}", e.genre, e.n) } else { e.genre.clone() };
+            let w = cx.measure(&t, 12.0) + 8.0 * dp;
+            let (mx, my) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+            let etiquette = Rect::new(mx - w / 2.0, my - 9.0 * dp, w, 18.0 * dp);
+            let [sr, sg, sb, _] = col.fond;
+            cx.dl.rrect(etiquette, 4.0 * dp, [sr, sg, sb, 220]);
+            cx.centered(etiquette, &t, 12.0, col.texte);
+        }
+        // Les classes
+        let choisie = self.classe_choisie.get(&vi).copied();
+        let rayon = 15.0 * dp;
+        let mut touchee = None;
+        for (i, cl) in g.classes.iter().enumerate() {
+            let p = ou(i);
+            let rect = Rect::new(p[0] - rayon, p[1] - rayon, 2.0 * rayon, 2.0 * rayon);
+            if choisie == Some(i) {
+                let e = rect.inset(-4.0 * dp);
+                cx.dl.rrect(e, e.h / 2.0, col.accent);
+            }
+            let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
+            cx.dl.rrect(rect, rayon, [cr, cg, cb, 255]);
+            cx.centered(rect, &format!("{}", i + 1), 13.0, [255, 255, 255, 255]);
+            cx.centered(Rect::new(p[0] - 40.0 * dp, p[1] + rayon, 80.0 * dp, 16.0 * dp), &briques(cl.len(), false), 11.0, col.pale);
+            if c.contains(p[0], p[1]) && cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + i), rect.inset(-6.0 * dp), None) {
+                touchee = Some(i);
+            }
+        }
+        // Les briques de la classe choisie, au bas
+        if let Some(i) = choisie.filter(|i| *i < g.classes.len()) {
+            let lignes = self.briques_de(vi, &g.classes[i]);
+            let h = 18.0 * dp;
+            let haut = h * (lignes.len().min(6) as f32 + 1.0) + 8.0 * dp;
+            let b = Rect::new(c.x + 8.0 * dp, c.bottom() - haut - 8.0 * dp, c.w - 16.0 * dp, haut);
+            let [sr, sg, sb, _] = col.surface;
+            cx.dl.rrect(b, 8.0 * dp, [sr, sg, sb, 235]);
+            let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
+            cx.text_at(b.x + 10.0 * dp, b.y + 4.0 * dp + h / 2.0, &format!("Classe {} : {}", i + 1, briques(g.classes[i].len(), false)), 13.0, [cr, cg, cb, 255]);
+            for (k, t) in lignes.iter().take(6).enumerate() {
+                let t = if k == 5 && lignes.len() > 6 { "…".to_string() } else { cx.raccourcir(t, 12.5, b.w - 24.0 * dp) };
+                cx.text_at(b.x + 16.0 * dp, b.y + 4.0 * dp + h * (k as f32 + 1.5), &t, 12.5, col.texte);
+            }
+        }
+        cx.clip(None);
+        if let Some(i) = touchee {
+            self.active = f;
+            if choisie == Some(i) {
+                self.classe_choisie.remove(&vi);
+            } else {
+                self.classe_choisie.insert(vi, i);
+            }
+        }
+    }
+
+    /// Pour le pilote : le graphe du verse de la cellule `f`.
+    pub(super) fn decrire_graphe(&self, f: CelluleId) -> Result<String, String> {
+        let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+        let v = self.verses.get(vi).ok_or("pas de verse")?;
+        let g = v.graphe.as_ref().ok_or(format!("pas de graphe pour « {} » : verrouiller une de ses cellules Assembleur", v.nom))?;
+        let (n, cc, l, sf, m) = g.mobilite();
+        let mut s = format!("graphe de « {} » ({}) : {n} classes, {cc} composantes, {l} liaisons, Σf = {sf}, M = {m}\n", v.nom, g.construction);
+        for (i, cl) in g.classes.iter().enumerate() {
+            s += &format!("classe {} : {}\n", i + 1, self.briques_de(vi, cl).join(", "));
+        }
+        for e in &g.aretes {
+            s += &format!("liaison {}–{} : {} « {} », {} ddl{}\n", e.a + 1, e.b + 1, e.genre, e.liaison, e.f, if e.n > 1 { format!(", {} jonctions coaxiales", e.n) } else { String::new() });
+        }
+        if let Some(i) = self.classe_choisie.get(&vi) {
+            s += &format!("classe choisie : {}\n", i + 1);
+        }
+        Ok(s)
+    }
+}

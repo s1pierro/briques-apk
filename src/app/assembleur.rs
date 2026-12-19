@@ -81,6 +81,11 @@ impl Piece<'_> {
     fn slots(&self) -> Vec<(String, String, Pose)> {
         self.slots_locaux().into_iter().map(|(id, t, l)| (id, t, composer(self.pose, l))).collect()
     }
+
+    /// Les slots dans le monde : (type, position, rotation).
+    pub(super) fn slots_monde(&self) -> Vec<(String, [f64; 3], Quat)> {
+        self.slots().into_iter().map(|(_, t, (p, q))| (t, p, q)).collect()
+    }
 }
 
 /// Ce que tient un doigt posé sur une brique.
@@ -447,7 +452,7 @@ impl App {
 
     /// La liaison de la méca qui relie ces deux types de slots (la première, comme
     /// rBang).
-    fn liaison_entre(&self, a: &str, b: &str) -> Option<&Liaison> {
+    pub(super) fn liaison_entre(&self, a: &str, b: &str) -> Option<&Liaison> {
         self.meca_vue()?.liaisons.iter().find(|l| l.paires.iter().any(|(x, y)| (x == a && y == b) || (x == b && y == a)))
     }
 
@@ -861,10 +866,16 @@ impl App {
             o = self.objets(v, MODE_ASSEMBLEUR);
         }
         let sel = self.selection.get(&f);
+        // Les briques de la classe touchée dans un graphe, en blanc
+        let classe = self.cellules.get(&f).and_then(|c| self.instances_choisies(c.verse));
         for (i, p) in pieces.iter().enumerate() {
             let place = placement(en_f32(p.pose.0), en_f32(p.pose.1));
             if sel.is_none_or(|s| s.inst != p.inst) {
-                o.push((p.m.clone(), place, 1.0));
+                if classe.is_some_and(|c| c.contains(&p.inst.unwrap_or(0))) {
+                    o.push((self.blanc(&p.m), place, SELECTIONNEE));
+                } else {
+                    o.push((p.m.clone(), place, 1.0));
+                }
                 continue;
             }
             o.push((self.blanc(&p.m), place, SELECTIONNEE));

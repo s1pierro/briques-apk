@@ -26,6 +26,8 @@ mod meca;
 use meca::{CopieMeca, GesteMeca};
 mod assembleur;
 use assembleur::{Glisse, Selection};
+mod graphe;
+use graphe::Graphe;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
 use std::collections::HashMap;
@@ -50,10 +52,10 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
+pub const MODES: [(&str, Icon); 7] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur), ("Graphe", Icon::Graphe)];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
@@ -66,6 +68,9 @@ const MODE_LISTE_SLOTS: u32 = 4;
 /// Une ou plusieurs briques ; on assemble en glissant une brique, par un de ses
 /// slots, d'une cellule Assembleur à une autre (voir `assembleur`).
 const MODE_ASSEMBLEUR: u32 = 5;
+/// Le graphe des classes d'équivalence du verse, calculé au verrouillage d'une de
+/// ses cellules Assembleur.
+const MODE_GRAPHE: u32 = 6;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -642,6 +647,9 @@ pub struct Verse {
     /// L'id de la construction enregistrée dont le brouillon est parti, que
     /// « Enregistrer » réécrit.
     pub origine: Option<String>,
+    /// Le graphe des classes d'équivalence, calculé tant qu'une cellule Assembleur
+    /// verrouillée montre ce verse.
+    pub graphe: Option<Arc<Graphe>>,
 }
 
 /// La copie de travail d'une brique dans le modeleur. Elle ne touche jamais le
@@ -679,7 +687,7 @@ impl Copie {
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false, origine: None }
+        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false, origine: None, graphe: None }
     }
 
     fn est_construction(&self) -> bool {
@@ -948,6 +956,10 @@ pub struct App {
     avis_assemblage: Option<String>,
     /// Mode Assembleur : la brique sélectionnée de chaque cellule, et sa jonction.
     selection: HashMap<CelluleId, Selection>,
+    /// Mode Graphe : le déplacement et le zoom de chaque cellule, et la classe
+    /// touchée de chaque verse.
+    vues_graphe: HashMap<CelluleId, (f32, f32, f32)>,
+    classe_choisie: HashMap<usize, usize>,
     /// Le verse dont le brouillon est à écrire quand les doigts se lèvent.
     brouillon_a_ecrire: Option<usize>,
     /// Les maillages blanchis des briques sélectionnées, et les cadrans.
@@ -1016,6 +1028,8 @@ impl App {
             glisse: None,
             avis_assemblage: None,
             selection: HashMap::new(),
+            vues_graphe: HashMap::new(),
+            classe_choisie: HashMap::new(),
             brouillon_a_ecrire: None,
             blancs: Default::default(),
             cadrans: Default::default(),
@@ -1566,7 +1580,7 @@ impl App {
     /// Modeleur).
     fn en_3d(&self, f: CelluleId) -> bool {
         match self.mode(f) {
-            MODE_ETAPES | MODE_LISTE_SLOTS => false,
+            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE => false,
             MODE_MODELEUR => self.verse_de(f).and_then(|v| v.edition.as_ref()).is_some_and(|e| e.brique.csg.is_some()),
             MODE_SLOTS => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
             _ => true,
@@ -2550,6 +2564,8 @@ impl App {
         if v >= self.verses.len() || self.verses.len() == 1 {
             return;
         }
+        // Les classes choisies suivent le rang des verses : oubliées
+        self.classe_choisie.clear();
         // Son assemblage en cours part avec lui
         if let (true, Some(k), Some(d)) = (self.verses[v].brouillon, &self.verses[v].construction, &self.dossier) {
             Stock::new(d).effacer_brouillon(&k.id);
@@ -2707,6 +2723,7 @@ impl App {
         let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
         let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active), &|mode| mode == MODE_ASSEMBLEUR);
         self.cadrer_cellules();
+        self.suivre_graphes();
         // Le cadenas des cellules Assembleur, à droite de la zone d'état de leur barre
         for p in &placees {
             let (e, h) = (p.etat, p.barre.h);
@@ -2725,6 +2742,14 @@ impl App {
         // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
         let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
+        // Dans une cellule Graphe, un doigt déplace le dessin, deux le zooment
+        if let Some((f, _)) = cible.filter(|(f, _)| self.mode(*f) == MODE_GRAPHE) {
+            self.active = f;
+            let v = self.vues_graphe.entry(f).or_insert((0.0, 0.0, 1.0));
+            v.0 += g.orbit.0 + g.pan.0;
+            v.1 += g.orbit.1 + g.pan.1;
+            v.2 = (v.2 * g.zoom).clamp(0.2, 6.0);
+        }
         if let Some((f, contenu)) = cible.filter(|(f, _)| self.cellules.contains_key(f) && self.en_3d(*f)) {
             self.active = f;
             let r = contenu;
@@ -2748,6 +2773,7 @@ impl App {
             if !self.en_3d(p.id) {
                 match self.mode(p.id) {
                     MODE_SLOTS | MODE_LISTE_SLOTS => self.contenu_slots(cx, p.id, c),
+                    MODE_GRAPHE => self.contenu_graphe(cx, p.id, c),
                     _ => self.contenu_modeleur(cx, p.id, c),
                 }
                 continue;
@@ -3522,7 +3548,7 @@ impl App {
             }
             "mode" => (|| {
                 if m.len() < 2 {
-                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>".into());
+                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>".into());
                 }
                 let nom = m[1..].join(" ");
                 let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;
@@ -3898,6 +3924,28 @@ impl App {
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
             "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" | "assembleur-retirer" | "assembleur-retourner" | "verrou" => self.piloter_assembleur(m),
+            "graphe" => (|| {
+                let f = match m.get(1) {
+                    Some(x) => x.parse().map_err(|_| format!("« {x} » : un numéro de cellule"))?,
+                    None => self.active,
+                };
+                self.decrire_graphe(f)
+            })(),
+            "graphe-classe" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let n = self.verses.get(vi).and_then(|v| v.graphe.as_ref()).map(|g| g.classes.len()).ok_or("pas de graphe pour le verse de la cellule active")?;
+                match m.get(1).map(|s| s.as_str()) {
+                    Some("aucune") => {
+                        self.classe_choisie.remove(&vi);
+                    }
+                    Some(x) => {
+                        let i: usize = x.parse().ok().filter(|i| (1..=n).contains(i)).ok_or(format!("graphe-classe 1 à {n} ou aucune"))?;
+                        self.classe_choisie.insert(vi, i - 1);
+                    }
+                    None => return Err("graphe-classe <n|aucune>".into()),
+                }
+                self.decrire_graphe(self.active)
+            })(),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
