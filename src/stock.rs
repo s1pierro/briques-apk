@@ -499,6 +499,16 @@ impl Stock {
         enregistrer(&self.dossier_constructions(), &k.id, EXT_CONSTRUCTION, &ecrire_construction(k))
     }
 
+    /// Met le fichier de la brique `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_brique(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_briques(), &self.racine.join("corbeille"), id, EXT_BRIQUE)
+    }
+
+    /// Met le fichier de la construction `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_construction(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_constructions(), &self.racine.join("corbeille"), id, EXT_CONSTRUCTION)
+    }
+
     pub fn briques(&self) -> Lus<Brique> {
         lire_dossier(&self.dossier_briques(), EXT_BRIQUE, lire_brique)
     }
@@ -536,6 +546,27 @@ fn enregistrer(dossier: &Path, id: &str, ext: &str, texte: &str) -> Result<PathB
     std::fs::write(&provisoire, texte).map_err(|e| format!("{} : {e}", provisoire.display()))?;
     std::fs::rename(&provisoire, &chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
     Ok(chemin)
+}
+
+/// Déplace `<dossier>/<id>.<ext>` dans la corbeille, hors du catalogue ; un nom
+/// déjà pris dans la corbeille reçoit un numéro.
+fn jeter(dossier: &Path, corbeille: &Path, id: &str, ext: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
+        return Err(format!("id « {id} » impossible comme nom de fichier"));
+    }
+    let chemin = dossier.join(format!("{id}.{ext}"));
+    if !chemin.is_file() {
+        return Err(format!("{} absent", chemin.display()));
+    }
+    std::fs::create_dir_all(corbeille).map_err(|e| format!("{} : {e}", corbeille.display()))?;
+    let mut dest = corbeille.join(format!("{id}.{ext}"));
+    let mut k = 1;
+    while dest.exists() {
+        dest = corbeille.join(format!("{id}-{k}.{ext}"));
+        k += 1;
+    }
+    std::fs::rename(&chemin, &dest).map_err(|e| format!("{} : {e}", dest.display()))?;
+    Ok(dest)
 }
 
 /// Lit chaque `*.<ext>` d'un dossier, par ordre de nom. Un dossier absent est vide.

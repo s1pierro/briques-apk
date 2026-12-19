@@ -712,6 +712,37 @@ impl Cx<'_> {
         clicked
     }
 
+    /// Une rangée de pastilles de couleur, passant à la ligne s'il le faut ; la
+    /// choisie est cerclée de l'accent. Renvoie le rang de la pastille touchée.
+    pub fn pastilles(&mut self, b: &mut Body, id: Id, couleurs: &[Color], choisie: Option<usize>) -> Option<usize> {
+        let (dp, c) = (self.dp, self.couleurs());
+        let s = 26.0 * dp;
+        let ecart = 12.0 * dp;
+        let h = s + 14.0 * dp;
+        let (mut x, mut y) = (b.x + 4.0 * dp, b.y);
+        let mut touche = None;
+        for (i, col) in couleurs.iter().enumerate() {
+            if x > b.x + 4.0 * dp && x + s > b.x + b.w {
+                (x, y) = (b.x + 4.0 * dp, y + h);
+            }
+            let r = Rect::new(x, y + (h - s) / 2.0, s, s);
+            let k = sub_id(id, i);
+            if self.ui.click(k, r.inset(-5.0 * dp), Some(b.id)) {
+                touche = Some(i);
+            }
+            if choisie == Some(i) || self.ui.pressed(k) {
+                self.dl.rrect(r.inset(-5.0 * dp), s / 2.0 + 5.0 * dp, c.accent);
+                self.dl.rrect(r.inset(-2.5 * dp), s / 2.0 + 2.5 * dp, c.fond);
+            }
+            // Un liseré, pour qu'une pastille blanche se voie sur fond clair
+            self.dl.rrect(r.inset(-1.0 * dp), s / 2.0 + 1.0 * dp, c.ligne);
+            self.dl.rrect(r, s / 2.0, *col);
+            x += s + ecart;
+        }
+        b.y = y + h;
+        touche
+    }
+
     /// Une rangée de liens texte, passant à la ligne s'il le faut. Renvoie le rang du
     /// lien touché.
     pub fn liens(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {

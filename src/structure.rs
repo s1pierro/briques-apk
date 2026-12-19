@@ -45,6 +45,17 @@ fn defauts(genre: &str) -> Vec<(String, f64)> {
     l.iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
 
+/// L'arbre d'une brique neuve : un cube 1 × 1 × 1.
+pub fn depart(graine: &mut u64) -> Arbre {
+    let mut a = Arbre { racine: String::new(), etapes: Vec::new() };
+    let id = nouvel_id(&a, graine);
+    let mut c = neuve(id.clone(), "cube");
+    c.nombres = vec![("x".into(), 1.0), ("y".into(), 1.0), ("z".into(), 1.0)];
+    a.etapes.push(c);
+    a.racine = id;
+    a
+}
+
 /// Un id neuf, à la façon de rBang : « step- » et 7 caractères en base 36.
 pub fn nouvel_id(a: &Arbre, graine: &mut u64) -> String {
     loop {

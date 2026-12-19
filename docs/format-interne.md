@@ -160,3 +160,10 @@ présents dans les briques de la construction.
 Un verse qui montre une construction l'enregistre dans
 constructions/<id>.construction ; espace.txt n'en garde que l'id
 (`construction = co-…`) au lieu des lignes `instance` actuelles.
+
+## Corbeille
+
+Supprimer une brique ou une construction depuis le Catalogue déplace son fichier
+dans `corbeille/` (à côté de `briques/` et `constructions/`), hors du catalogue.
+Pour la récupérer, remettre le fichier dans son dossier. Un nom déjà pris dans la
+corbeille reçoit un numéro (`br-xxx-1.brique`).

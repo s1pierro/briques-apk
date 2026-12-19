@@ -42,7 +42,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
@@ -83,6 +83,9 @@ const LIGNES_ETAPES: Id = id("lignes-etapes");
 const CHAMPS: Id = id("champs-etape");
 const ACTIONS: Id = id("actions-modeleur");
 const STRUCT: Id = id("structure-etape");
+const NOM_BRIQUE: Id = id("nom-brique");
+const COULEURS_BRIQUE: Id = id("pastilles-brique");
+const GESTES_CATALOGUE: Id = id("gestes-catalogue");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -271,6 +274,8 @@ fn en_place(a: &Arbre, id: &str, mut v: Volume) -> Option<Volume> {
 #[derive(Clone, Debug, PartialEq)]
 enum Champ {
     Nom,
+    /// Le nom de la brique elle-même (en tête du mode Étapes).
+    NomBrique,
     Nombre(String),
     /// (0 : déplacer, 1 : tourner, 2 : échelle ; l'axe).
     Vecteur(usize, usize),
@@ -344,6 +349,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
+        Champ::NomBrique => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -383,7 +389,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom => {}
+        Champ::Nom | Champ::NomBrique => {}
     }
     Ok(())
 }
@@ -791,6 +797,11 @@ pub struct App {
     structure: Option<(CelluleId, String, Menu)>,
     /// Pour les ids des étapes neuves.
     graine: u64,
+    /// La brique ou la construction (son id) dont la mise à la corbeille attend
+    /// confirmation.
+    jeter: Option<String>,
+    /// Le résultat du dernier geste du Catalogue (création, corbeille).
+    avis_catalogue: Option<String>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -842,6 +853,8 @@ impl App {
             vu: HashMap::new(),
             structure: None,
             graine: maintenant_ms(),
+            jeter: None,
+            avis_catalogue: None,
             calcul: None,
             acces: false,
             racine: None,
@@ -952,6 +965,18 @@ impl App {
     /// révision de plus si la valeur change.
     fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        if *champ == Champ::NomBrique {
+            let t = texte.trim();
+            if t.is_empty() {
+                return Err("le nom de la brique ne peut pas être vide".into());
+            }
+            if e.brique.nom != t {
+                e.brique.nom = t.into();
+                e.revision += 1;
+                self.abandon = None;
+            }
+            return Ok(());
+        }
         let et = e.brique.csg.as_mut().and_then(|a| a.etapes.iter_mut().find(|x| x.id == etape)).ok_or("étape introuvable")?;
         let avant = et.clone();
         appliquer_champ(et, champ, texte)?;
@@ -960,6 +985,102 @@ impl App {
             self.abandon = None;
         }
         Ok(())
+    }
+
+    /// Change la couleur de la brique de la copie de travail du verse `vi`.
+    fn colorer(&mut self, vi: usize, c: Color) -> Result<(), String> {
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        if e.brique.couleur != c {
+            e.brique.couleur = c;
+            e.revision += 1;
+            self.abandon = None;
+        }
+        Ok(())
+    }
+
+    /// Les couleurs proposées pour une brique : celles du catalogue, et la sienne.
+    fn palette(&self, actuelle: Color) -> Vec<Color> {
+        let mut l: Vec<Color> = Vec::new();
+        for b in self.catalogue.iter().flat_map(|c| c.briques()) {
+            if !l.contains(&b.couleur) {
+                l.push(b.couleur);
+            }
+        }
+        if !l.contains(&actuelle) {
+            l.push(actuelle);
+        }
+        l
+    }
+
+    /// Crée une brique (un cube 1 × 1 × 1), l'enregistre, et l'ouvre dans la
+    /// cellule active, passée en mode Étapes si elle était en Visualisation.
+    fn nouvelle_brique(&mut self) -> Result<String, String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let ms = maintenant_ms();
+        let mut graine = self.graine;
+        let a = structure::depart(&mut graine);
+        self.graine = graine;
+        let br = Brique {
+            id: format!("br-{}", base36(ms)),
+            nom: "Nouvelle brique".into(),
+            famille: String::new(),
+            sous_famille: String::new(),
+            couleur: [0xB4, 0xB4, 0xB4, 255],
+            forme: String::new(),
+            slots: Vec::new(),
+            csg: Some(a),
+            source: "briques".into(),
+            modifiee: stock::date_iso(ms),
+            origine: String::new(),
+        };
+        let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
+        self.relire();
+        self.choisir(Some(br.id.clone()));
+        let f = self.active;
+        if self.verse_de(f).and_then(|v| v.brique.as_deref()) != Some(br.id.as_str()) {
+            return Ok(format!("Créée : {} ({}), {} ; pas ouverte dans la cellule active.", br.nom, br.id, chemin.display()));
+        }
+        if self.mode(f) == 0 {
+            self.surface.changer_mode(f, MODE_ETAPES);
+        }
+        Ok(format!("Créée : {} ({}), {}", br.nom, br.id, chemin.display()))
+    }
+
+    /// Met une brique à la corbeille ; les verses qui la montraient se vident.
+    /// Refusé si une copie de travail modifiée en dépend.
+    fn jeter_brique(&mut self, id: &str) -> Result<String, String> {
+        if self.verses.iter().any(|v| v.brique.as_deref() == Some(id) && v.edition.as_ref().is_some_and(|e| e.revision > 0)) {
+            return Err("cette brique a une copie de travail modifiée : enregistre-la ou abandonne-la d'abord (mode Étapes)".into());
+        }
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let dest = Stock::new(dossier).jeter_brique(id)?;
+        for v in &mut self.verses {
+            if v.brique.as_deref() == Some(id) {
+                v.brique = None;
+                v.edition = None;
+            }
+        }
+        if self.detail.as_deref() == Some(id) {
+            self.detail = None;
+        }
+        self.jeter = None;
+        self.relire();
+        Ok(format!("Mise à la corbeille : {}", dest.display()))
+    }
+
+    /// Met une construction à la corbeille ; les verses qui la montraient se vident.
+    fn jeter_construction(&mut self, id: &str) -> Result<String, String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let dest = Stock::new(dossier).jeter_construction(id)?;
+        for v in &mut self.verses {
+            if v.construction.as_ref().is_some_and(|k| k.id == id) || v.a_charger.as_deref() == Some(id) {
+                v.construction = None;
+                v.a_charger = None;
+            }
+        }
+        self.jeter = None;
+        self.relire();
+        Ok(format!("Mise à la corbeille : {}", dest.display()))
     }
 
     /// Change la structure de l'arbre de la copie de travail du verse `vi` ; `f`
@@ -1131,6 +1252,33 @@ impl App {
             cx.note(&mut b, x);
         }
         let mut nouvelle: Option<Saisie> = None;
+        // Le nom et la couleur de la brique
+        let mut couleur: Option<Color> = None;
+        {
+            let (dp, pale) = (cx.dp, cx.couleurs().pale);
+            let h = (cx.commande() * 0.8).round();
+            let xl = b.x + 70.0 * dp;
+            let y = b.y + 6.0 * dp;
+            cx.text_at(b.x, y + h / 2.0, "brique", 13.5, pale);
+            let r = Rect::new(xl, y, b.x + b.w - xl, h);
+            let cle = sub_id(NOM_BRIQUE, f as usize);
+            match self.saisie.as_mut().filter(|s| s.cle == cle) {
+                Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                None => {
+                    let mut ed = Edition::new(&e.brique.nom);
+                    clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                    if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle) {
+                        nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::NomBrique, ed, erreur: false });
+                    }
+                }
+            }
+            b.y = y + h + 4.0 * dp;
+            let palette = self.palette(e.brique.couleur);
+            let i = palette.iter().position(|c| *c == e.brique.couleur);
+            if let Some(k) = cx.pastilles(&mut b, sub_id(COULEURS_BRIQUE, f as usize), &palette, i) {
+                couleur = Some(palette[k]);
+            }
+        }
         let infos: HashMap<&str, &InfoEtape> = rendu.map(|r| r.par_etape.iter().map(|x| (x.id.as_str(), x)).collect()).unwrap_or_default();
         let mut choix = None;
         let mut hors = false;
@@ -1380,6 +1528,11 @@ impl App {
                 e.choisie = c;
             }
             self.structure = None;
+        }
+        if let Some(c) = couleur {
+            if let Err(x) = self.colorer(vi, c) {
+                self.avis_modeleur = Some(x);
+            }
         }
         if let Some(g) = geste {
             let id = self.verses[vi].edition.as_ref().and_then(|e| e.choisie.clone()).unwrap_or_default();
@@ -2086,6 +2239,9 @@ impl App {
         let mut relire = false;
         let mut importer: Option<usize> = None;
         let mut stocker = false;
+        let mut creer = false;
+        let mut jeter_brique: Option<String> = None;
+        let mut jeter_construction: Option<String> = None;
         match self.onglet_catalogue {
             0 => {
                 stocker = cx.section_lien(&mut b, STOCKER, "STOCKAGE", "Importer depuis rBang");
@@ -2098,6 +2254,10 @@ impl App {
                 }
                 relire = cx.section_lien(&mut b, RELIRE, "BRIQUES", "Relire");
                 cx.note(&mut b, &origine(&c.briques, "rbang-bricks*.json"));
+                creer = cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 0), &["Nouvelle brique"]).is_some();
+                if let Some(x) = &self.avis_catalogue {
+                    cx.note(&mut b, x);
+                }
                 for (i, br) in c.briques().iter().enumerate() {
                     let choisie = self.brique_choisie() == Some(&br.id);
                     let info = format!("{} slots", br.slots.len());
@@ -2111,7 +2271,7 @@ impl App {
                     if !famille.is_empty() {
                         cx.note(&mut b, &format!("Famille : {famille}"));
                     }
-                    if br.forme != br.nom {
+                    if !br.forme.is_empty() && br.forme != br.nom {
                         cx.note(&mut b, &format!("Forme : {}", br.forme));
                     }
                     let mut types: Vec<(&str, usize)> = Vec::new();
@@ -2141,6 +2301,24 @@ impl App {
                             }
                         }
                         None => cx.note(&mut b, "Rendu : calcul en cours…"),
+                    }
+                    // La corbeille, après confirmation
+                    if self.jeter.as_deref() == Some(br.id.as_str()) {
+                        let n = c.constructions.iter().filter(|k| k.instances.iter().any(|i| i.brique == br.id)).count();
+                        let usage = match n {
+                            0 => String::new(),
+                            1 => " Une construction l'utilise : elle garde sa propre copie.".into(),
+                            n => format!(" {n} constructions l'utilisent : elles gardent leur propre copie."),
+                        };
+                        let retour = if br.source == "rbang" { " Un nouvel import depuis rBang la ramènerait." } else { "" };
+                        cx.note(&mut b, &format!("La brique va dans Briques/corbeille.{usage}{retour}"));
+                        match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 1), &["Confirmer la suppression", "Garder"]) {
+                            Some(0) => jeter_brique = Some(br.id.clone()),
+                            Some(_) => self.jeter = None,
+                            None => {}
+                        }
+                    } else if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 1), &["Supprimer la brique"]).is_some() {
+                        self.jeter = Some(br.id.clone());
                     }
                 }
                 if !c.sans_csg.is_empty() {
@@ -2190,6 +2368,9 @@ impl App {
                 } else {
                     cx.note(&mut b, "Toucher une construction l'ouvre dans un nouveau verse, montré par la cellule active.");
                 }
+                if let Some(x) = &self.avis_catalogue {
+                    cx.note(&mut b, x);
+                }
                 let montree = self.verse_de(self.active).and_then(|v| v.construction.as_ref()).map(|k| k.id.clone());
                 for (i, k) in c.constructions.iter().enumerate() {
                     let est = montree.as_ref() == Some(&k.id);
@@ -2205,6 +2386,16 @@ impl App {
                         let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
                         cx.row_info(&mut b, sub_id(LIGNES, 1000 + j), nom, None, &info, false);
                     }
+                    if self.jeter.as_deref() == Some(k.id.as_str()) {
+                        cx.note(&mut b, "La construction va dans Briques/corbeille ; les verses qui la montrent se vident.");
+                        match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 2), &["Confirmer la suppression", "Garder"]) {
+                            Some(0) => jeter_construction = Some(k.id.clone()),
+                            Some(_) => self.jeter = None,
+                            None => {}
+                        }
+                    } else if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 2), &["Supprimer la construction"]).is_some() {
+                        self.jeter = Some(k.id.clone());
+                    }
                 }
             }
         }
@@ -2212,6 +2403,15 @@ impl App {
         self.catalogue = Some(c);
         if stocker {
             self.bilan_import = Some(self.importer_rbang().unwrap_or_else(|e| e));
+        }
+        if creer {
+            self.avis_catalogue = Some(self.nouvelle_brique().unwrap_or_else(|e| e));
+        }
+        if let Some(id) = jeter_brique {
+            self.avis_catalogue = Some(self.jeter_brique(&id).unwrap_or_else(|e| e));
+        }
+        if let Some(id) = jeter_construction {
+            self.avis_catalogue = Some(self.jeter_construction(&id).unwrap_or_else(|e| e));
         }
         if relire {
             // Relire à la demande : les fichiers ont pu être modifiés à la main
@@ -2551,6 +2751,27 @@ impl App {
                 let hors = a.etapes.len() - structure::dans_l_arbre(a).len();
                 let choisie = e.choisie.as_ref().map_or("aucune".to_string(), |c| format!("{} {}", c, nom_etape(a, c)));
                 Ok(format!("{} étapes ({hors} hors de l'arbre), racine {}, étape choisie {choisie}, révision {}", a.etapes.len(), a.racine, e.revision))
+            })(),
+            "nouvelle-brique" => self.nouvelle_brique(),
+            "corbeille" => (|| {
+                let id = m.get(2).ok_or("corbeille <brique|construction> <id>")?.clone();
+                match m.get(1).map(|x| x.as_str()) {
+                    Some("brique") => self.jeter_brique(&id),
+                    Some("construction") => self.jeter_construction(&id),
+                    _ => Err("corbeille <brique|construction> <id>".into()),
+                }
+            })(),
+            "brique-nom" | "brique-couleur" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let x = m.get(1).ok_or("brique-nom <nom> ou brique-couleur <#rrggbb>")?;
+                if m[0] == "brique-nom" {
+                    self.modifier(vi, "", &Champ::NomBrique, &m[1..].join(" "))?;
+                } else {
+                    self.colorer(vi, crate::rbang::couleur(x))?;
+                }
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                let [r, g, b, _] = e.brique.couleur;
+                Ok(format!("{} « {} », couleur #{r:02x}{g:02x}{b:02x}, révision {}", e.brique.id, e.brique.nom, e.revision))
             })(),
             "enregistrer" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
