@@ -24,6 +24,8 @@ use crate::rbang::{Arbre, Brique, Catalogue, Construction, Ddl, Etape, Instance,
 use crate::slots;
 mod meca;
 use meca::{CopieMeca, GesteMeca};
+mod assembleur;
+use assembleur::Glisse;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
 use std::collections::HashMap;
@@ -48,10 +50,10 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [cellule], catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 5] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots)];
+pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
@@ -61,6 +63,9 @@ const MODE_ETAPES: u32 = 2;
 const MODE_SLOTS: u32 = 3;
 /// La liste des slots de la copie de travail et les champs du slot choisi.
 const MODE_LISTE_SLOTS: u32 = 4;
+/// Une ou plusieurs briques ; on assemble en glissant une brique, par un de ses
+/// slots, d'une cellule Assembleur à une autre (voir `assembleur`).
+const MODE_ASSEMBLEUR: u32 = 5;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -615,6 +620,9 @@ pub struct Verse {
     /// La copie de travail du modeleur, quand une cellule de ce verse est en mode
     /// Modeleur ou Étapes : toutes ses cellules la montrent.
     pub edition: Option<Copie>,
+    /// La construction est un assemblage en cours (mode Assembleur), gardé dans
+    /// Briques/brouillons tant qu'il n'est pas enregistré comme construction.
+    pub brouillon: bool,
 }
 
 /// La copie de travail d'une brique dans le modeleur. Elle ne touche jamais le
@@ -652,7 +660,7 @@ impl Copie {
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None }
+        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false }
     }
 
     fn est_construction(&self) -> bool {
@@ -913,6 +921,11 @@ pub struct App {
     /// premier type une fois touché).
     meca_copie: Option<CopieMeca>,
     meca_choix: Option<String>,
+    /// Le mode Assembleur : la brique saisie et sa cible, l'avis de la dernière
+    /// pose, le slot choisi d'un toucher dans chaque cellule (rang d'instance, id).
+    glisse: Option<Glisse>,
+    avis_assemblage: Option<String>,
+    slot_touche: HashMap<CelluleId, (Option<usize>, String)>,
     avis_meca: Option<String>,
     abandon_meca: bool,
     paire: Option<Option<String>>,
@@ -973,6 +986,9 @@ impl App {
             angle_slot: 90.0,
             meca_copie: None,
             meca_choix: None,
+            glisse: None,
+            avis_assemblage: None,
+            slot_touche: HashMap::new(),
             avis_meca: None,
             abandon_meca: false,
             paire: None,
@@ -1047,6 +1063,20 @@ impl App {
     fn suivre_constructions(&mut self) {
         let Some(c) = &self.catalogue else { return };
         for v in &mut self.verses {
+            // Un assemblage en cours se lit dans les brouillons
+            if let (true, Some(id), Some(d)) = (v.brouillon, &v.a_charger, &self.dossier) {
+                match Stock::new(d).lire_brouillon(id) {
+                    Ok(k) => {
+                        v.construction = Some(Arc::new(k));
+                        v.a_charger = None;
+                    }
+                    Err(e) => {
+                        crate::android::log(&format!("brouillon {id} : {e}"));
+                        v.brouillon = false;
+                    }
+                }
+                continue;
+            }
             if let Some(id) = &v.a_charger {
                 if let Some(k) = c.constructions.iter().find(|k| &k.id == id) {
                     v.construction = Some(Arc::new(k.clone()));
@@ -2450,6 +2480,10 @@ impl App {
         if v >= self.verses.len() || self.verses.len() == 1 {
             return;
         }
+        // Son assemblage en cours part avec lui
+        if let (true, Some(k), Some(d)) = (self.verses[v].brouillon, &self.verses[v].construction, &self.dossier) {
+            Stock::new(d).effacer_brouillon(&k.id);
+        }
         self.verses.remove(v);
         for c in self.cellules.values_mut() {
             if c.verse > v {
@@ -2603,6 +2637,9 @@ impl App {
         let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
         let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active));
         self.cadrer_cellules();
+        // Un doigt posé sur une brique d'une cellule Assembleur la saisit
+        let zones: Vec<(CelluleId, Rect)> = placees.iter().map(|p| (p.id, p.contenu)).collect();
+        self.gestes_assembleur(cx, &zones);
         // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
         let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
@@ -2689,7 +2726,7 @@ impl App {
                 s += &format!("brique = {b}\n");
             }
             if let Some(id) = v.construction.as_ref().map(|k| &k.id).or(v.a_charger.as_ref()) {
-                s += &format!("construction = {id}\n");
+                s += &format!("{} = {id}\n", if v.brouillon { "brouillon" } else { "construction" });
             }
             for i in &v.anciennes {
                 let (p, q) = (i.position, i.rotation);
@@ -2749,6 +2786,11 @@ impl App {
                 (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse::vide(String::new())).nom = v.to_string(),
                 (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse::vide(String::new())).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "construction") => verses.entry(*n).or_insert(Verse::vide(String::new())).a_charger = Some(v.to_string()).filter(|b| !b.is_empty()),
+                (Section::Verse(n), "brouillon") => {
+                    let x = verses.entry(*n).or_insert(Verse::vide(String::new()));
+                    x.a_charger = Some(v.to_string()).filter(|b| !b.is_empty());
+                    x.brouillon = x.a_charger.is_some();
+                }
                 (Section::Verse(n), "instance") => {
                     // id brique px py pz qx qy qz qw
                     let m: Vec<&str> = v.split_whitespace().collect();
@@ -2961,6 +3003,7 @@ impl App {
         let mut jeter_brique: Option<String> = None;
         let mut jeter_construction: Option<String> = None;
         let mut geste_meca: Option<GesteMeca> = None;
+        let mut enregistrer_assemblage: Option<usize> = None;
         let mut nouvelle: Option<Saisie> = None;
         match p {
             Panneau::Briques => {
@@ -3053,6 +3096,19 @@ impl App {
                 geste_meca = self.contenu_meca(cx, &mut b, &c, &mut nouvelle);
             }
             Panneau::Constructions | Panneau::Interface => {
+                // L'assemblage en cours du verse de la cellule active
+                let actif = self.cellules.get(&self.active).map(|c| c.verse);
+                if let Some((vi, v)) = actif.and_then(|vi| Some((vi, self.verses.get(vi)?))).filter(|(_, v)| v.brouillon) {
+                    cx.section(&mut b, "ASSEMBLAGE EN COURS");
+                    let n = v.construction.as_ref().map_or(0, |k| k.instances.len());
+                    cx.note(&mut b, &format!("« {} » : {n} briques, gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom));
+                    if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer comme construction"]).is_some() {
+                        enregistrer_assemblage = Some(vi);
+                    }
+                }
+                if let Some(x) = &self.avis_assemblage {
+                    cx.note(&mut b, x);
+                }
                 relire = cx.section_lien(&mut b, RELIRE, "CONSTRUCTIONS", "Relire");
                 if c.constructions.is_empty() {
                     cx.note(&mut b, "Aucune construction dans Briques/constructions : « Importer depuis rBang » dans le panneau Briques en range une.");
@@ -3103,6 +3159,9 @@ impl App {
         }
         if let Some(id) = jeter_construction {
             self.avis_catalogue = Some(self.jeter_construction(&id).unwrap_or_else(|e| e));
+        }
+        if let Some(vi) = enregistrer_assemblage {
+            self.avis_assemblage = Some(self.enregistrer_assemblage(vi).unwrap_or_else(|e| e));
         }
         if let Some(n) = nouvelle {
             if !self.valider_saisie() {
@@ -3284,7 +3343,7 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
             let brique = match v {
-                Some(Verse { construction: Some(k), .. }) => format!("construction {}, {} briques posées, {} dessinées", k.id, k.instances.len(), v.map_or(0, |v| self.objets(v, 0).len())),
+                Some(Verse { construction: Some(k), brouillon, .. }) => format!("{} {}, {} briques posées, {} dessinées", if *brouillon { "assemblage en cours" } else { "construction" }, k.id, k.instances.len(), v.map_or(0, |v| self.objets(v, 0).len())),
                 Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
                 Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
                 Some(Verse { edition: Some(e), .. }) => {
@@ -3346,7 +3405,7 @@ impl App {
             }
             "mode" => (|| {
                 if m.len() < 2 {
-                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots>".into());
+                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>".into());
                 }
                 let nom = m[1..].join(" ");
                 let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;
@@ -3707,6 +3766,7 @@ impl App {
                 }
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
+            "slots-ecran" | "enregistrer-assemblage" => self.piloter_assembleur(m),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
@@ -3740,7 +3800,11 @@ impl App {
             if !self.en_3d(p.id) {
                 continue;
             }
-            vues.push(Vue3d { rect: r, mvp, objets: self.objets(v, self.mode(p.id)), cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
+            let mut objets = self.objets(v, self.mode(p.id));
+            if self.mode(p.id) == MODE_ASSEMBLEUR {
+                objets.extend(self.objets_assembleur(p.id));
+            }
+            vues.push(Vue3d { rect: r, mvp, objets, cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;
         Scene {

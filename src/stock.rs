@@ -520,6 +520,27 @@ impl Stock {
         self.racine.join("constructions")
     }
 
+    /// Les assemblages en cours des verses (mode Assembleur), au format d'une
+    /// construction, hors du catalogue.
+    pub fn dossier_brouillons(&self) -> PathBuf {
+        self.racine.join("brouillons")
+    }
+
+    pub fn enregistrer_brouillon(&self, k: &Construction) -> Result<PathBuf, String> {
+        enregistrer(&self.dossier_brouillons(), &k.id, EXT_CONSTRUCTION, &ecrire_construction(k))
+    }
+
+    pub fn lire_brouillon(&self, id: &str) -> Result<Construction, String> {
+        let chemin = self.dossier_brouillons().join(format!("{id}.{EXT_CONSTRUCTION}"));
+        let texte = std::fs::read_to_string(&chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
+        lire_construction(&texte)
+    }
+
+    /// Efface le brouillon `id` (devenu construction, ou son verse supprimé).
+    pub fn effacer_brouillon(&self, id: &str) {
+        let _ = std::fs::remove_file(self.dossier_brouillons().join(format!("{id}.{EXT_CONSTRUCTION}")));
+    }
+
     pub fn enregistrer_brique(&self, b: &Brique) -> Result<PathBuf, String> {
         enregistrer(&self.dossier_briques(), &b.id, EXT_BRIQUE, &ecrire_brique(b))
     }

@@ -56,6 +56,9 @@ struct Region {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Owner {
     Widget(Id),
+    /// Un doigt de l'espace de travail que l'application a pris pour elle (une brique
+    /// saisie) : il ne tourne plus la vue, on suit sa position jusqu'à ce qu'il se lève.
+    Capture(Id),
     Scroll(Id),
     Workspace,
     Nobody,
@@ -69,6 +72,8 @@ struct Pointer {
     start: (f32, f32),
     owner: Owner,
     slid: bool,
+    /// Posé depuis la dernière fois que l'application a demandé les doigts neufs.
+    neuf: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -108,6 +113,8 @@ pub struct Ui {
     double_taps: Vec<Id>,
     last_tap: Option<(Id, f64)>,
     drags: HashMap<Id, Drag>,
+    /// Les doigts capturés levés pendant l'image : (capture, x, y, glissé ?).
+    lachers: Vec<(Id, f32, f32, bool)>,
     scrolls: HashMap<Id, f32>,
     gesture: Gesture,
     /// Un événement vient d'être traité : voir `a_redessiner`.
@@ -127,6 +134,7 @@ impl Ui {
             double_taps: Vec::new(),
             last_tap: None,
             drags: HashMap::new(),
+            lachers: Vec::new(),
             scrolls: HashMap::new(),
             gesture: Gesture::default(),
             agite: false,
@@ -163,7 +171,7 @@ impl Ui {
                     },
                 };
                 self.pointers.retain(|p| p.id != id);
-                self.pointers.push(Pointer { id, x, y, start: (x, y), owner, slid: false });
+                self.pointers.push(Pointer { id, x, y, start: (x, y), owner, slid: false, neuf: true });
             }
             Event::Move { id, x, y } => self.moved(id, x, y),
             Event::Up { id } => {
@@ -194,6 +202,9 @@ impl Ui {
                 }
                 _ => {}
             },
+            Owner::Capture(w) => {
+                self.drags.insert(w, Drag { x, y, moved: slid });
+            }
             Owner::Scroll(s) if slid => *self.scrolls.entry(s).or_insert(0.0) += y - oy,
             Owner::Workspace => self.workspace_moved(i, ox, oy),
             _ => {}
@@ -223,6 +234,11 @@ impl Ui {
     }
 
     fn released(&mut self, p: &Pointer, t: f64) {
+        if let Owner::Capture(w) = p.owner {
+            self.drags.remove(&w);
+            self.lachers.push((w, p.x, p.y, p.slid));
+            return;
+        }
         let Owner::Widget(w) = p.owner else { return };
         if matches!(self.region(w).map(|r| r.sense), Some(Sense::Drag)) {
             self.drags.remove(&w);
@@ -281,6 +297,41 @@ impl Ui {
         self.drags.get(&id).copied()
     }
 
+    /// Les doigts posés sur l'espace de travail depuis la dernière demande : (doigt,
+    /// x, y) là où ils se sont posés.
+    pub fn doigts_neufs(&mut self) -> Vec<(i32, f32, f32)> {
+        let mut r = Vec::new();
+        for p in &mut self.pointers {
+            if std::mem::take(&mut p.neuf) && p.owner == Owner::Workspace {
+                r.push((p.id, p.start.0, p.start.1));
+            }
+        }
+        r
+    }
+
+    /// Prend le doigt `doigt` de l'espace de travail pour `w` : il ne fait plus
+    /// tourner la vue ; `suivi(w)` donne sa position, `lache(w)` son lever.
+    pub fn capturer(&mut self, doigt: i32, w: Id) {
+        let Some(p) = self.pointers.iter_mut().find(|p| p.id == doigt && p.owner == Owner::Workspace) else { return };
+        p.owner = Owner::Capture(w);
+        let (x, y, slid) = (p.x, p.y, p.slid);
+        self.drags.insert(w, Drag { x, y, moved: slid });
+        if !self.pointers.iter().any(|p| p.owner == Owner::Workspace) {
+            self.gesture = Gesture::default();
+        }
+    }
+
+    /// La position du doigt capturé par `w`, tant qu'il est posé.
+    pub fn suivi(&self, w: Id) -> Option<Drag> {
+        self.drags.get(&w).copied()
+    }
+
+    /// Où le doigt capturé par `w` s'est levé pendant cette image, et s'il avait
+    /// glissé.
+    pub fn lache(&self, w: Id) -> Option<(f32, f32, bool)> {
+        self.lachers.iter().rev().find(|l| l.0 == w).map(|l| (l.1, l.2, l.3))
+    }
+
     /// Le nombre de doigts posés.
     pub fn doigts(&self) -> usize {
         self.pointers.len()
@@ -306,6 +357,7 @@ impl Ui {
         self.clicks.clear();
         self.clic_pos.clear();
         self.double_taps.clear();
+        self.lachers.clear();
     }
 }
 
