@@ -134,6 +134,25 @@ fn nb(x: f32) -> String {
     format!("{x}")
 }
 
+/// Le pas des places des briques à l'écriture d'une construction : la position au
+/// cent-millième d'unité, la rotation (un quaternion) au millionième. Les calculs
+/// en flottants laissent des restes (0,0000001 au lieu de 0), dix à cent fois plus
+/// petits que ce pas : il les efface sans décaler les vraies valeurs. En mémoire,
+/// les places gardent toute leur précision (arrondies à chaque déplacement, elles
+/// dériveraient d'un pas à chaque aller-retour).
+pub const PAS_POSITION: f64 = 1e-5;
+pub const PAS_ROTATION: f64 = 1e-6;
+
+/// `v` arrondi au `pas` (sans « -0 »).
+pub fn arrondir<const N: usize>(v: [f32; N], pas: f64) -> [f32; N] {
+    v.map(|x| ((x as f64 / pas).round() * pas) as f32 + 0.0)
+}
+
+/// La place d'une brique (position, rotation), arrondie.
+pub fn arrondir_place(position: [f32; 3], rotation: [f32; 4]) -> ([f32; 3], [f32; 4]) {
+    (arrondir(position, PAS_POSITION), arrondir(rotation, PAS_ROTATION))
+}
+
 fn vecteur(v: &[f32]) -> String {
     v.iter().map(|x| nb(*x)).collect::<Vec<_>>().join(" ")
 }
@@ -428,8 +447,9 @@ pub fn ecrire_construction(k: &Construction) -> String {
     for i in &k.instances {
         let mut s = Section::new(&["instance", &i.id]);
         s.mettre("brique", &i.brique);
-        s.mettre("position", vecteur(&i.position));
-        s.mettre("rotation", vecteur(&i.rotation));
+        let (p, r) = arrondir_place(i.position, i.rotation);
+        s.mettre("position", vecteur(&p));
+        s.mettre("rotation", vecteur(&r));
         d.sections.push(s);
     }
     for b in &k.briques {

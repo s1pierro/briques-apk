@@ -3125,7 +3125,7 @@ impl App {
             return;
         };
         // Le fichier lu, ou pourquoi il ne l'est pas
-        let mut relire = false;
+        let relire;
         let mut importer: Option<usize> = None;
         let mut creer = false;
         let mut jeter_brique: Option<String> = None;
