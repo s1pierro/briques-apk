@@ -588,7 +588,7 @@ impl App {
         self.graine = graine;
         self.ecrire_brouillon(c.verse)?;
         let nom = self.verses[c.verse].nom.clone();
-        Ok(format!("{} posée dans « {nom} »{ou} : {n} briques.", prise.brique.nom))
+        Ok(format!("{} posée dans « {nom} »{ou} : {}.", prise.brique.nom, briques(n, false)))
     }
 
     /// Une variante blanche du maillage `m` (la brique sélectionnée), gardée.
@@ -818,6 +818,28 @@ impl App {
         Ok(())
     }
 
+    /// Renomme l'assemblage en cours du verse `vi` (son brouillon est réécrit ; un
+    /// enregistrement emporte le nom).
+    pub(super) fn renommer_assemblage(&mut self, vi: usize, texte: &str) -> Result<String, String> {
+        let t = texte.trim();
+        if t.is_empty() {
+            return Err("le nom de l'assemblage ne peut pas être vide".into());
+        }
+        let v = self.verses.get_mut(vi).ok_or("verse introuvable")?;
+        if !v.brouillon {
+            return Err("ce verse n'a pas d'assemblage en cours".into());
+        }
+        let k = v.construction.as_mut().ok_or("ce verse n'a pas d'assemblage en cours")?;
+        if k.nom == t {
+            return Ok(format!("L'assemblage s'appelle déjà « {t} »."));
+        }
+        let k = Arc::make_mut(k);
+        let ancien = std::mem::replace(&mut k.nom, t.into());
+        k.modifiee = stock::date_iso(maintenant_ms());
+        self.ecrire_brouillon(vi)?;
+        Ok(format!("Assemblage « {ancien} » renommé « {t} »."))
+    }
+
     /// Fait du brouillon du verse `vi` une construction du stockage, et efface le
     /// brouillon : `sur_elle`, il réécrit la construction dont il est parti (son
     /// id) ; sinon il en devient une nouvelle (l'id du brouillon), nommée
@@ -841,7 +863,7 @@ impl App {
         let chemin = st.enregistrer_construction(&k)?;
         st.effacer_brouillon(&brouillon);
         let quoi = if sur_elle { "Réécrite" } else { "Enregistrée" };
-        let msg = format!("{quoi} : {} ({}), {} briques, {}", k.nom, k.id, k.instances.len(), chemin.display());
+        let msg = format!("{quoi} : {} ({}), {}, {}", k.nom, k.id, briques(k.instances.len(), false), chemin.display());
         let contenu = format!("construction {}", k.id);
         let v = &mut self.verses[vi];
         v.construction = Some(Arc::new(k));

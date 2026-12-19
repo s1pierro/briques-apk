@@ -50,7 +50,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
@@ -100,6 +100,7 @@ const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
+const CHAMPS_CONSTRUCTION: Id = id("champs-construction");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
 const STOCKER: Id = id("importer-rbang");
@@ -327,6 +328,10 @@ enum Champ {
     Angle,
     /// Le nom du type de slot ou de la liaison choisi dans le panneau Méca.
     NomMeca,
+    /// Le nom d'une construction du stockage (l'étape de la saisie : son id).
+    NomConstruction,
+    /// Le nom de l'assemblage en cours d'un verse.
+    NomAssemblage,
     /// Un degré de liberté de la liaison choisie (assemblage ? ; son rang ; 0 à 2 :
     /// l'axe, 3 min, 4 max, 5 pas, 6 amortissement).
     Ddl(bool, usize, usize),
@@ -415,7 +420,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::Ddl(..) => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -455,7 +460,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::Ddl(..) => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) => {}
     }
     Ok(())
 }
@@ -518,6 +523,16 @@ fn maintenant_ms() -> u64 {
 }
 
 /// Un nombre à la française, sans zéros inutiles.
+/// « 1 brique », « 3 briques » ; `posees` : « 1 brique posée ».
+fn briques(n: usize, posees: bool) -> String {
+    match (n, posees) {
+        (1, false) => "1 brique".into(),
+        (1, true) => "1 brique posée".into(),
+        (n, false) => format!("{n} briques"),
+        (n, true) => format!("{n} briques posées"),
+    }
+}
+
 fn fr(x: f64) -> String {
     court(x).replace('.', ",")
 }
@@ -1130,6 +1145,16 @@ impl App {
         if let Champ::NomMeca | Champ::Ddl(..) = champ {
             return self.modifier_meca(etape, champ, texte);
         }
+        if *champ == Champ::NomConstruction {
+            let m = self.renommer_construction(etape, texte)?;
+            self.avis_catalogue = Some(m);
+            return Ok(());
+        }
+        if *champ == Champ::NomAssemblage {
+            let m = self.renommer_assemblage(vi, texte)?;
+            self.avis_assemblage = Some(m);
+            return Ok(());
+        }
         if *champ == Champ::Angle {
             let x = lire_nombre(texte)?;
             if x == 0.0 || x.abs() > 360.0 {
@@ -1376,6 +1401,36 @@ impl App {
     }
 
     /// Met une construction à la corbeille ; les verses qui la montraient se vident.
+    /// Renomme la construction `id` du stockage : son fichier est réécrit (source
+    /// briques, gardée à l'import), comme les verses qui la montrent.
+    fn renommer_construction(&mut self, id: &str, texte: &str) -> Result<String, String> {
+        let t = texte.trim();
+        if t.is_empty() {
+            return Err("le nom de la construction ne peut pas être vide".into());
+        }
+        let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
+        let c = self.catalogue.as_mut().ok_or("pas de catalogue")?;
+        if c.constructions.iter().any(|k| k.id != id && k.nom == t) {
+            return Err(format!("une autre construction s'appelle déjà « {t} »"));
+        }
+        let k = c.constructions.iter_mut().find(|k| k.id == id).ok_or("construction introuvable")?;
+        if k.nom == t {
+            return Ok(format!("La construction s'appelle déjà « {t} »."));
+        }
+        let mut n = k.clone();
+        n.nom = t.into();
+        n.source = "briques".into();
+        n.modifiee = stock::date_iso(maintenant_ms());
+        st.enregistrer_construction(&n)?;
+        let ancien = std::mem::replace(k, n);
+        for v in self.verses.iter_mut().filter(|v| !v.brouillon) {
+            if let Some(x) = v.construction.as_mut().filter(|x| x.id == id) {
+                Arc::make_mut(x).nom = t.into();
+            }
+        }
+        Ok(format!("« {} » renommée « {t} ».", ancien.nom))
+    }
+
     fn jeter_construction(&mut self, id: &str) -> Result<String, String> {
         let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
         let dest = Stock::new(dossier).jeter_construction(id)?;
@@ -1447,6 +1502,10 @@ impl App {
             Err(x) => {
                 if let Champ::NomMeca | Champ::Ddl(..) = s.champ {
                     self.avis_meca = Some(x);
+                } else if s.champ == Champ::NomConstruction {
+                    self.avis_catalogue = Some(x);
+                } else if s.champ == Champ::NomAssemblage {
+                    self.avis_assemblage = Some(x);
                 } else {
                     self.avis_modeleur = Some(x);
                 }
@@ -2451,24 +2510,16 @@ impl App {
         for ch in self.surface.changements() {
             match ch {
                 Changement::Partagee { de, nouvelle } => {
-                    // Les deux moitiés, plus étroites, se recadrent
+                    // La nouvelle moitié reprend la vue de l'autre ; aucune ne se
+                    // recadre (l'icône Recadrer le fait à la demande)
                     let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true });
-                    self.cellules.insert(nouvelle, Cellule { cadree: None, ..c });
-                    if let Some(c) = self.cellules.get_mut(&de) {
-                        c.cadree = None;
-                    }
+                    self.cellules.insert(nouvelle, c);
                 }
-                Changement::Fermee { id, grandies } => {
+                Changement::Fermee { id, .. } => {
                     // Le verse que plus aucune cellule ne montre disparaît avec elle
                     if let Some(c) = self.cellules.remove(&id) {
                         if !self.cellules.values().any(|x| x.verse == c.verse) {
                             self.oublier_verse(c.verse);
-                        }
-                    }
-                    // Les cellules qui ont pris sa place, plus grandes, se recadrent
-                    for g in grandies {
-                        if let Some(c) = self.cellules.get_mut(&g) {
-                            c.cadree = None;
                         }
                     }
                 }
@@ -3123,7 +3174,9 @@ impl App {
                     let origine = v.origine.as_ref().and_then(|o| c.constructions.iter().find(|k| &k.id == o));
                     match origine {
                         Some(o) => {
-                            cx.note(&mut b, &format!("« {} » : {n} briques, d'après la construction « {} », gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom, o.nom));
+                            let nom_k = v.construction.as_ref().map_or(String::new(), |k| k.nom.clone());
+                    rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |j| sub_id(CHAMPS_CONSTRUCTION, j), "nom", vec![(Champ::NomAssemblage, nom_k)], vi, "assemblage");
+                    cx.note(&mut b, &format!("« {} » : {}, d'après la construction « {} », gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom, briques(n, false), o.nom));
                             match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer", "Enregistrer comme nouvelle construction"]) {
                                 Some(0) => enregistrer_assemblage = Some((vi, true)),
                                 Some(_) => enregistrer_assemblage = Some((vi, false)),
@@ -3131,7 +3184,7 @@ impl App {
                             }
                         }
                         None => {
-                            cx.note(&mut b, &format!("« {} » : {n} briques, gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom));
+                            cx.note(&mut b, &format!("« {} » : {}, gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom, briques(n, false)));
                             if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer comme construction"]).is_some() {
                                 enregistrer_assemblage = Some((vi, false));
                             }
@@ -3153,12 +3206,13 @@ impl App {
                 let montree = self.verse_de(self.active).and_then(|v| v.construction.as_ref()).map(|k| k.id.clone());
                 for (i, k) in c.constructions.iter().enumerate() {
                     let est = montree.as_ref() == Some(&k.id);
-                    if cx.row_info(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &format!("{} briques", k.instances.len()), est) {
+                    if cx.row_info(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &briques(k.instances.len(), false), est) {
                         importer = Some(i);
                     }
                     if !est {
                         continue;
                     }
+                    rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |j| sub_id(CHAMPS_CONSTRUCTION, 10 + j), "nom", vec![(Champ::NomConstruction, k.nom.clone())], 0, &k.id);
                     cx.note(&mut b, &format!("{} · {} · {}", k.id, k.source, k.modifiee));
                     cx.note(&mut b, &format!("{} types de briques, {} types de slots, {} liaisons", k.briques.len(), k.types.len(), k.liaisons.len()));
                     for (j, (nom, n, csg)) in c.posees(k).iter().enumerate() {
@@ -3376,15 +3430,15 @@ impl App {
             let v = self.verse_de(f);
             let brique = match v {
                 Some(Verse { construction: Some(k), brouillon, origine, .. }) => format!(
-                    "{} {}{}, {} briques posées, {} dessinées",
+                    "{} {}{}, {}, {} dessinées",
                     if *brouillon { "assemblage en cours" } else { "construction" },
                     k.id,
                     origine.as_ref().filter(|_| *brouillon).map_or(String::new(), |o| format!(" (d'après {o})")),
-                    k.instances.len(),
+                    briques(k.instances.len(), true),
                     v.map_or(0, |v| self.objets(v, 0).len())
                 ),
                 Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
-                Some(v) if !v.anciennes.is_empty() => format!("{} briques posées, à convertir en construction", v.anciennes.len()),
+                Some(v) if !v.anciennes.is_empty() => format!("{}, à convertir en construction", briques(v.anciennes.len(), true)),
                 Some(Verse { edition: Some(e), .. }) => {
                     let etape = e.choisie.as_ref().map_or(String::new(), |c| format!(", étape {c}"));
                     let slot = e.slot.as_ref().map_or(String::new(), |c| format!(", slot {c}"));
@@ -3785,6 +3839,20 @@ impl App {
                 }
                 Ok(r)
             }
+            "construction-nom" => (|| {
+                let t = m[1..].join(" ");
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let v = self.verses.get(vi).ok_or("pas de verse")?;
+                let k = v.construction.as_ref().ok_or("le verse de la cellule active ne montre pas de construction")?;
+                let (brouillon, id) = (v.brouillon, k.id.clone());
+                let msg = if brouillon { self.renommer_assemblage(vi, &t)? } else { self.renommer_construction(&id, &t)? };
+                if brouillon {
+                    self.avis_assemblage = Some(msg.clone());
+                } else {
+                    self.avis_catalogue = Some(msg.clone());
+                }
+                Ok(msg)
+            })(),
             "ouvrir" => (|| {
                 let n = self.catalogue.as_ref().map_or(0, |c| c.constructions.len());
                 let i = match m.get(1) {
@@ -3792,7 +3860,7 @@ impl App {
                     Some(x) => x.parse::<usize>().ok().filter(|i| (1..=n).contains(i)).map(|i| i - 1).ok_or(format!("ouvrir 1 à {n}"))?,
                 };
                 let nom = self.ouvrir(i)?;
-                Ok(format!("verse {nom} : {} briques posées, montré par la cellule {}", self.verse_de(self.active).map_or(0, |v| v.instances().len()), self.active))
+                Ok(format!("verse {nom} : {}, montré par la cellule {}", briques(self.verse_de(self.active).map_or(0, |v| v.instances().len()), true), self.active))
             })(),
             "catalogue" => {
                 if m.get(1).map(|s| s.as_str()) == Some("relire") || self.catalogue.is_none() {
@@ -3918,7 +3986,7 @@ fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier
     if !dessus {
         cx.text_at(x0, y + h / 2.0, libelle, 13.5, pale);
     }
-    let texte = champs.iter().any(|c| c.0 == Champ::NomMeca);
+    let texte = champs.iter().any(|c| matches!(c.0, Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage));
     let w = if texte { larg(xl) } else if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
     for (j, (ch, valeur)) in champs.into_iter().enumerate() {
         let c = cle(j);

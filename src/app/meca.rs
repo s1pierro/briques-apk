@@ -103,7 +103,7 @@ impl App {
         for (i, t) in m.types.iter().enumerate() {
             let usagers: Vec<&str> = briques.iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).map(|br| br.nom.as_str()).collect();
             let est = choix.as_deref() == Some(t.id.as_str());
-            if cx.row_info(b, sub_id(LIGNES_MECA, i), &t.nom, None, &format!("{} briques", usagers.len()), est) {
+            if cx.row_info(b, sub_id(LIGNES_MECA, i), &t.nom, None, &super::briques(usagers.len(), false), est) {
                 geste = Some(GesteMeca::Choisir(if est { None } else { Some(t.id.clone()) }));
             }
             if !est {
