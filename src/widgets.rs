@@ -120,9 +120,6 @@ pub enum Icon {
     Cadrer,
     /// Une corbeille : supprimer.
     Corbeille,
-    /// Le cadenas d'une cellule Assembleur, fermé ou ouvert
-    /// (dev-rust/icons/s1p--cadenas.svg, s1p--cadenas-ouvert.svg).
-    Cadenas(bool),
     /// Le mode Modeleur (dev-rust/icons/iconoir--cube-cut-with-curve.svg).
     Modeleur,
     /// Le mode Étapes (dev-rust/icons/s1p--etapes.svg).
@@ -402,7 +399,6 @@ impl Cx<'_> {
             Icon::Meca => self.trace_svg(S1P_MECA, r, t, color),
             Icon::Constructions => self.trace_svg(S1P_CONSTRUCTIONS, r, t, color),
             Icon::Assembleur => self.trace_svg(S1P_ASSEMBLEUR, r, t, color),
-            Icon::Cadenas(ferme) => self.trace_svg(if ferme { S1P_CADENAS } else { S1P_CADENAS_OUVERT }, r, t, color),
             Icon::Interrupteur(position) => {
                 self.trace_svg(S1P_INTERRUPTEUR, r, t, color);
                 let bouton = match position {
@@ -572,6 +568,40 @@ impl Cx<'_> {
             self.dl.rrect(r, rayon, c.puce);
         }
         self.icon(r.inset(r.w * 0.22), icon, c.pale);
+        clicked
+    }
+
+    /// Le cadenas d'une cellule (dev-rust/icons/s1p--cadenas.svg et
+    /// s1p--cadenas-ouvert.svg), dessiné à plat dans `r` : un corps plein, une anse
+    /// épaisse (levée s'il est ouvert) et le trou de la serrure. Rouge fermé, pâle
+    /// ouvert. Vrai au toucher.
+    pub fn cadenas(&mut self, id: Id, r: Rect, ferme: bool) -> bool {
+        let c = self.couleurs();
+        let clicked = self.ui.click(id, r, None);
+        if self.ui.pressed(id) {
+            let rayon = self.theme.rayon(r.h);
+            self.dl.rrect(r, rayon, c.puce);
+        }
+        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let col = if ferme { rouge } else { c.pale };
+        // Dans une boîte de 24 unités, comme les icônes
+        let i = r.inset(r.w * 0.2);
+        let u = i.w.min(i.h) / 24.0;
+        let (x0, y0) = (i.cx() - 12.0 * u, i.cy() - 12.0 * u);
+        let q = |x: f32, y: f32| [x0 + x * u, y0 + y * u];
+        let rect = |x: f32, y: f32, w: f32, h: f32| Rect::new(x0 + x * u, y0 + y * u, w * u, h * u);
+        // L'anse : un demi-anneau et ses deux jambes, levée de 3 unités ouverte, sa
+        // jambe droite alors courte
+        let leve = if ferme { 0.0 } else { 3.0 };
+        let (r0, r1) = (3.4, 5.6);
+        self.dl.secteur(q(12.0, 8.0 - leve), r0 * u, r1 * u, std::f32::consts::PI, std::f32::consts::TAU, 0.0, col);
+        self.dl.rrect(rect(12.0 - r1, 8.0 - leve, r1 - r0, 4.0 + leve), 0.0, col);
+        let droite = if ferme { 4.0 } else { 1.2 };
+        self.dl.rrect(rect(12.0 + r0, 8.0 - leve, r1 - r0, droite), 0.0, col);
+        // Le corps, et le trou de la serrure dans la couleur du fond
+        self.dl.rrect(rect(4.0, 11.0, 16.0, 11.0), 2.2 * u, col);
+        self.dl.rrect(rect(10.6, 14.0, 2.8, 2.8), 1.4 * u, c.surface);
+        self.dl.rrect(rect(11.3, 15.5, 1.4, 3.6), 0.7 * u, c.surface);
         clicked
     }
 
@@ -935,8 +965,6 @@ const S1P_MECA: &str = "M18.581 10.288L20.871 10.48L20.871 13.52L18.581 13.712L1
 const S1P_CONSTRUCTIONS: &str = "M3 15.6C3 15.27 3.27 15 3.6 15H20.4C20.729999999999997 15 21 15.27 21 15.6V20.4C21 20.729999999999997 20.729999999999997 21 20.4 21H3.6C3.27 21 3 20.729999999999997 3 20.4Z M4 15V13.1C4 12.77 4.27 12.5 4.6 12.5H5.9C6.23 12.5 6.5 12.77 6.5 13.1V15 M17.5 15V13.1C17.5 12.77 17.770000000000003 12.5 18.1 12.5H19.4C19.729999999999997 12.5 20 12.77 20 13.1V15 M7 9.6C7 9.27 7.27 9 7.6 9H16.4C16.729999999999997 9 17 9.27 17 9.6V14.4C17 14.73 16.729999999999997 15 16.4 15H7.6C7.27 15 7 14.73 7 14.4Z M8.5 9V7.1C8.5 6.77 8.77 6.5 9.1 6.5H10.4C10.73 6.5 11 6.77 11 7.1V9 M13 9V7.1C13 6.77 13.27 6.5 13.6 6.5H14.9C15.23 6.5 15.5 6.77 15.5 7.1V9";
 const S1P_ASSEMBLEUR: &str = "M7 3.6C7 3.27 7.27 3 7.6 3H16.4C16.729999999999997 3 17 3.27 17 3.6V6.9C17 7.23 16.729999999999997 7.5 16.4 7.5H7.6C7.27 7.5 7 7.23 7 6.9Z M12 9.5V13.5 M10 11.5L12 13.5L14 11.5 M3 17.6C3 17.270000000000003 3.27 17 3.6 17H20.4C20.729999999999997 17 21 17.270000000000003 21 17.6V20.9C21 21.229999999999997 20.729999999999997 21.5 20.4 21.5H3.6C3.27 21.5 3 21.229999999999997 3 20.9Z M4.5 17V15.6C4.5 15.27 4.77 15 5.1 15H7.4C7.73 15 8 15.27 8 15.6V17 M16 17V15.6C16 15.27 16.270000000000003 15 16.6 15H18.9C19.229999999999997 15 19.5 15.27 19.5 15.6V17";
 const S1P_ETAPES: &str = "M4.6 3H9.4C9.73137 3 10 3.26863 10 3.6V6.4C10 6.73137 9.73137 7 9.4 7H4.6C4.26863 7 4 6.73137 4 6.4V3.6C4 3.26863 4.26863 3 4.6 3Z M7 7V18H12 M7 12H12 M12.6 10H19.4C19.7314 10 20 10.2686 20 10.6V13.4C20 13.7314 19.7314 14 19.4 14H12.6C12.2686 14 12 13.7314 12 13.4V10.6C12 10.2686 12.2686 10 12.6 10Z M12.6 16H19.4C19.7314 16 20 16.2686 20 16.6V19.4C20 19.7314 19.7314 20 19.4 20H12.6C12.2686 20 12 19.7314 12 19.4V16.6C12 16.2686 12.2686 16 12.6 16Z";
-const S1P_CADENAS: &str = "M5 13C5 11.9 5.9 11 7 11H17C18.1 11 19 11.9 19 13V19C19 20.1 18.1 21 17 21H7C5.9 21 5 20.1 5 19Z M7.5 11V7.5C7.5 5.01 9.51 3 12 3C14.49 3 16.5 5.01 16.5 7.5V11 M12 15V17";
-const S1P_CADENAS_OUVERT: &str = "M5 13C5 11.9 5.9 11 7 11H17C18.1 11 19 11.9 19 13V19C19 20.1 18.1 21 17 21H7C5.9 21 5 20.1 5 19Z M7.5 11V7.5C7.5 5.01 9.51 3 12 3C13.93 3 15.58 4.22 16.21 5.93 M12 15V17";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

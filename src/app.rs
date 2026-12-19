@@ -2705,7 +2705,7 @@ impl App {
         self.suivre_surface();
         let (verses, cellules) = (&self.verses, &self.cellules);
         let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
-        let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active));
+        let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active), &|mode| mode == MODE_ASSEMBLEUR);
         self.cadrer_cellules();
         // Le cadenas des cellules Assembleur, à droite de la zone d'état de leur barre
         for p in &placees {
@@ -2714,7 +2714,7 @@ impl App {
                 continue;
             }
             let ferme = self.cellules.get(&p.id).is_some_and(|c| c.verrou);
-            if cx.icone_discrete(sub_id(VERROU, p.id as usize), Rect::new(e.right() - h, e.y, h, h), Icon::Cadenas(ferme)) {
+            if cx.cadenas(sub_id(VERROU, p.id as usize), Rect::new(e.right() - h, e.y, h, h), ferme) {
                 self.active = p.id;
                 self.verrouiller(p.id, !ferme);
             }

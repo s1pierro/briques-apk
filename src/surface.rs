@@ -420,7 +420,9 @@ impl Surface {
 
     /// Une cellule dans son cadre : sa barre en bas, le titre, la ligne d'état,
     /// l'étiquette, la poignée.
-    fn placer(cx: &mut Cx, id: CelluleId, mode: u32, c: Rect, nom: &str, etiquette: &str) -> Placee {
+    /// `etat` : la barre garde, entre le titre et l'étiquette, la place d'une icône
+    /// d'état (le titre se réduit d'abord à son icône).
+    fn placer(cx: &mut Cx, id: CelluleId, mode: u32, c: Rect, nom: &str, etiquette: &str, etat: bool) -> Placee {
         let d = cx.dp;
         let hb = (BARRE * cx.commande()).round();
         let bh = hb.min(c.h / 2.0);
@@ -431,8 +433,9 @@ impl Surface {
         // Le titre entier, sinon son icône seule ; l'étiquette prend ce qui reste
         let entier = 8.0 * d + ic + 6.0 * d + cx.measure(nom, 14.0) + 10.0 * d;
         let veut = if etiquette.is_empty() { 0.0 } else { cx.measure(etiquette, 13.5) + 16.0 * d };
-        let tw = if entier + veut <= place { entier } else { (16.0 * d + ic).min(place) };
-        let ew = veut.min(place - tw).max(0.0);
+        let reserve = if etat { bh } else { 0.0 };
+        let tw = if entier + veut + reserve <= place { entier } else { (16.0 * d + ic).min(place) };
+        let ew = veut.min(place - tw - reserve).max(0.0);
         let titre = Rect::new(b.x, b.y, tw, bh);
         let etiquette = Rect::new(poignee_x - ew, b.y, ew, bh);
         let etat = Rect::new(titre.x + titre.w, b.y, (etiquette.x - titre.x - titre.w).max(0.0), bh);
@@ -467,7 +470,11 @@ impl Surface {
         }
         cx.clip(Some(p.titre));
         cx.icon(Rect::new(b.x + 8.0 * d, b.cy() - ic / 2.0, ic, ic), icone, col.accent);
-        cx.text_at(b.x + 8.0 * d + ic + 6.0 * d, b.cy(), nom, 14.0, col.accent);
+        // Le nom du mode seulement s'il tient en entier (sinon l'icône seule)
+        let x = b.x + 8.0 * d + ic + 6.0 * d;
+        if x + cx.measure(nom, 14.0) <= p.titre.right() {
+            cx.text_at(x, b.cy(), nom, 14.0, col.accent);
+        }
         cx.clip(None);
         if p.etiquette.w >= 1.0 {
             cx.clip(Some(p.etiquette));
@@ -504,7 +511,9 @@ impl Surface {
     /// le nom et l'icône de chaque mode ; `etiquette` : le texte de l'étiquette de
     /// chaque cellule ; `active` : la cellule marquée d'un trait d'accent. À appeler
     /// avant le contenu.
-    pub fn frame(&mut self, cx: &mut Cx, r: Rect, modes: &[(&str, Icon)], etiquette: &dyn Fn(CelluleId) -> String, active: Option<CelluleId>) -> Vec<Placee> {
+    /// `etat(mode)` : les cellules de ce mode ont une icône dans la zone d'état de
+    /// leur barre.
+    pub fn frame(&mut self, cx: &mut Cx, r: Rect, modes: &[(&str, Icon)], etiquette: &dyn Fn(CelluleId) -> String, active: Option<CelluleId>, etat: &dyn Fn(u32) -> bool) -> Vec<Placee> {
         let (d, col) = (cx.dp, cx.couleurs());
         let fil = d.max(1.0);
         let hb = (BARRE * cx.commande()).round();
@@ -518,7 +527,7 @@ impl Surface {
             let k = id as usize;
             let (nom, icone) = nom_de(mode);
             let e = etiquette(id);
-            let p = Surface::placer(cx, id, mode, c, nom, &e);
+            let p = Surface::placer(cx, id, mode, c, nom, &e, etat(mode));
             self.placees.push(p);
             self.dessiner_barre(cx, &p, nom, icone, &e, plusieurs && active == Some(id));
             let b = p.barre;
