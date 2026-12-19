@@ -26,9 +26,12 @@ pub struct Etape {
     pub renvois: Vec<(String, String)>,
     /// Appliqués dans cet ordre par rBang : déplacer, tourner (en degrés), mettre à
     /// l'échelle.
-    pub translation: [f32; 3],
-    pub rotation: [f32; 3],
-    pub echelle: [f32; 3],
+    /// En f64, comme les paramètres et comme rBang (JavaScript) : en f32, un
+    /// déplacement de -0,4 vaut -0,4000000059604645 et une face qui doit affleurer
+    /// laisse une feuille de quelques nanomètres.
+    pub translation: [f64; 3],
+    pub rotation: [f64; 3],
+    pub echelle: [f64; 3],
     pub visible: bool,
 }
 
@@ -226,9 +229,9 @@ fn etape(j: &J) -> Etape {
         nom: texte(j, "label"),
         nombres,
         renvois,
-        translation: vecteur(j.get("translate"), [0.0; 3]),
-        rotation: vecteur(j.get("rotate"), [0.0; 3]),
-        echelle: vecteur(j.get("scale"), [1.0; 3]),
+        translation: j.get("translate").and_then(|v| v.nombres::<3>()).unwrap_or([0.0; 3]),
+        rotation: j.get("rotate").and_then(|v| v.nombres::<3>()).unwrap_or([0.0; 3]),
+        echelle: j.get("scale").and_then(|v| v.nombres::<3>()).unwrap_or([1.0; 3]),
         visible: j.get("visible").and_then(J::bool).unwrap_or(true),
     }
 }

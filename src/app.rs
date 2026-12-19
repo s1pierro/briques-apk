@@ -348,7 +348,7 @@ fn valeur_champ(e: &Etape, c: &Champ) -> String {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
         }
-        Champ::Vecteur(t, i) => fr([e.translation, e.rotation, e.echelle][*t][*i] as f64),
+        Champ::Vecteur(t, i) => fr([e.translation, e.rotation, e.echelle][*t][*i]),
     }
 }
 
@@ -381,7 +381,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
                 1 => &mut e.rotation,
                 _ => &mut e.echelle,
             };
-            v[*i] = x as f32;
+            v[*i] = x;
         }
         Champ::Nom => {}
     }
@@ -420,7 +420,7 @@ fn fr(x: f64) -> String {
 
 /// Les transformations propres d'une étape, en clair (vide si aucune).
 fn transformations(e: &Etape) -> String {
-    let t = |v: [f32; 3]| v.iter().map(|x| fr(*x as f64)).collect::<Vec<_>>().join(" ");
+    let t = |v: [f64; 3]| v.iter().map(|x| fr(*x)).collect::<Vec<_>>().join(" ");
     let mut l = Vec::new();
     if e.translation != [0.0; 3] {
         l.push(format!("déplacée {}", t(e.translation)));

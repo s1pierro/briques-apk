@@ -353,9 +353,7 @@ impl Eval<'_> {
 /// Y, puis Z), puis mettre à l'échelle. `Ok(None)` : une échelle nulle l'aplatit.
 pub fn placer(e: &Etape, v: &Volume) -> Result<Option<Volume>, String> {
     {
-        let t = e.translation.map(|x| x as f64);
-        let ro = e.rotation.map(|x| x as f64);
-        let sc = e.echelle.map(|x| x as f64);
+        let (t, ro, sc) = (e.translation, e.rotation, e.echelle);
         if t == [0.0; 3] && ro == [0.0; 3] && sc == [1.0; 3] {
             return Ok(Some(v.clone()));
         }

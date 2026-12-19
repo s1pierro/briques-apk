@@ -138,6 +138,18 @@ fn vecteur(v: &[f32]) -> String {
     v.iter().map(|x| nb(*x)).collect::<Vec<_>>().join(" ")
 }
 
+/// Un vecteur f64 (les transformations des étapes), au plus court qui se relit à
+/// l'identique.
+fn vecteur64(v: &[f64]) -> String {
+    v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")
+}
+
+fn lire_vecteur64(s: Option<&str>, defaut: [f64; 3]) -> [f64; 3] {
+    let Some(s) = s else { return defaut };
+    let v: Vec<f64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    v.try_into().unwrap_or(defaut)
+}
+
 fn lire_vecteur<const N: usize>(s: Option<&str>, defaut: [f32; N]) -> [f32; N] {
     let Some(s) = s else { return defaut };
     let v: Vec<f32> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
@@ -208,13 +220,13 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
             s.mettre(k, v);
         }
         if e.translation != [0.0; 3] {
-            s.mettre("deplacer", vecteur(&e.translation));
+            s.mettre("deplacer", vecteur64(&e.translation));
         }
         if e.rotation != [0.0; 3] {
-            s.mettre("tourner", vecteur(&e.rotation));
+            s.mettre("tourner", vecteur64(&e.rotation));
         }
         if e.echelle != [1.0; 3] {
-            s.mettre("echelle", vecteur(&e.echelle));
+            s.mettre("echelle", vecteur64(&e.echelle));
         }
         if !e.visible {
             s.mettre("visible", oui_non(e.visible));
@@ -254,9 +266,9 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     nom: s.texte("nom"),
                     nombres,
                     renvois,
-                    translation: lire_vecteur(s.get("deplacer"), [0.0; 3]),
-                    rotation: lire_vecteur(s.get("tourner"), [0.0; 3]),
-                    echelle: lire_vecteur(s.get("echelle"), [1.0; 3]),
+                    translation: lire_vecteur64(s.get("deplacer"), [0.0; 3]),
+                    rotation: lire_vecteur64(s.get("tourner"), [0.0; 3]),
+                    echelle: lire_vecteur64(s.get("echelle"), [1.0; 3]),
                     visible: s.get("visible") != Some("non"),
                 });
             }
