@@ -629,6 +629,25 @@ pub struct InfoEtape {
     /// Pour une union, une soustraction ou une intersection : les plans où les
     /// faces de ses deux opérandes coïncident.
     pub communes: Vec<diagnostic::Commune>,
+    /// a et b occupent le même volume (même boîte, même volume) : toutes leurs
+    /// faces sont confondues.
+    pub identiques: bool,
+}
+
+impl InfoEtape {
+    /// Les faces confondues entre a et b, en clair : résumé quand a et b sont le
+    /// même solide, ou quand les plans sont nombreux. `None` s'il n'y en a pas.
+    fn texte_communes(&self) -> Option<String> {
+        if self.identiques {
+            return Some("a et b occupent le même volume : toutes leurs faces sont confondues".into());
+        }
+        let l: Vec<String> = self.communes.iter().map(|c| c.texte().replace('.', ",")).collect();
+        match l.len() {
+            0 => None,
+            n if n > 4 => Some(format!("faces confondues entre a et b sur {n} plans, dont {}…", l[..3].join(", "))),
+            _ => Some(format!("faces confondues entre a et b : {}", l.join(", "))),
+        }
+    }
 }
 
 /// Évalue l'arbre CSG d'une brique, dans un fil à part ; `toutes` : diagnostiquer
@@ -666,15 +685,29 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
                     }
                     if toutes {
                         let mut communes = Vec::new();
+                        let mut identiques = false;
                         let et = arbre.etapes.iter().find(|x| &x.id == id);
                         if let Some(et) = et.filter(|x| matches!(x.genre.as_str(), "union" | "subtract" | "intersect")) {
                             let renvoi = |k: &str| et.renvois.iter().find(|r| r.0 == k).and_then(|r| volume(&r.1));
                             if let (Some(a), Some(b)) = (renvoi("a"), renvoi("b")) {
                                 communes = diagnostic::faces_communes(a, b);
+                                let proches = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0);
+                                let mesure = |v: &Volume| {
+                                    let (ps, tris) = crate::booleens::triangles(v);
+                                    tris.iter().map(|t| {
+                                        let [p, q, r] = t.map(|i| ps[i]);
+                                        p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])
+                                    }).sum::<f64>() / 6.0
+                                };
+                                identiques = proches(mesure(a), mesure(b))
+                                    && match (diagnostic::boite(a), diagnostic::boite(b)) {
+                                        (Some((la, ha)), Some((lb, hb))) => (0..3).all(|k| proches(la[k], lb[k]) && proches(ha[k], hb[k])),
+                                        _ => false,
+                                    };
                             }
                         }
                         let boite_brique = if ancetres(&arbre, id).iter().any(|x| transformee(x)) { en_place(&arbre, id, v.clone()).as_ref().and_then(diagnostic::boite) } else { None };
-                        par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), boite_brique, communes });
+                        par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), boite_brique, communes, identiques });
                     }
                 }
             }
@@ -1124,6 +1157,9 @@ impl App {
                     details.push((texte_boite(lo, hi), false));
                 } else if g.hors {
                     details.push(("pas calculée".to_string(), false));
+                } else if rendu.is_some() && a_jour {
+                    // Toute étape de l'arbre est calculée : sans volume, elle est vide
+                    details.push(("vide : aucun volume".to_string(), true));
                 }
                 if let Some((lo, hi)) = info.and_then(|x| x.boite_brique) {
                     details.push((format!("dans la brique : {}", texte_boite(lo, hi)), false));
@@ -1132,9 +1168,8 @@ impl App {
                 if !t.is_empty() {
                     details.push((t, false));
                 }
-                if let Some(x) = info.filter(|x| !x.communes.is_empty()) {
-                    let l: Vec<String> = x.communes.iter().map(|c| c.texte().replace('.', ",")).collect();
-                    details.push((format!("faces confondues entre a et b : {}", l.join(", ")), defaut));
+                if let Some(t) = info.and_then(|x| x.texte_communes()) {
+                    details.push((t, defaut));
                 }
             }
             if est {
@@ -1536,6 +1571,10 @@ impl App {
 
     /// Le rendu de la brique choisie, s'il est calculé.
     fn rendu_choisi(&self) -> Option<&Arc<Rendu>> {
+        // Le verse de la cellule active a une copie de travail : son rendu
+        if let Some(e) = self.verse_de(self.active).and_then(|v| v.edition.as_ref()) {
+            return self.rendus.get(&e.cle());
+        }
         self.brique_choisie().and_then(|b| self.brique_par_id(b)).and_then(|b| self.rendus.get(&cle(b)))
     }
 
@@ -2408,7 +2447,12 @@ impl App {
                 for (n, g) in rangees(a).into_iter().enumerate() {
                     let et = &a.etapes[g.i];
                     let info = rendu.and_then(|r| r.par_etape.iter().find(|x| x.id == et.id));
-                    let d = info.map_or("pas calculée".into(), |x| x.diagnostic.resume());
+                    let d = match (info, rendu) {
+                        (Some(x), _) => x.diagnostic.resume(),
+                        (None, _) if g.hors => "pas calculée".into(),
+                        (None, Some(_)) => "vide : aucun volume".into(),
+                        (None, None) => "calcul en cours".into(),
+                    };
                     let choisie = if e.choisie.as_ref() == Some(&et.id) { " *" } else { "" };
                     let place = if g.hors { "hors de l'arbre".to_string() } else { format!("niveau {}", g.niveau) };
                     let role = if g.role.is_empty() { String::new() } else { format!("{} ", g.role) };
@@ -2423,8 +2467,8 @@ impl App {
                     if !t.is_empty() {
                         r += &format!("    {t}\n");
                     }
-                    if let Some(x) = info.filter(|x| !x.communes.is_empty()) {
-                        r += &format!("    faces confondues entre a et b : {}\n", x.communes.iter().map(|c| c.texte().replace('.', ",")).collect::<Vec<_>>().join(", "));
+                    if let Some(t) = info.and_then(|x| x.texte_communes()) {
+                        r += &format!("    {t}\n");
                     }
                 }
                 Ok(r)
