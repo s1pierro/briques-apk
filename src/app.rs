@@ -50,7 +50,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), verrou [oui|non] (cellule Assembleur active), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
@@ -100,6 +100,7 @@ const BARRE: Id = id("barre-application");
 const PASTILLES: Id = id("pastilles");
 const ESSAI: Id = id("essai-clavier");
 const RECADRER: Id = id("recadrer");
+const VERROU: Id = id("verrou");
 const CHAMPS_CONSTRUCTION: Id = id("champs-construction");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
@@ -719,6 +720,8 @@ struct Cellule {
     /// En mode Modeleur : les axes tracés à l'origine CSG (le repère
     /// d'orientation du coin les montre ou les cache).
     axes: bool,
+    /// En mode Assembleur : la cellule verrouillée (le cadenas de sa barre).
+    verrou: bool,
 }
 
 /// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
@@ -990,7 +993,7 @@ impl App {
             catalogue: None,
             surface: Surface::new(0),
             verses: vec![Verse::vide("Verse 1".into())],
-            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true })]),
+            cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true, verrou: false })]),
             active: 1,
             rendus: HashMap::new(),
             detail: None,
@@ -2403,7 +2406,11 @@ impl App {
     /// Change la brique du verse de la cellule active ; si ce verse est une
     /// construction, la brique dont le catalogue montre le détail, sans toucher au verse.
     fn choisir(&mut self, brique: Option<String>) {
+        let fige = self.verrouillee(self.active);
         match self.cellules.get(&self.active).and_then(|c| self.verses.get_mut(c.verse)) {
+            Some(v) if fige && v.brique != brique => {
+                self.bilan_import = Some(format!("La cellule qui montre « {} » est verrouillée : ouvre son cadenas pour changer de brique.", v.nom));
+            }
             Some(v) if v.edition.as_ref().is_some_and(|e| e.revision > 0) && v.brique != brique => {
                 self.bilan_import = Some(format!("Le verse « {} » a une copie modifiée de sa brique : enregistre-la ou abandonne-la (mode Étapes) avant de changer de brique.", v.nom));
             }
@@ -2512,7 +2519,7 @@ impl App {
                 Changement::Partagee { de, nouvelle } => {
                     // La nouvelle moitié reprend la vue de l'autre ; aucune ne se
                     // recadre (l'icône Recadrer le fait à la demande)
-                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true });
+                    let c = self.cellules.get(&de).cloned().unwrap_or(Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true, verrou: false });
                     self.cellules.insert(nouvelle, c);
                 }
                 Changement::Fermee { id, .. } => {
@@ -2700,6 +2707,18 @@ impl App {
         let etiquette = |f: CelluleId| cellules.get(&f).and_then(|c| verses.get(c.verse)).map(|v| v.nom.clone()).unwrap_or_default();
         let placees = self.surface.frame(cx, r, &MODES, &etiquette, Some(self.active));
         self.cadrer_cellules();
+        // Le cadenas des cellules Assembleur, à droite de la zone d'état de leur barre
+        for p in &placees {
+            let (e, h) = (p.etat, p.barre.h);
+            if self.mode(p.id) != MODE_ASSEMBLEUR || e.w < h {
+                continue;
+            }
+            let ferme = self.cellules.get(&p.id).is_some_and(|c| c.verrou);
+            if cx.icone_discrete(sub_id(VERROU, p.id as usize), Rect::new(e.right() - h, e.y, h, h), Icon::Cadenas(ferme)) {
+                self.active = p.id;
+                self.verrouiller(p.id, !ferme);
+            }
+        }
         // Un doigt posé sur une brique d'une cellule Assembleur la saisit
         let zones: Vec<(CelluleId, Rect)> = placees.iter().map(|p| (p.id, p.contenu)).collect();
         self.gestes_assembleur(cx, &zones);
@@ -2817,6 +2836,9 @@ impl App {
             if !c.axes {
                 s += "axes = non\n";
             }
+            if c.verrou {
+                s += "verrou = oui\n";
+            }
         }
         s
     }
@@ -2835,7 +2857,7 @@ impl App {
         let mut verses: std::collections::BTreeMap<usize, Verse> = Default::default();
         // Chaque cellule, avec le numéro de son verse dans le fichier
         let mut cellules: HashMap<CelluleId, (usize, Cellule)> = HashMap::new();
-        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true });
+        let neuve = || (0, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true, verrou: false });
         let mut section = Section::Aucune;
         for l in texte.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             if let Some(t) = l.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
@@ -2878,6 +2900,7 @@ impl App {
                     }
                 }
                 (Section::Cellule(f), "axes") => cellules.entry(*f).or_insert_with(neuve).1.axes = v != "non",
+                (Section::Cellule(f), "verrou") => cellules.entry(*f).or_insert_with(neuve).1.verrou = v == "oui",
                 (Section::Aucune, "axes") => {
                     let n: Vec<f64> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     if let [l, p, t] = n[..] {
@@ -3449,7 +3472,8 @@ impl App {
             let active = if f == self.active { " (active)" } else { "" };
             let e = self.cellules.get(&f).map_or(Eclairage::Standard, |c| c.eclairage);
             let e = if e == Eclairage::Standard { String::new() } else { format!(", éclairage {}", e.nom()) };
-            r += &format!("cellule {f}{active} : {}, {}, {brique}{e}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
+            let verrou = if self.verrouillee(f) { ", verrouillée" } else { "" };
+            r += &format!("cellule {f}{active} : {}, {}, {brique}{e}{verrou}\n", MODES.get(mode as usize).map_or("?", |m| m.0), v.map_or("?", |v| v.nom.as_str()));
         }
         r += &format!("verses : {}\n", self.verses.iter().map(|v| v.nom.as_str()).collect::<Vec<_>>().join(", "));
         if let Some(c) = self.cellules.get(&self.active).map(|c| c.cam) {
@@ -3873,7 +3897,7 @@ impl App {
                 }
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
-            "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" | "assembleur-retirer" => self.piloter_assembleur(m),
+            "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" | "assembleur-retirer" | "verrou" => self.piloter_assembleur(m),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
@@ -3907,7 +3931,14 @@ impl App {
             if !self.en_3d(p.id) {
                 continue;
             }
-            let objets = if self.mode(p.id) == MODE_ASSEMBLEUR { self.objets_assembleur(p.id) } else { self.objets(v, self.mode(p.id)) };
+            let objets = if self.mode(p.id) == MODE_ASSEMBLEUR {
+                self.objets_assembleur(p.id)
+            } else {
+                // Un assemblage verrouillé peut se déposer dans une cellule de tout mode
+                let mut o = self.objets(v, self.mode(p.id));
+                o.extend(self.fantome(p.id));
+                o
+            };
             vues.push(Vue3d { rect: r, mvp, objets, cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;

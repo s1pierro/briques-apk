@@ -14,6 +14,11 @@
 //! jonction choisie ont chacun un cadran 3D et un curseur au bas de la vue, qui
 //! fait tourner ou glisser la brique sélectionnée, seule, de cran en cran.
 //!
+//! Une cellule verrouillée (le cadenas de sa barre) est figée : ni sélection, ni
+//! réglage, ni dépôt ; un doigt posé sur une de ses briques emporte tout son
+//! assemblage, qui s'accroche en bloc par le slot capturé, dans une cellule de
+//! n'importe quel mode (à l'origine d'un verse vide).
+//!
 //! Un verse modifié devient un brouillon : une construction gardée dans
 //! Briques/brouillons et nommée par espace.txt, jusqu'à « Enregistrer comme
 //! construction » (panneau Constructions).
@@ -76,13 +81,26 @@ pub(super) struct Prise {
     verse: usize,
     /// Le rang d'instance de la brique saisie (rien pour la brique seule).
     inst: Option<usize>,
-    brique: Brique,
-    m: Arc<Maillage>,
+    /// Ce que le dépôt copie : chaque brique, son maillage et sa pose dans le
+    /// repère du bloc. La brique saisie seule (à l'identité), ou tout
+    /// l'assemblage d'une cellule verrouillée (`tout`, à leurs poses).
+    bloc: Vec<(Brique, Arc<Maillage>, Pose)>,
+    tout: bool,
     slot: String,
     type_id: String,
-    /// Le slot capturé dans le repère de la brique, et dans le monde.
+    /// Le slot capturé dans le repère du bloc, et dans le monde.
     local: Pose,
     monde: Pose,
+}
+
+impl Prise {
+    /// Le nom de ce qui est déposé.
+    fn nom(&self) -> String {
+        match (&self.bloc[..], self.tout) {
+            ([(b, _, _)], false) => b.nom.clone(),
+            (bloc, _) => format!("L'assemblage de {}", briques(bloc.len(), false)),
+        }
+    }
 }
 
 /// Où la brique irait si le doigt se levait ici.
@@ -418,8 +436,12 @@ impl App {
         let Some(mut g) = self.glisse.take() else { return };
         if let Some((x, y, glisse)) = cx.ui.lache(GLISSE) {
             if !glisse {
-                // Un toucher bref : sélectionner la brique (ou ne plus la sélectionner)
+                // Un toucher bref : sélectionner la brique (ou ne plus la sélectionner),
+                // sauf dans une cellule verrouillée
                 let f = g.prise.de;
+                if g.prise.tout {
+                    return;
+                }
                 if self.selection.get(&f).is_some_and(|s| s.inst == g.prise.inst) {
                     self.selection.remove(&f);
                 } else {
@@ -452,30 +474,42 @@ impl App {
         let s = locaux.iter().min_by(|a, b| distance(composer(pc.pose, a.2).0, point).total_cmp(&distance(composer(pc.pose, b.2).0, point)));
         // Une brique sans slot se sélectionne quand même
         let (slot, type_id, local) = s.map_or((String::new(), String::new(), ([0.0; 3], slots::DROIT)), |s| (s.0.clone(), s.1.clone(), s.2));
-        Some(Prise { de: f, verse: cel.verse, inst: pc.inst, brique: pc.brique.clone(), m: pc.m.clone(), slot, type_id, local, monde: composer(pc.pose, local) })
+        let monde = composer(pc.pose, local);
+        // Une cellule verrouillée : tout son assemblage, dans le repère du verse
+        if self.verrouillee(f) {
+            let bloc = pieces.iter().map(|p| (p.brique.clone(), p.m.clone(), p.pose)).collect();
+            return Some(Prise { de: f, verse: cel.verse, inst: pc.inst, bloc, tout: true, slot, type_id, local: monde, monde });
+        }
+        Some(Prise { de: f, verse: cel.verse, inst: pc.inst, bloc: vec![(pc.brique.clone(), pc.m.clone(), ([0.0; 3], slots::DROIT))], tout: false, slot, type_id, local, monde })
     }
 
-    /// Où irait la brique saisie si le doigt se levait en (x, y) : dans une autre
-    /// cellule Assembleur, ou dans celle de départ pour un déplacement.
+    /// Où irait le bloc saisi si le doigt se levait en (x, y) : dans une autre
+    /// cellule Assembleur non verrouillée (dans n'importe quelle cellule pour un
+    /// assemblage verrouillé), ou dans celle de départ pour un déplacement. La pose
+    /// de la cible est celle du repère du bloc.
     fn cibler(&self, prise: &Prise, placees: &[(CelluleId, Rect)], x: f32, y: f32) -> Option<Cible> {
-        if prise.slot.is_empty() {
+        let &(f, r) = placees.iter().find(|(_, r)| r.contains(x, y))?;
+        if self.verrouillee(f) || !(prise.tout || self.mode(f) == MODE_ASSEMBLEUR) {
             return None;
         }
-        let &(f, r) = placees.iter().find(|(f, r)| r.contains(x, y) && self.mode(*f) == MODE_ASSEMBLEUR)?;
         let cel = self.cellules.get(&f)?;
         let v = self.verses.get(cel.verse)?;
         if v.edition.as_ref().is_some_and(|e| e.revision > 0) {
             return None;
         }
-        // Dans son propre verse, la brique se déplace : elle n'est pas une cible
+        // Dans son propre verse, la brique se déplace : elle n'est pas une cible ;
+        // un assemblage ne se copie pas en lui-même
         let meme = cel.verse == prise.verse;
-        if meme && prise.inst.is_none() {
+        if meme && (prise.inst.is_none() || prise.tout) {
             return None;
         }
         let sauf = if meme { prise.inst } else { None };
         // Un verse vide reçoit la copie à l'origine
         if v.brique.is_none() && !v.est_construction() {
             return Some(Cible { cellule: f, verse: cel.verse, pose: ([0.0; 3], slots::DROIT), slot: None });
+        }
+        if prise.slot.is_empty() || !self.en_3d(f) {
+            return None;
         }
         let pieces = self.pieces(v);
         // Les slots des autres briques, pour savoir lesquels sont occupés
@@ -546,8 +580,9 @@ impl App {
         st.enregistrer_brouillon(k).map(|_| ())
     }
 
-    /// Pose la brique saisie dans le verse de la cible : une copie dans un autre
-    /// verse (un verse vide reçoit la brique seule), un déplacement dans le sien.
+    /// Pose le bloc saisi dans le verse de la cible : une copie dans un autre verse
+    /// (un verse vide reçoit une brique du catalogue seule), un déplacement dans le
+    /// sien.
     fn poser(&mut self, prise: &Prise, c: &Cible) -> Result<String, String> {
         let ou = c.slot.as_ref().map_or(String::new(), |s| format!(", slot {} sur slot {}", prise.slot, s.0));
         let pose = (en_f32(c.pose.0), en_f32(c.pose.1));
@@ -565,30 +600,71 @@ impl App {
                     s.jonction = None;
                 }
             }
-            return Ok(format!("{} déplacée{ou}.", prise.brique.nom));
+            return Ok(format!("{} déplacée{ou}.", prise.nom()));
         }
+        let poses: Vec<Pose> = prise.bloc.iter().map(|(_, _, p)| composer(c.pose, *p)).collect();
         let v = self.verses.get(c.verse).ok_or("verse introuvable")?;
-        let du_catalogue = self.catalogue.as_ref().and_then(|k| k.brique(&prise.brique.id)).is_some_and(|b| b.modifiee == prise.brique.modifiee);
-        if v.brique.is_none() && !v.est_construction() && du_catalogue {
-            let nom = v.nom.clone();
-            self.verses[c.verse].brique = Some(prise.brique.id.clone());
-            return Ok(format!("{} posée dans « {nom} ».", prise.brique.nom));
+        // Une brique du catalogue, à l'origine d'un verse vide : la brique seule
+        if let ([(b, _, _)], [p]) = (&prise.bloc[..], &poses[..]) {
+            let du_catalogue = self.catalogue.as_ref().and_then(|k| k.brique(&b.id)).is_some_and(|x| x.modifiee == b.modifiee);
+            let origine = distance(p.0, [0.0; 3]) < 1e-6 && (unite(p.1)[3].abs() - 1.0).abs() < 1e-9;
+            if v.brique.is_none() && !v.est_construction() && du_catalogue && origine {
+                let nom = v.nom.clone();
+                self.verses[c.verse].brique = Some(b.id.clone());
+                return Ok(format!("{} posée dans « {nom} ».", prise.nom()));
+            }
         }
         let meca = self.meca_vue().cloned();
         let mut graine = self.graine;
         let k = self.brouillon_mut(c.verse)?;
-        let id = slots::id_libre("in-", |s| k.instances.iter().any(|i| i.id == s), &mut graine);
-        k.instances.push(Instance { id, brique: prise.brique.id.clone(), position: pose.0, rotation: pose.1 });
         let mut sources = k.briques.clone();
-        if !sources.iter().any(|b| b.id == prise.brique.id) {
-            sources.push(prise.brique.clone());
+        for ((b, _, _), p) in prise.bloc.iter().zip(&poses) {
+            let id = slots::id_libre("in-", |s| k.instances.iter().any(|i| i.id == s), &mut graine);
+            k.instances.push(Instance { id, brique: b.id.clone(), position: en_f32(p.0), rotation: en_f32(p.1) });
+            if !sources.iter().any(|x| x.id == b.id) {
+                sources.push(b.clone());
+            }
         }
         stock::completer(k, &sources, meca.as_ref(), &[]);
         let n = k.instances.len();
         self.graine = graine;
         self.ecrire_brouillon(c.verse)?;
         let nom = self.verses[c.verse].nom.clone();
-        Ok(format!("{} posée dans « {nom} »{ou} : {}.", prise.brique.nom, briques(n, false)))
+        let quoi = if prise.tout { "copié" } else { "posée" };
+        Ok(format!("{} {quoi} dans « {nom} »{ou} : {}.", prise.nom(), briques(n, false)))
+    }
+
+    /// Vrai si la cellule `f` est une cellule Assembleur verrouillée.
+    pub(super) fn verrouillee(&self, f: CelluleId) -> bool {
+        self.mode(f) == MODE_ASSEMBLEUR && self.cellules.get(&f).is_some_and(|c| c.verrou)
+    }
+
+    /// Verrouille la cellule `f` (ou la déverrouille) : sa sélection s'efface, un
+    /// glisser parti d'elle s'abandonne.
+    pub(super) fn verrouiller(&mut self, f: CelluleId, oui: bool) {
+        if let Some(c) = self.cellules.get_mut(&f) {
+            c.verrou = oui;
+        }
+        self.selection.remove(&f);
+        if self.glisse.as_ref().is_some_and(|g| g.prise.de == f) {
+            self.glisse = None;
+        }
+    }
+
+    /// Le fantôme du bloc en cours de dépôt dans la cellule `f` (et le slot ciblé).
+    pub(super) fn fantome(&self, f: CelluleId) -> Vec<(Arc<Maillage>, Mat4, f32)> {
+        let mut o = Vec::new();
+        let Some(gl) = &self.glisse else { return o };
+        if let Some(c) = gl.cible.as_ref().filter(|c| c.cellule == f) {
+            for (_, m, p) in &gl.prise.bloc {
+                let q = composer(c.pose, *p);
+                o.push((m.clone(), placement(en_f32(q.0), en_f32(q.1)), FANTOME_POSE));
+            }
+            if let Some((_, s)) = &c.slot {
+                o.push((crate::glyphes::glyphes().cube[0].clone(), placement(en_f32(s.0), en_f32(s.1)), AU_TRAVERS));
+            }
+        }
+        o
     }
 
     /// Une variante blanche du maillage `m` (la brique sélectionnée), gardée.
@@ -671,13 +747,8 @@ impl App {
             if gl.prise.de == f && !gl.prise.slot.is_empty() {
                 o.push(cube(gl.prise.monde, true));
             }
-            if let Some(c) = gl.cible.as_ref().filter(|c| c.cellule == f) {
-                o.push((gl.prise.m.clone(), placement(en_f32(c.pose.0), en_f32(c.pose.1)), FANTOME_POSE));
-                if let Some((_, s)) = &c.slot {
-                    o.push(cube(*s, true));
-                }
-            }
         }
+        o.extend(self.fantome(f));
         o
     }
 
@@ -685,6 +756,9 @@ impl App {
     /// toucher des jonctions de la brique sélectionnée, et au bas de la vue un
     /// curseur par degré de liberté de la jonction choisie.
     pub(super) fn dessiner_assembleur(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        if self.verrouillee(f) {
+            return;
+        }
         let Some(sel) = self.selection.get(&f).cloned() else { return };
         let Some(cel) = self.cellules.get(&f) else { return };
         let vi = cel.verse;
@@ -962,6 +1036,18 @@ impl App {
                     s.jonction = j;
                 }
                 self.slots_ecran(f)
+            }
+            "verrou" => {
+                let oui = match arg(1) {
+                    "" | "oui" => true,
+                    "non" => false,
+                    _ => return Err("verrou [oui|non]".into()),
+                };
+                if self.mode(f) != MODE_ASSEMBLEUR {
+                    return Err("seule une cellule Assembleur se verrouille".into());
+                }
+                self.verrouiller(f, oui);
+                Ok(format!("cellule {f} {}", if oui { "verrouillée" } else { "déverrouillée" }))
             }
             "assembleur-retirer" => {
                 let msg = self.retirer(f)?;
