@@ -368,8 +368,9 @@ impl Renderer {
                 }
                 (gl.glUniform1f)(self.u_mix, 1.0);
                 // Les objets opaques, puis les translucides (le fantôme du modeleur)
-                // par-dessus, mélangés sans écrire la profondeur
-                for (m, place, alpha) in v.objets.iter().filter(|o| o.2 >= 1.0) {
+                // par-dessus, mélangés sans écrire la profondeur ; enfin ceux vus au
+                // travers (alpha AU_TRAVERS), opaques, sans test de profondeur
+                for (m, place, alpha) in v.objets.iter().filter(|o| o.2 == 1.0) {
                     let (vao, n) = self.charger(m, scene);
                     (gl.glUniform1f)(self.u_alpha, *alpha);
                     (gl.glBindVertexArray)(vao);
@@ -389,6 +390,16 @@ impl Renderer {
                     }
                     (gl.glDepthMask)(1);
                     (gl.glDisable)(BLEND);
+                }
+                if v.objets.iter().any(|o| o.2 > 1.0) {
+                    (gl.glClear)(DEPTH_BIT);
+                    (gl.glUniform1f)(self.u_alpha, 1.0);
+                    for (m, place, _) in v.objets.iter().filter(|o| o.2 > 1.0) {
+                        let (vao, n) = self.charger(m, scene);
+                        (gl.glBindVertexArray)(vao);
+                        (gl.glUniformMatrix4fv)(self.u_model, 1, 0, place.as_ptr());
+                        (gl.glDrawArrays)(TRIANGLES, 0, n);
+                    }
                 }
             }
 

@@ -1,27 +1,41 @@
 //! Le mode Assembleur, « atomique » : une cellule montre un verse d'une ou de
 //! plusieurs briques. Un doigt posé à côté des briques tourne la vue ; posé sur
 //! une brique, il saisit son slot le plus proche (le slot capturé). Glissé
-//! jusqu'à une autre cellule Assembleur, il montre la copie de la brique en
-//! fantôme, accrochée au slot compatible le plus proche du doigt (le slot ciblé) ;
-//! levé, il pose cette copie dans le verse de la destination. L'accroche est celle
-//! de rBang : le repère du slot capturé vient sur celui du slot ciblé (brique =
-//! cible × source⁻¹), si une liaison de la méca relie leurs types. Un toucher bref
-//! sur une brique choisit un slot de la cellule : il sert de slot capturé quand on
-//! saisit cette brique, et de slot ciblé quand on lâche à côté des briques.
+//! jusqu'à une cellule Assembleur d'un autre verse, il montre la copie de la
+//! brique en fantôme, accrochée au slot compatible et libre le plus proche du
+//! doigt (le slot ciblé) ; levé, il pose cette copie. Dans son propre verse, il
+//! déplace la brique vers le slot ciblé. L'accroche est celle de rBang : le
+//! repère du slot capturé vient sur celui du slot ciblé (brique = cible ×
+//! source⁻¹), si une liaison de la méca relie leurs types.
+//!
+//! Un toucher bref sur une brique la sélectionne : blanche à 60 %, on voit au
+//! travers ses jonctions (ses slots qui coïncident avec ceux d'autres briques par
+//! une liaison), qu'un toucher choisit. Les degrés de liberté d'assemblage de la
+//! jonction choisie ont chacun un cadran 3D et un curseur au bas de la vue, qui
+//! fait tourner ou glisser la brique sélectionnée, seule, de cran en cran.
 //!
 //! Un verse modifié devient un brouillon : une construction gardée dans
 //! Briques/brouillons et nommée par espace.txt, jusqu'à « Enregistrer comme
 //! construction » (panneau Constructions).
 
 use super::*;
+use crate::rbang::Liaison;
 use crate::slots::Quat;
 
 /// La capture du doigt posé sur une brique.
 const GLISSE: Id = id("glisse-assembleur");
+const JONCTIONS: Id = id("jonctions-assembleur");
+const CURSEURS: Id = id("curseurs-assembleur");
 /// La distance sous laquelle deux slots coïncident, donc sont occupés (rBang).
 const COINCIDENCE: f64 = 0.12;
-/// La transparence de la copie en cours de pose.
+/// La transparence de la copie en cours de pose, et de la brique sélectionnée.
 const FANTOME_POSE: f32 = 0.5;
+const SELECTIONNEE: f32 = 0.6;
+/// La transparence qui fait dessiner un glyphe au travers des briques (rendu).
+const AU_TRAVERS: f32 = 2.0;
+/// Les crans par défaut : 16 par tour (rBang), 20 sur la course d'une glissière.
+const CRANS_TOUR: f64 = 16.0;
+const CRANS_COURSE: f64 = 20.0;
 
 type Pose = ([f64; 3], Quat);
 
@@ -58,6 +72,7 @@ impl Piece<'_> {
 /// Ce que tient un doigt posé sur une brique.
 pub(super) struct Prise {
     de: CelluleId,
+    verse: usize,
     /// Le rang d'instance de la brique saisie (rien pour la brique seule).
     inst: Option<usize>,
     brique: Brique,
@@ -69,7 +84,7 @@ pub(super) struct Prise {
     monde: Pose,
 }
 
-/// Où la copie irait si le doigt se levait ici.
+/// Où la brique irait si le doigt se levait ici.
 #[derive(Clone)]
 pub(super) struct Cible {
     cellule: CelluleId,
@@ -84,6 +99,85 @@ pub(super) struct Glisse {
     cible: Option<Cible>,
 }
 
+/// La brique sélectionnée d'une cellule, et sa jonction choisie.
+#[derive(Clone, PartialEq)]
+pub(super) struct Selection {
+    inst: Option<usize>,
+    jonction: Option<Jonction>,
+}
+
+/// Une jonction : un slot de la brique sélectionnée, la brique (son rang
+/// d'instance) et le slot qu'il rejoint.
+#[derive(Clone, PartialEq)]
+struct Jonction {
+    slot: String,
+    autre: usize,
+    slot_autre: String,
+}
+
+/// Une jonction telle que la vue la montre : ses repères (celui de la brique
+/// sélectionnée, celui de l'autre : le pivot) et les degrés de liberté
+/// d'assemblage de sa liaison.
+struct JonctionVue {
+    j: Jonction,
+    mien: Pose,
+    pivot: Pose,
+    liaison: String,
+    ddl: Vec<Ddl>,
+}
+
+/// Un degré de liberté réglable : rotation ou translation le long d'un axe (une
+/// liaison cylindrique en donne deux).
+#[derive(Clone, Copy, PartialEq)]
+enum Jeu {
+    Rotation,
+    Translation,
+}
+
+/// Un curseur d'une jonction : le jeu, l'axe dans le repère du pivot, les bornes,
+/// le cran (degrés pour une rotation).
+struct Reglage {
+    jeu: Jeu,
+    axe: [f64; 3],
+    lo: f64,
+    hi: f64,
+    cran: f64,
+}
+
+fn reglages(ddl: &[Ddl]) -> Vec<Reglage> {
+    let mut r = Vec::new();
+    for d in ddl {
+        let axe = norme(d.axe.map(|x| x as f64));
+        let jeux: &[Jeu] = match d.genre.as_str() {
+            "rotation" => &[Jeu::Rotation],
+            "translation" => &[Jeu::Translation],
+            "cylindrical" => &[Jeu::Rotation, Jeu::Translation],
+            _ => &[],
+        };
+        for &jeu in jeux {
+            // rBang déclare souvent l'axe et son opposé (pour retourner la brique) :
+            // un même réglage
+            if r.iter().any(|x: &Reglage| x.jeu == jeu && (x.axe[0] * axe[0] + x.axe[1] * axe[1] + x.axe[2] * axe[2]).abs() > 0.999) {
+                continue;
+            }
+            let bornes = d.min.zip(d.max).map(|(a, b)| (a as f64, b as f64)).filter(|(a, b)| a < b);
+            let (lo, hi) = bornes.unwrap_or(if jeu == Jeu::Rotation { (-180.0, 180.0) } else { (-1.0, 1.0) });
+            let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(if jeu == Jeu::Rotation { 360.0 / CRANS_TOUR } else { (hi - lo) / CRANS_COURSE });
+            r.push(Reglage { jeu, axe, lo, hi, cran });
+        }
+    }
+    r
+}
+
+fn norme(v: [f64; 3]) -> [f64; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if l < 1e-12 {
+        [0.0, 0.0, 1.0]
+    } else {
+        v.map(|x| x / l)
+    }
+}
+
 fn unite(q: Quat) -> Quat {
     let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
     if n < 1e-12 {
@@ -96,6 +190,12 @@ fn unite(q: Quat) -> Quat {
 fn inverse(q: Quat) -> Quat {
     let q = unite(q);
     [-q[0], -q[1], -q[2], q[3]]
+}
+
+/// La rotation de `degres` autour de l'axe unitaire `a`.
+fn autour(a: [f64; 3], degres: f64) -> Quat {
+    let h = degres.to_radians() / 2.0;
+    [a[0] * h.sin(), a[1] * h.sin(), a[2] * h.sin(), h.cos()]
 }
 
 /// `b`, donné dans le repère `a`, ramené dans celui où `a` est donné.
@@ -119,15 +219,48 @@ fn en_f32<const N: usize>(v: [f64; N]) -> [f32; N] {
     v.map(|x| x as f32)
 }
 
+/// La valeur d'un jeu à une jonction : l'angle (degrés, de -180 à 180) du repère
+/// `mien` autour de l'axe dans le repère `pivot`, ou son avance le long de l'axe.
+fn valeur(mien: Pose, pivot: Pose, r: &Reglage) -> f64 {
+    match r.jeu {
+        Jeu::Rotation => {
+            let q = unite(slots::produit(inverse(pivot.1), mien.1));
+            let v = q[0] * r.axe[0] + q[1] * r.axe[1] + q[2] * r.axe[2];
+            let mut a = 2.0 * v.atan2(q[3]).to_degrees();
+            while a > 180.0 {
+                a -= 360.0;
+            }
+            while a <= -180.0 {
+                a += 360.0;
+            }
+            a
+        }
+        Jeu::Translation => {
+            let a = slots::tourner(pivot.1, r.axe);
+            (0..3).map(|i| (mien.0[i] - pivot.0[i]) * a[i]).sum()
+        }
+    }
+}
+
+/// La pose `pose` d'une brique, tournée de `delta` degrés autour de l'axe du
+/// pivot, ou glissée de `delta` le long de cet axe.
+fn jouer(pose: Pose, pivot: Pose, r: &Reglage, delta: f64) -> Pose {
+    let a = norme(slots::tourner(pivot.1, r.axe));
+    match r.jeu {
+        Jeu::Rotation => {
+            let q = autour(a, delta);
+            let t = slots::tourner(q, std::array::from_fn(|i| pose.0[i] - pivot.0[i]));
+            (std::array::from_fn(|i| pivot.0[i] + t[i]), unite(slots::produit(q, pose.1)))
+        }
+        Jeu::Translation => (std::array::from_fn(|i| pose.0[i] + a[i] * delta), pose.1),
+    }
+}
+
 /// Le rayon du doigt (x, y) dans la vue de la caméra `c` (rectangle `r`).
 fn rayon(c: &Camera, r: Rect, x: f32, y: f32) -> ([f64; 3], [f64; 3]) {
     let (_, _, oeil) = vue(c, r);
     let o: [f64; 3] = oeil.map(|v| v as f64);
     let cible: [f64; 3] = c.target.map(|v| v as f64);
-    let norme = |v: [f64; 3]| {
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
-        v.map(|x| x / l)
-    };
     let croix = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let f = norme(std::array::from_fn(|i| cible[i] - o[i]));
     let s = norme(croix(f, [0.0, 1.0, 0.0]));
@@ -139,10 +272,13 @@ fn rayon(c: &Camera, r: Rect, x: f32, y: f32) -> ([f64; 3], [f64; 3]) {
     (o, norme(std::array::from_fn(|i| f[i] + s[i] * nx * t * aspect + u[i] * ny * t)))
 }
 
-/// La brique que le rayon touche en premier, et le point touché.
-fn toucher(pieces: &[Piece], o: [f64; 3], d: [f64; 3]) -> Option<(usize, [f64; 3])> {
+/// La brique que le rayon touche en premier (hors `sauf`), et le point touché.
+fn toucher(pieces: &[Piece], sauf: Option<usize>, o: [f64; 3], d: [f64; 3]) -> Option<(usize, [f64; 3])> {
     let mut mieux: Option<(f64, usize)> = None;
     for (i, pc) in pieces.iter().enumerate() {
+        if sauf.is_some() && pc.inst == sauf {
+            continue;
+        }
         // Le rayon dans le repère du maillage
         let qi = inverse(pc.pose.1);
         let lo = slots::tourner(qi, std::array::from_fn(|k| o[k] - pc.pose.0[k]));
@@ -221,15 +357,52 @@ impl App {
         }
     }
 
-    /// Une liaison de la méca relie-t-elle ces deux types de slots ?
-    fn compatibles(&self, a: &str, b: &str) -> bool {
-        self.meca_vue().is_some_and(|m| m.liaisons.iter().any(|l| l.paires.iter().any(|(x, y)| (x == a && y == b) || (x == b && y == a))))
+    /// La liaison de la méca qui relie ces deux types de slots (la première, comme
+    /// rBang).
+    fn liaison_entre(&self, a: &str, b: &str) -> Option<&Liaison> {
+        self.meca_vue()?.liaisons.iter().find(|l| l.paires.iter().any(|(x, y)| (x == a && y == b) || (x == b && y == a)))
+    }
+
+    /// Les jonctions de la brique `i` : ses slots qui coïncident avec un slot d'une
+    /// autre brique, par une liaison.
+    fn jonctions(&self, pieces: &[Piece], i: usize) -> Vec<JonctionVue> {
+        let mut r = Vec::new();
+        let autres: Vec<(usize, String, String, Pose)> = pieces.iter().filter(|p| p.inst != pieces[i].inst).filter_map(|p| Some((p.inst?, p))).flat_map(|(k, p)| p.slots().into_iter().map(move |(id, t, s)| (k, id, t, s))).collect();
+        for (id, t, s) in pieces[i].slots() {
+            for (k, id2, t2, s2) in &autres {
+                if distance(s.0, s2.0) >= COINCIDENCE {
+                    continue;
+                }
+                if let Some(l) = self.liaison_entre(&t, t2) {
+                    r.push(JonctionVue { j: Jonction { slot: id.clone(), autre: *k, slot_autre: id2.clone() }, mien: s, pivot: *s2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() });
+                }
+            }
+        }
+        r
+    }
+
+    /// La jonction choisie de la sélection `sel`, d'après ses ids (elle reste
+    /// réglable même si une glissière a écarté ses slots).
+    fn jonction_vue(&self, pieces: &[Piece], i: usize, j: &Jonction) -> Option<JonctionVue> {
+        let mien = pieces[i].slots().into_iter().find(|s| s.0 == j.slot)?;
+        let autre = pieces.iter().find(|p| p.inst == Some(j.autre))?;
+        let pivot = autre.slots().into_iter().find(|s| s.0 == j.slot_autre)?;
+        let l = self.liaison_entre(&mien.1, &pivot.1)?;
+        Some(JonctionVue { j: j.clone(), mien: mien.2, pivot: pivot.2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() })
     }
 
     /// Les doigts dans les cellules Assembleur (`placees` : leur id et leur
     /// rectangle) : saisir une brique, suivre le glisser, poser au lever. À appeler
     /// avant que le geste de l'espace ne tourne les vues.
     pub(super) fn gestes_assembleur(&mut self, cx: &mut Cx, placees: &[(CelluleId, Rect)]) {
+        // Les réglages d'un curseur s'écrivent quand plus aucun doigt n'est posé
+        if cx.ui.doigts() == 0 {
+            if let Some(vi) = self.brouillon_a_ecrire.take() {
+                if let Err(e) = self.ecrire_brouillon(vi) {
+                    self.avis_assemblage = Some(e);
+                }
+            }
+        }
         let neufs = cx.ui.doigts_neufs();
         if self.glisse.is_none() && cx.ui.doigts() == 1 {
             for (doigt, x, y) in neufs {
@@ -244,18 +417,18 @@ impl App {
         let Some(mut g) = self.glisse.take() else { return };
         if let Some((x, y, glisse)) = cx.ui.lache(GLISSE) {
             if !glisse {
-                // Un toucher bref : choisir ce slot (ou ne plus le choisir)
-                let choix = (g.prise.inst, g.prise.slot.clone());
-                if self.slot_touche.get(&g.prise.de) == Some(&choix) {
-                    self.slot_touche.remove(&g.prise.de);
+                // Un toucher bref : sélectionner la brique (ou ne plus la sélectionner)
+                let f = g.prise.de;
+                if self.selection.get(&f).is_some_and(|s| s.inst == g.prise.inst) {
+                    self.selection.remove(&f);
                 } else {
-                    self.slot_touche.insert(g.prise.de, choix);
+                    self.selection.insert(f, Selection { inst: g.prise.inst, jonction: None });
                 }
                 return;
             }
             self.avis_assemblage = Some(match self.cibler(&g.prise, placees, x, y) {
                 Some(c) => self.poser(&g.prise, &c).unwrap_or_else(|e| e),
-                None => "Rien n'est posé : lâcher la brique sur une brique d'une autre cellule Assembleur, près d'un slot compatible et libre.".into(),
+                None => "Rien n'est posé : lâcher la brique sur une autre brique, près d'un slot compatible et libre.".into(),
             });
             return;
         }
@@ -265,125 +438,233 @@ impl App {
         }
     }
 
-    /// La brique sous le doigt (x, y) dans la cellule `f`, et son slot capturé : le
-    /// slot choisi par un toucher sur cette brique, sinon le plus proche du point.
+    /// La brique sous le doigt (x, y) dans la cellule `f`, et son slot le plus
+    /// proche du point touché (le slot capturé).
     fn saisir(&self, f: CelluleId, r: Rect, x: f32, y: f32) -> Option<Prise> {
         let cel = self.cellules.get(&f)?;
         let v = self.verses.get(cel.verse)?;
         let pieces = self.pieces(v);
         let (o, d) = rayon(&cel.cam, r, x, y);
-        let (i, point) = toucher(&pieces, o, d)?;
+        let (i, point) = toucher(&pieces, None, o, d)?;
         let pc = &pieces[i];
         let locaux = pc.slots_locaux();
-        let choisi = self.slot_touche.get(&f).filter(|c| c.0 == pc.inst).and_then(|c| locaux.iter().find(|s| s.0 == c.1));
-        let proche = || locaux.iter().min_by(|a, b| distance(composer(pc.pose, a.2).0, point).total_cmp(&distance(composer(pc.pose, b.2).0, point)));
-        let s = choisi.or_else(proche)?;
-        Some(Prise { de: f, inst: pc.inst, brique: pc.brique.clone(), m: pc.m.clone(), slot: s.0.clone(), type_id: s.1.clone(), local: s.2, monde: composer(pc.pose, s.2) })
+        let s = locaux.iter().min_by(|a, b| distance(composer(pc.pose, a.2).0, point).total_cmp(&distance(composer(pc.pose, b.2).0, point)));
+        // Une brique sans slot se sélectionne quand même
+        let (slot, type_id, local) = s.map_or((String::new(), String::new(), ([0.0; 3], slots::DROIT)), |s| (s.0.clone(), s.1.clone(), s.2));
+        Some(Prise { de: f, verse: cel.verse, inst: pc.inst, brique: pc.brique.clone(), m: pc.m.clone(), slot, type_id, local, monde: composer(pc.pose, local) })
     }
 
-    /// Où irait la copie de la brique saisie si le doigt se levait en (x, y).
+    /// Où irait la brique saisie si le doigt se levait en (x, y) : dans une autre
+    /// cellule Assembleur, ou dans celle de départ pour un déplacement.
     fn cibler(&self, prise: &Prise, placees: &[(CelluleId, Rect)], x: f32, y: f32) -> Option<Cible> {
-        let &(f, r) = placees.iter().find(|(f, r)| r.contains(x, y) && *f != prise.de && self.mode(*f) == MODE_ASSEMBLEUR)?;
+        if prise.slot.is_empty() {
+            return None;
+        }
+        let &(f, r) = placees.iter().find(|(f, r)| r.contains(x, y) && self.mode(*f) == MODE_ASSEMBLEUR)?;
         let cel = self.cellules.get(&f)?;
         let v = self.verses.get(cel.verse)?;
         if v.edition.as_ref().is_some_and(|e| e.revision > 0) {
             return None;
         }
+        // Dans son propre verse, la brique se déplace : elle n'est pas une cible
+        let meme = cel.verse == prise.verse;
+        if meme && prise.inst.is_none() {
+            return None;
+        }
+        let sauf = if meme { prise.inst } else { None };
         // Un verse vide reçoit la copie à l'origine
         if v.brique.is_none() && !v.est_construction() {
             return Some(Cible { cellule: f, verse: cel.verse, pose: ([0.0; 3], slots::DROIT), slot: None });
         }
         let pieces = self.pieces(v);
-        // Les slots de toutes les briques, pour savoir lesquels sont occupés
-        let tous: Vec<(usize, String, String, Pose)> = pieces.iter().enumerate().flat_map(|(i, p)| p.slots().into_iter().map(move |(id, t, s)| (i, id, t, s))).collect();
+        // Les slots des autres briques, pour savoir lesquels sont occupés
+        let tous: Vec<(usize, String, String, Pose)> = pieces.iter().enumerate().filter(|(_, p)| sauf.is_none() || p.inst != sauf).flat_map(|(i, p)| p.slots().into_iter().map(move |(id, t, s)| (i, id, t, s))).collect();
         let libre = |i: usize, p: [f64; 3]| !tous.iter().any(|(j, _, _, s)| *j != i && distance(s.0, p) < COINCIDENCE);
         let (o, d) = rayon(&cel.cam, r, x, y);
-        let (i, point) = match toucher(&pieces, o, d) {
-            Some(t) => t,
-            None => {
-                // À côté des briques : le slot choisi d'un toucher dans cette cellule
-                let (inst, id) = self.slot_touche.get(&f)?;
-                let i = pieces.iter().position(|p| p.inst == *inst)?;
-                (i, tous.iter().find(|(j, s, _, _)| *j == i && s == id)?.3 .0)
-            }
-        };
-        let (_, id, _, s) = tous.iter().filter(|(j, _, t, s)| *j == i && self.compatibles(&prise.type_id, t) && libre(i, s.0)).min_by(|a, b| distance(a.3 .0, point).total_cmp(&distance(b.3 .0, point)))?;
+        let (i, point) = toucher(&pieces, sauf, o, d)?;
+        let (_, id, _, s) = tous.iter().filter(|(j, _, t, s)| *j == i && self.liaison_entre(&prise.type_id, t).is_some() && libre(i, s.0)).min_by(|a, b| distance(a.3 .0, point).total_cmp(&distance(b.3 .0, point)))?;
         Some(Cible { cellule: f, verse: cel.verse, pose: accrocher(*s, prise.local), slot: Some((id.clone(), *s)) })
     }
 
-    /// Pose la copie de la brique saisie dans le verse de la cible. Un verse vide
-    /// reçoit la brique seule ; sinon le verse devient (ou reste) un brouillon.
-    fn poser(&mut self, prise: &Prise, c: &Cible) -> Result<String, String> {
-        let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
-        let v = self.verses.get(c.verse).ok_or("verse introuvable")?;
+    /// Fait du verse `vi` un brouillon s'il ne l'est pas : sa construction copiée
+    /// sous un nouvel id, ou sa brique seule devenue une construction d'une brique.
+    /// Les cellules de ce verse gardent leur vue.
+    fn vers_brouillon(&mut self, vi: usize) -> Result<(), String> {
+        let v = self.verses.get(vi).ok_or("verse introuvable")?;
         if v.edition.as_ref().is_some_and(|e| e.revision > 0) {
             return Err(format!("La brique du verse « {} » a une copie de travail modifiée : enregistre-la ou abandonne-la d'abord.", v.nom));
         }
+        if v.brouillon && v.construction.is_some() {
+            return Ok(());
+        }
+        let ms = maintenant_ms();
+        let mut k = match (&v.construction, &v.brique) {
+            (Some(k), _) => (**k).clone(),
+            (None, Some(b)) => {
+                let base = self.brique_par_id(b).cloned().ok_or("la brique du verse est introuvable")?;
+                let mut graine = self.graine;
+                let id = slots::id_libre("in-", |_| false, &mut graine);
+                self.graine = graine;
+                Construction { instances: vec![Instance { id, brique: base.id.clone(), position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] }], briques: vec![base], ..Default::default() }
+            }
+            (None, None) => Construction::default(),
+        };
+        let v = &self.verses[vi];
+        k.id = format!("co-{}", base36(ms));
+        k.source = "briques".into();
+        if k.nom.is_empty() {
+            k.nom = v.nom.clone();
+        }
+        let contenu = format!("construction {}", k.id);
+        let v = &mut self.verses[vi];
+        v.construction = Some(Arc::new(k));
+        v.brouillon = true;
+        v.brique = None;
+        v.edition = None;
+        for x in self.cellules.values_mut().filter(|x| x.verse == vi) {
+            x.cadree = Some(contenu.clone());
+        }
+        Ok(())
+    }
+
+    /// La construction du brouillon du verse `vi`, à modifier.
+    fn brouillon_mut(&mut self, vi: usize) -> Result<&mut Construction, String> {
+        self.vers_brouillon(vi)?;
+        let k = self.verses[vi].construction.as_mut().ok_or("pas de construction")?;
+        let k = Arc::make_mut(k);
+        k.modifiee = stock::date_iso(maintenant_ms());
+        Ok(k)
+    }
+
+    fn ecrire_brouillon(&self, vi: usize) -> Result<(), String> {
+        let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
+        let k = self.verses.get(vi).and_then(|v| v.construction.as_ref()).ok_or("pas d'assemblage")?;
+        st.enregistrer_brouillon(k).map(|_| ())
+    }
+
+    /// Pose la brique saisie dans le verse de la cible : une copie dans un autre
+    /// verse (un verse vide reçoit la brique seule), un déplacement dans le sien.
+    fn poser(&mut self, prise: &Prise, c: &Cible) -> Result<String, String> {
+        let ou = c.slot.as_ref().map_or(String::new(), |s| format!(", slot {} sur slot {}", prise.slot, s.0));
+        let pose = (en_f32(c.pose.0), en_f32(c.pose.1));
+        // Un déplacement dans son propre verse
+        if c.verse == prise.verse {
+            let i = prise.inst.ok_or("la brique seule d'un verse ne se déplace pas")?;
+            let k = self.brouillon_mut(c.verse)?;
+            let x = k.instances.get_mut(i).ok_or("brique introuvable")?;
+            (x.position, x.rotation) = pose;
+            self.ecrire_brouillon(c.verse)?;
+            // Ses jonctions ont changé
+            let cellules: Vec<CelluleId> = self.cellules.iter().filter(|(_, x)| x.verse == c.verse).map(|(f, _)| *f).collect();
+            for f in cellules {
+                if let Some(s) = self.selection.get_mut(&f) {
+                    s.jonction = None;
+                }
+            }
+            return Ok(format!("{} déplacée{ou}.", prise.brique.nom));
+        }
+        let v = self.verses.get(c.verse).ok_or("verse introuvable")?;
         let du_catalogue = self.catalogue.as_ref().and_then(|k| k.brique(&prise.brique.id)).is_some_and(|b| b.modifiee == prise.brique.modifiee);
         if v.brique.is_none() && !v.est_construction() && du_catalogue {
             let nom = v.nom.clone();
             self.verses[c.verse].brique = Some(prise.brique.id.clone());
             return Ok(format!("{} posée dans « {nom} ».", prise.brique.nom));
         }
-        let ms = maintenant_ms();
+        let meca = self.meca_vue().cloned();
         let mut graine = self.graine;
-        let mut k = match (&v.construction, &v.brique) {
-            (Some(k), _) => (**k).clone(),
-            (None, Some(b)) => {
-                let base = self.brique_par_id(b).cloned().ok_or("la brique du verse est introuvable")?;
-                let id = slots::id_libre("in-", |_| false, &mut graine);
-                Construction { instances: vec![Instance { id, brique: base.id.clone(), position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] }], briques: vec![base], ..Default::default() }
-            }
-            (None, None) => Construction::default(),
-        };
-        if !v.brouillon {
-            k.id = format!("co-{}", base36(ms));
-            k.source = "briques".into();
-            if k.nom.is_empty() {
-                k.nom = v.nom.clone();
-            }
-        }
-        k.modifiee = stock::date_iso(ms);
+        let k = self.brouillon_mut(c.verse)?;
         let id = slots::id_libre("in-", |s| k.instances.iter().any(|i| i.id == s), &mut graine);
-        self.graine = graine;
-        k.instances.push(Instance { id, brique: prise.brique.id.clone(), position: en_f32(c.pose.0), rotation: en_f32(c.pose.1) });
+        k.instances.push(Instance { id, brique: prise.brique.id.clone(), position: pose.0, rotation: pose.1 });
         let mut sources = k.briques.clone();
         if !sources.iter().any(|b| b.id == prise.brique.id) {
             sources.push(prise.brique.clone());
         }
-        stock::completer(&mut k, &sources, self.meca_vue(), &[]);
-        st.enregistrer_brouillon(&k)?;
-        let contenu = format!("construction {}", k.id);
+        stock::completer(k, &sources, meca.as_ref(), &[]);
         let n = k.instances.len();
-        let v = &mut self.verses[c.verse];
-        v.construction = Some(Arc::new(k));
-        v.brouillon = true;
-        v.brique = None;
-        v.edition = None;
-        let nom = v.nom.clone();
-        // Les cellules de ce verse gardent leur vue
-        for x in self.cellules.values_mut().filter(|x| x.verse == c.verse) {
-            x.cadree = Some(contenu.clone());
-        }
-        self.slot_touche.remove(&c.cellule);
-        let ou = c.slot.as_ref().map_or(String::new(), |s| format!(", slot {} sur slot {}", prise.slot, s.0));
+        self.graine = graine;
+        self.ecrire_brouillon(c.verse)?;
+        let nom = self.verses[c.verse].nom.clone();
         Ok(format!("{} posée dans « {nom} »{ou} : {n} briques.", prise.brique.nom))
     }
 
-    /// Ce que le mode Assembleur ajoute à la vue de la cellule `f` : le slot choisi,
-    /// le slot capturé, et la copie en fantôme accrochée au slot ciblé.
+    /// Une variante blanche du maillage `m` (la brique sélectionnée), gardée.
+    fn blanc(&self, m: &Arc<Maillage>) -> Arc<Maillage> {
+        let k = Arc::as_ptr(m) as usize;
+        let mut cache = self.blancs.borrow_mut();
+        if let Some((_, b)) = cache.get(&k) {
+            return b.clone();
+        }
+        let mut b = (**m).clone();
+        for s in b.sommets.chunks_exact_mut(11) {
+            s[6..9].copy_from_slice(&[1.0, 1.0, 1.0]);
+        }
+        let b = Arc::new(b);
+        cache.insert(k, (m.clone(), b.clone()));
+        b
+    }
+
+    /// Le cadran d'un réglage, gardé (selon ses graduations).
+    fn cadran(&self, r: &Reglage) -> Arc<Maillage> {
+        let cle = match r.jeu {
+            Jeu::Rotation => format!("r{}", (360.0 / r.cran).round().clamp(1.0, 360.0)),
+            Jeu::Translation => format!("t{:.4} {:.4} {:.4}", r.lo, r.hi, r.cran),
+        };
+        self.cadrans
+            .borrow_mut()
+            .entry(cle)
+            .or_insert_with(|| {
+                Arc::new(match r.jeu {
+                    Jeu::Rotation => crate::glyphes::cadran_rotation((360.0 / r.cran).round().clamp(1.0, 360.0) as u32),
+                    Jeu::Translation => crate::glyphes::cadran_translation(r.lo as f32, r.hi as f32, r.cran as f32),
+                })
+            })
+            .clone()
+    }
+
+    /// Ce que montre la cellule Assembleur `f` : ses briques (la sélectionnée en
+    /// blanc à 60 %, ses jonctions en cubes, les cadrans de la jonction choisie), le
+    /// slot capturé, et la brique en fantôme accrochée au slot ciblé.
     pub(super) fn objets_assembleur(&self, f: CelluleId) -> Vec<(Arc<Maillage>, Mat4, f32)> {
+        let Some(v) = self.verse_de(f) else { return Vec::new() };
         let g = crate::glyphes::glyphes();
-        let cube = |p: Pose, vif: bool| (g.cube[if vif { 0 } else { 1 }].clone(), placement(en_f32(p.0), en_f32(p.1)), 1.0);
+        let cube = |p: Pose, vif: bool| (g.cube[if vif { 0 } else { 1 }].clone(), placement(en_f32(p.0), en_f32(p.1)), AU_TRAVERS);
+        let pieces = self.pieces(v);
         let mut o = Vec::new();
-        if let (Some((inst, id)), Some(v)) = (self.slot_touche.get(&f), self.verse_de(f)) {
-            let pieces = self.pieces(v);
-            if let Some(s) = pieces.iter().find(|p| p.inst == *inst).and_then(|p| p.slots().into_iter().find(|s| &s.0 == id)) {
-                o.push(cube(s.2, true));
+        if pieces.is_empty() {
+            o = self.objets(v, MODE_ASSEMBLEUR);
+        }
+        let sel = self.selection.get(&f);
+        for (i, p) in pieces.iter().enumerate() {
+            let place = placement(en_f32(p.pose.0), en_f32(p.pose.1));
+            if sel.is_none_or(|s| s.inst != p.inst) {
+                o.push((p.m.clone(), place, 1.0));
+                continue;
+            }
+            o.push((self.blanc(&p.m), place, SELECTIONNEE));
+            let choisie = sel.and_then(|s| s.jonction.as_ref());
+            for j in self.jonctions(&pieces, i) {
+                o.push(cube(j.pivot, choisie == Some(&j.j)));
+            }
+            // Les cadrans de la jonction choisie, et leurs curseurs
+            if let Some(j) = choisie.and_then(|j| self.jonction_vue(&pieces, i, j)) {
+                for r in reglages(&j.ddl) {
+                    let q = unite(slots::produit(j.pivot.1, slots::depuis_z(r.axe)));
+                    o.push((self.cadran(&r), placement(en_f32(j.pivot.0), en_f32(q)), AU_TRAVERS));
+                    let x = valeur(j.mien, j.pivot, &r);
+                    let local = match r.jeu {
+                        Jeu::Rotation => {
+                            let rr = (crate::glyphes::RAYON_CADRAN + 0.1) as f64;
+                            [rr * x.to_radians().cos(), rr * x.to_radians().sin(), 0.0]
+                        }
+                        Jeu::Translation => [crate::glyphes::ECART_REGLE as f64, 0.0, x],
+                    };
+                    let (p, _) = composer((j.pivot.0, q), (local, slots::DROIT));
+                    o.push((g.curseur.clone(), placement(en_f32(p), en_f32(q)), AU_TRAVERS));
+                }
             }
         }
         if let Some(gl) = &self.glisse {
-            if gl.prise.de == f {
+            if gl.prise.de == f && !gl.prise.slot.is_empty() {
                 o.push(cube(gl.prise.monde, true));
             }
             if let Some(c) = gl.cible.as_ref().filter(|c| c.cellule == f) {
@@ -394,6 +675,78 @@ impl App {
             }
         }
         o
+    }
+
+    /// Par-dessus la vue de la cellule Assembleur `f` (rectangle `c`) : les zones de
+    /// toucher des jonctions de la brique sélectionnée, et au bas de la vue un
+    /// curseur par degré de liberté de la jonction choisie.
+    pub(super) fn dessiner_assembleur(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let Some(sel) = self.selection.get(&f).cloned() else { return };
+        let Some(cel) = self.cellules.get(&f) else { return };
+        let vi = cel.verse;
+        let Some(v) = self.verses.get(vi) else { return };
+        let pieces = self.pieces(v);
+        let Some(i) = pieces.iter().position(|p| p.inst == sel.inst) else { return };
+        let (_, mvp, _) = vue(&cel.cam, c);
+        let proj = projection(mvp, c);
+        let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
+        // Les jonctions : un toucher choisit (ou ne choisit plus)
+        let mut choix: Option<Option<Jonction>> = None;
+        for (k, j) in self.jonctions(&pieces, i).into_iter().enumerate() {
+            let Some((q, w)) = proj(en_f32(j.pivot.0)) else { continue };
+            let z = (crate::glyphes::COTE * 0.6 * px / w).max(14.0 * cx.dp).min(40.0 * cx.dp);
+            if c.contains(q[0], q[1]) && cx.ui.click(sub_id(JONCTIONS, f as usize * 1000 + k), Rect::new(q[0] - z, q[1] - z, 2.0 * z, 2.0 * z), None) {
+                choix = Some(if sel.jonction.as_ref() == Some(&j.j) { None } else { Some(j.j) });
+            }
+        }
+        // Les curseurs de la jonction choisie
+        let mut nouvelle: Option<Pose> = None;
+        if let (Some(j), Some(inst)) = (sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)), sel.inst) {
+            let regl = reglages(&j.ddl);
+            let h = (cx.commande() * 0.85).round();
+            let m = cx.ecart();
+            let mut y = c.bottom() - m - h * regl.len() as f32 - m * (regl.len().saturating_sub(1)) as f32;
+            if regl.is_empty() {
+                let r = Rect::new(c.x + m, c.bottom() - m - h, c.w - 2.0 * m, h);
+                let mut x = 0.0;
+                cx.curseur(sub_id(CURSEURS, f as usize * 16), r, &format!("{} : rien à régler", j.liaison), "", &mut x, 0.0, 1.0, 0.0);
+            }
+            let mut pose = pieces[i].pose;
+            for (k, r) in regl.iter().enumerate() {
+                let rect = Rect::new(c.x + m, y, c.w - 2.0 * m, h);
+                y += h + m;
+                let x = valeur(j.mien, j.pivot, r);
+                let mut v = x as f32;
+                let (nom, montre) = match r.jeu {
+                    Jeu::Rotation => ("Pivot", format!("{}°", fr(x.round()))),
+                    Jeu::Translation => ("Glissière", fr((x * 1000.0).round() / 1000.0)),
+                };
+                if cx.curseur(sub_id(CURSEURS, f as usize * 16 + k + 1), rect, nom, &montre, &mut v, r.lo as f32, r.hi as f32, r.cran as f32) {
+                    pose = jouer(pose, j.pivot, r, v as f64 - x);
+                    nouvelle = Some(pose);
+                }
+            }
+            if let Some(p) = nouvelle {
+                if let Err(e) = self.placer(vi, inst, p) {
+                    self.avis_assemblage = Some(e);
+                }
+            }
+        }
+        if let Some(j) = choix {
+            if let Some(s) = self.selection.get_mut(&f) {
+                s.jonction = j;
+            }
+        }
+    }
+
+    /// Met l'instance `inst` du verse `vi` à la pose `p` (en mémoire ; le brouillon
+    /// s'écrit quand le doigt se lève).
+    fn placer(&mut self, vi: usize, inst: usize, p: Pose) -> Result<(), String> {
+        let k = self.brouillon_mut(vi)?;
+        let x = k.instances.get_mut(inst).ok_or("brique introuvable")?;
+        (x.position, x.rotation) = (en_f32(p.0), en_f32(p.1));
+        self.brouillon_a_ecrire = Some(vi);
+        Ok(())
     }
 
     /// Fait du brouillon du verse `vi` une construction du stockage (même id), et
@@ -415,26 +768,40 @@ impl App {
         Ok(msg)
     }
 
-    /// Pour le pilote : les slots visibles des briques de la cellule `f`, avec leur
-    /// position à l'écran (pour viser un glisser).
+    /// Pour le pilote : les briques de la cellule `f` et leurs slots visibles avec
+    /// leur position à l'écran (pour viser un glisser), la sélection, ses jonctions
+    /// et leurs réglages.
     fn slots_ecran(&self, f: CelluleId) -> Result<String, String> {
         let cel = self.cellules.get(&f).ok_or("pas de cellule")?;
         let v = self.verses.get(cel.verse).ok_or("pas de verse")?;
         let r = self.surface.placees().iter().find(|p| p.id == f).map(|p| p.contenu).ok_or("cellule non placée")?;
         let (_, mvp, _) = vue(&cel.cam, r);
         let proj = projection(mvp, r);
-        let mut s = format!("cellule {f} : {}, {} pièces\n", MODES.get(self.mode(f) as usize).map_or("?", |m| m.0), self.pieces(v).len());
-        for (i, p) in self.pieces(v).iter().enumerate() {
-            let c = proj(en_f32(p.pose.0)).map_or("hors vue".to_string(), |(q, _)| format!("{:.0} {:.0}", q[0], q[1]));
-            s += &format!("pièce {} {} « {} » centre {c}\n", i + 1, p.inst.map_or("seule".to_string(), |k| format!("instance {}", k + 1)), p.brique.nom);
+        let pieces = self.pieces(v);
+        let ecran = |p: [f64; 3]| proj(en_f32(p)).filter(|(q, _)| r.contains(q[0], q[1])).map(|(q, _)| format!("{:.0} {:.0}", q[0], q[1]));
+        let mut s = format!("cellule {f} : {}, {} pièces\n", MODES.get(self.mode(f) as usize).map_or("?", |m| m.0), pieces.len());
+        for p in &pieces {
+            s += &format!("pièce {} « {} » centre {}\n", p.inst.map_or("seule".to_string(), |k| format!("instance {}", k + 1)), p.brique.nom, ecran(p.pose.0).unwrap_or("hors vue".into()));
             for (id, t, sl) in p.slots() {
-                if let Some((q, _)) = proj(en_f32(sl.0)).filter(|(q, _)| r.contains(q[0], q[1])) {
-                    s += &format!("  slot {id} {} : {:.0} {:.0}\n", self.meca_vue().and_then(|m| m.nom_type(&t)).unwrap_or(&t), q[0], q[1]);
+                if let Some(e) = ecran(sl.0) {
+                    s += &format!("  slot {id} {} : {e}\n", self.meca_vue().and_then(|m| m.nom_type(&t)).unwrap_or(&t));
                 }
             }
         }
-        if let Some((inst, id)) = self.slot_touche.get(&f) {
-            s += &format!("slot choisi : {} de {}\n", id, inst.map_or("la brique seule".to_string(), |k| format!("l'instance {}", k + 1)));
+        if let Some(sel) = self.selection.get(&f) {
+            s += &format!("sélection : {}\n", sel.inst.map_or("la brique seule".to_string(), |k| format!("instance {}", k + 1)));
+            if let Some(i) = pieces.iter().position(|p| p.inst == sel.inst) {
+                for (n, j) in self.jonctions(&pieces, i).iter().enumerate() {
+                    let choisie = if sel.jonction.as_ref() == Some(&j.j) { " (choisie)" } else { "" };
+                    s += &format!("  jonction {} : slot {} sur instance {} slot {}, « {} »{choisie}, écran {}\n", n + 1, j.j.slot, j.j.autre + 1, j.j.slot_autre, j.liaison, ecran(j.pivot.0).unwrap_or("hors vue".into()));
+                }
+                if let Some(j) = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)) {
+                    for (k, r) in reglages(&j.ddl).iter().enumerate() {
+                        let nom = if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" };
+                        s += &format!("  réglage {} : {nom} {:.3} ({}..{}, cran {})\n", k + 1, valeur(j.mien, j.pivot, r), r.lo, r.hi, r.cran);
+                    }
+                }
+            }
         }
         if let Some(x) = &self.avis_assemblage {
             s += &format!("avis : {x}\n");
@@ -444,15 +811,66 @@ impl App {
 
     /// Les commandes du pilote du mode Assembleur.
     pub(super) fn piloter_assembleur(&mut self, m: &[String]) -> Result<String, String> {
-        let f = match m.get(1) {
-            Some(n) => n.parse::<CelluleId>().map_err(|_| format!("« {n} » : un numéro de cellule"))?,
-            None => self.active,
-        };
+        let arg = |i: usize| m.get(i).map(|s| s.as_str()).unwrap_or("");
+        let cellule = |i: usize| -> Result<CelluleId, String> { if arg(i).is_empty() { Ok(self.active) } else { arg(i).parse().map_err(|_| format!("« {} » : un numéro de cellule", arg(i))) } };
+        let f = self.active;
         match m[0].as_str() {
-            "slots-ecran" => self.slots_ecran(f),
+            "slots-ecran" => self.slots_ecran(cellule(1)?),
             "enregistrer-assemblage" => {
-                let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+                let vi = self.cellules.get(&cellule(1)?).map(|c| c.verse).ok_or("pas de cellule")?;
                 self.enregistrer_assemblage(vi)
+            }
+            "assembleur-choisir" => {
+                match arg(1) {
+                    "aucune" => {
+                        self.selection.remove(&f);
+                    }
+                    "seule" => {
+                        self.selection.insert(f, Selection { inst: None, jonction: None });
+                    }
+                    n => {
+                        let n: usize = n.parse().map_err(|_| "assembleur-choisir <n|seule|aucune>".to_string())?;
+                        self.selection.insert(f, Selection { inst: Some(n.max(1) - 1), jonction: None });
+                    }
+                }
+                self.slots_ecran(f)
+            }
+            "assembleur-jonction" => {
+                let sel = self.selection.get(&f).cloned().ok_or("aucune brique sélectionnée")?;
+                let j = match arg(1) {
+                    "aucune" => None,
+                    n => {
+                        let n: usize = n.parse().map_err(|_| "assembleur-jonction <n|aucune>".to_string())?;
+                        let v = self.verse_de(f).ok_or("pas de verse")?;
+                        let pieces = self.pieces(v);
+                        let i = pieces.iter().position(|p| p.inst == sel.inst).ok_or("brique introuvable")?;
+                        Some(self.jonctions(&pieces, i).into_iter().nth(n.max(1) - 1).ok_or(format!("pas de jonction {n}"))?.j)
+                    }
+                };
+                if let Some(s) = self.selection.get_mut(&f) {
+                    s.jonction = j;
+                }
+                self.slots_ecran(f)
+            }
+            "assembleur-regler" => {
+                let k: usize = arg(1).parse().map_err(|_| "assembleur-regler <n> <valeur>".to_string())?;
+                let cible: f64 = lire_nombre(arg(2))?;
+                let sel = self.selection.get(&f).cloned().ok_or("aucune brique sélectionnée")?;
+                let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+                let (inst, pose) = {
+                    let v = &self.verses[vi];
+                    let pieces = self.pieces(v);
+                    let i = pieces.iter().position(|p| p.inst == sel.inst).ok_or("brique introuvable")?;
+                    let j = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)).ok_or("aucune jonction choisie")?;
+                    let regl = reglages(&j.ddl);
+                    let r = regl.get(k.max(1) - 1).ok_or(format!("pas de réglage {k}"))?;
+                    let cible = if r.cran > 0.0 { (cible / r.cran).round() * r.cran } else { cible }.clamp(r.lo, r.hi);
+                    (sel.inst.ok_or("la brique seule ne se règle pas")?, jouer(pieces[i].pose, j.pivot, r, cible - valeur(j.mien, j.pivot, r)))
+                };
+                self.placer(vi, inst, pose)?;
+                self.brouillon_a_ecrire = None;
+                self.ecrire_brouillon(vi)?;
+                self.slots_ecran(f)
             }
             x => Err(format!("commande inconnue : {x}")),
         }

@@ -21,6 +21,8 @@ pub struct Glyphes {
     pub translation: [Arc<Maillage>; 2],
     /// Rotule : trois cercles.
     pub rotule: [Arc<Maillage>; 2],
+    /// Le curseur d'un cadran (mode Assembleur).
+    pub curseur: Arc<Maillage>,
 }
 
 /// Les glyphes, construits au premier appel.
@@ -33,6 +35,7 @@ pub fn glyphes() -> &'static Glyphes {
             rotation: [Arc::new(rotation(jaune, 0.17, 0.16)), Arc::new(rotation(violet, 0.25, 0.16))],
             translation: [Arc::new(translation(jaune, 0.4, 0.02)), Arc::new(translation(violet, 0.52, 0.014))],
             rotule: [Arc::new(rotule(jaune, 0.19)), Arc::new(rotule(violet, 0.26))],
+            curseur: Arc::new(boite(0.08, [1.0, 0.55, 0.2])),
         }
     })
 }
@@ -208,6 +211,73 @@ fn translation(col: V, l: f32, r: f32) -> Maillage {
     m.tube(&[[0.0, 0.0, -(l - pointe)], [0.0, 0.0, l - pointe]], r, col);
     for s in [1.0f32, -1.0] {
         m.cone([0.0, 0.0, s * (l - pointe)], [0.0, 0.0, s], r * 2.4, pointe, col);
+    }
+    m.fin()
+}
+
+/// Le rayon du cadran d'une rotation.
+pub const RAYON_CADRAN: f32 = 0.68;
+/// L'écart de la règle d'une translation à son axe.
+pub const ECART_REGLE: f32 = 0.32;
+const VIOLET: V = [0.6, 0.3, 0.95];
+
+/// Le cadran d'une rotation autour de Z (mode Assembleur) : un anneau et `n`
+/// graduations, celle du zéro (vers +X) plus longue.
+pub fn cadran_rotation(n: u32) -> Maillage {
+    let mut m = M::new();
+    let r = RAYON_CADRAN;
+    let chemin: Vec<V> = (0..=64).map(|i| {
+        let t = i as f32 / 64.0 * std::f32::consts::TAU;
+        [r * t.cos(), r * t.sin(), 0.0]
+    }).collect();
+    m.tube(&chemin, 0.016, VIOLET);
+    for k in 0..n.max(1) {
+        let t = k as f32 / n.max(1) as f32 * std::f32::consts::TAU;
+        let l = if k == 0 { 0.2 } else { 0.1 };
+        let (c, s) = (t.cos(), t.sin());
+        m.tube(&[[r * c, r * s, 0.0], [(r + l) * c, (r + l) * s, 0.0]], 0.012, VIOLET);
+    }
+    m.fin()
+}
+
+/// La règle d'une translation le long de Z, de `a` à `b`, parallèle à l'axe à
+/// l'écart ECART_REGLE, graduée tous les `pas` depuis zéro (graduation du zéro
+/// plus longue).
+pub fn cadran_translation(a: f32, b: f32, pas: f32) -> Maillage {
+    let mut m = M::new();
+    let x = ECART_REGLE;
+    m.tube(&[[x, 0.0, a], [x, 0.0, b]], 0.014, VIOLET);
+    if pas > 0.0 {
+        let (k0, k1) = ((a / pas).ceil() as i32, (b / pas).floor() as i32);
+        for k in k0.max(-200)..=k1.min(200) {
+            let z = k as f32 * pas;
+            let l = if k == 0 { 0.16 } else { 0.09 };
+            m.tube(&[[x, 0.0, z], [x + l, 0.0, z]], 0.01, VIOLET);
+        }
+    }
+    m.fin()
+}
+
+/// Un petit cube plein, de demi-côté `h`.
+fn boite(h: f32, col: V) -> Maillage {
+    let mut m = M::new();
+    for k in 0..3 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+        for s in [1.0f32, -1.0] {
+            let coin = |a: f32, b: f32| {
+                let mut p = [0.0; 3];
+                p[k] = s * h;
+                p[i] = a;
+                p[j] = b;
+                p
+            };
+            let (a, b, c, d) = (coin(-h, -h), coin(h, -h), coin(h, h), coin(-h, h));
+            if s > 0.0 {
+                m.quad(a, b, c, d, col);
+            } else {
+                m.quad(a, d, c, b, col);
+            }
+        }
     }
     m.fin()
 }

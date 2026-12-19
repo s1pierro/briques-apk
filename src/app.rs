@@ -25,7 +25,7 @@ use crate::slots;
 mod meca;
 use meca::{CopieMeca, GesteMeca};
 mod assembleur;
-use assembleur::Glisse;
+use assembleur::{Glisse, Selection};
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
 use std::collections::HashMap;
@@ -50,7 +50,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [cellule], catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [cellule], assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 6] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur)];
@@ -925,7 +925,13 @@ pub struct App {
     /// pose, le slot choisi d'un toucher dans chaque cellule (rang d'instance, id).
     glisse: Option<Glisse>,
     avis_assemblage: Option<String>,
-    slot_touche: HashMap<CelluleId, (Option<usize>, String)>,
+    /// Mode Assembleur : la brique sélectionnée de chaque cellule, et sa jonction.
+    selection: HashMap<CelluleId, Selection>,
+    /// Le verse dont le brouillon est à écrire quand les doigts se lèvent.
+    brouillon_a_ecrire: Option<usize>,
+    /// Les maillages blanchis des briques sélectionnées, et les cadrans.
+    blancs: std::cell::RefCell<HashMap<usize, (Arc<Maillage>, Arc<Maillage>)>>,
+    cadrans: std::cell::RefCell<HashMap<String, Arc<Maillage>>>,
     avis_meca: Option<String>,
     abandon_meca: bool,
     paire: Option<Option<String>>,
@@ -988,7 +994,10 @@ impl App {
             meca_choix: None,
             glisse: None,
             avis_assemblage: None,
-            slot_touche: HashMap::new(),
+            selection: HashMap::new(),
+            brouillon_a_ecrire: None,
+            blancs: Default::default(),
+            cadrans: Default::default(),
             avis_meca: None,
             abandon_meca: false,
             paire: None,
@@ -2680,6 +2689,9 @@ impl App {
             if self.mode(p.id) == MODE_SLOTS {
                 self.dessiner_slots(cx, p.id, c);
             }
+            if self.mode(p.id) == MODE_ASSEMBLEUR {
+                self.dessiner_assembleur(cx, p.id, c);
+            }
             if cx.icone_discrete(sub_id(RECADRER, p.id as usize), Rect::new(c.right() - h - m, c.y + m, h, h), Icon::Cadrer) {
                 self.active = p.id;
                 self.cadrer(p.id);
@@ -3766,7 +3778,7 @@ impl App {
                 }
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
-            "slots-ecran" | "enregistrer-assemblage" => self.piloter_assembleur(m),
+            "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" => self.piloter_assembleur(m),
             "brique" => (|| {
                 let quoi = m[1..].join(" ");
                 if quoi == "aucune" {
@@ -3800,10 +3812,7 @@ impl App {
             if !self.en_3d(p.id) {
                 continue;
             }
-            let mut objets = self.objets(v, self.mode(p.id));
-            if self.mode(p.id) == MODE_ASSEMBLEUR {
-                objets.extend(self.objets_assembleur(p.id));
-            }
+            let objets = if self.mode(p.id) == MODE_ASSEMBLEUR { self.objets_assembleur(p.id) } else { self.objets(v, self.mode(p.id)) };
             vues.push(Vue3d { rect: r, mvp, objets, cube: v.contenu().is_none(), eclairage: cel.eclairage, oeil: eye });
         }
         let [r, g, b, _] = COULEUR_CUBE;
