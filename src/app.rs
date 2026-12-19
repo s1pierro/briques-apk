@@ -41,7 +41,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <nom> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], importer-rbang (exports rBang vers le stockage), ouvrir [n] (construction n du catalogue dans un verse), vue3d [lacet tangage distance x y z], recadrer, catalogue [relire], onglet <briques|meca|construction>, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 3] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes)];
@@ -79,6 +79,8 @@ const STOCKER: Id = id("importer-rbang");
 const LIGNES: Id = id("lignes-catalogue");
 const ETAPES: Id = id("etapes");
 const LIGNES_ETAPES: Id = id("lignes-etapes");
+const CHAMPS: Id = id("champs-etape");
+const ACTIONS: Id = id("actions-modeleur");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
@@ -261,6 +263,123 @@ fn en_place(a: &Arbre, id: &str, mut v: Volume) -> Option<Volume> {
         }
     }
     Some(v)
+}
+
+/// Ce que modifie un champ du modeleur, dans l'étape choisie.
+#[derive(Clone, Debug, PartialEq)]
+enum Champ {
+    Nom,
+    Nombre(String),
+    /// (0 : déplacer, 1 : tourner, 2 : échelle ; l'axe).
+    Vecteur(usize, usize),
+}
+
+/// Le champ du modeleur qui a le focus, et le texte en cours de saisie.
+struct Saisie {
+    cle: Id,
+    verse: usize,
+    etape: String,
+    champ: Champ,
+    ed: Edition,
+    erreur: bool,
+}
+
+/// Les paramètres d'une primitive ou d'une répétition, avec leur valeur par
+/// défaut dans rBang.
+fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
+    match genre {
+        "cube" => &[("x", 1.0), ("y", 1.0), ("z", 1.0)],
+        "sphere" => &[("r", 0.5), ("segs", 24.0)],
+        "cylinder" | "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
+        "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.2), ("segs", 8.0)],
+        "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0)],
+        _ => &[],
+    }
+}
+
+/// Les lignes de champs d'une étape : (libellé, champs).
+fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
+    let p = parametres(&e.genre);
+    let mut l = vec![("nom".to_string(), vec![Champ::Nom])];
+    l.extend(p.iter().map(|(k, _)| (k.to_string(), vec![Champ::Nombre(k.to_string())])));
+    l.extend(e.nombres.iter().filter(|(k, _)| !p.iter().any(|x| x.0 == k)).map(|(k, _)| (k.clone(), vec![Champ::Nombre(k.clone())])));
+    for (t, nom) in ["déplacer", "tourner", "échelle"].iter().enumerate() {
+        l.push((nom.to_string(), (0..3).map(|i| Champ::Vecteur(t, i)).collect()));
+    }
+    l
+}
+
+/// La valeur d'un champ, telle que le champ l'affiche.
+fn valeur_champ(e: &Etape, c: &Champ) -> String {
+    match c {
+        Champ::Nom => e.nom.clone(),
+        Champ::Nombre(k) => {
+            let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
+            fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
+        }
+        Champ::Vecteur(t, i) => fr([e.translation, e.rotation, e.echelle][*t][*i] as f64),
+    }
+}
+
+/// Applique le texte d'un champ à l'étape ; refuse ce qui n'est pas un nombre.
+fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> {
+    if *c == Champ::Nom {
+        e.nom = texte.trim().to_string();
+        return Ok(());
+    }
+    let mut x: f64 = texte.trim().replace(',', ".").parse().map_err(|_| format!("« {} » n'est pas un nombre", texte.trim()))?;
+    if !x.is_finite() {
+        return Err("nombre invalide".into());
+    }
+    match c {
+        Champ::Nombre(k) => {
+            if k == "n" || k == "segs" {
+                x = x.round();
+                if x < 1.0 {
+                    return Err(format!("{k} doit valoir au moins 1"));
+                }
+            }
+            match e.nombres.iter_mut().find(|p| &p.0 == k) {
+                Some(p) => p.1 = x,
+                None => e.nombres.push((k.clone(), x)),
+            }
+        }
+        Champ::Vecteur(t, i) => {
+            let v = match t {
+                0 => &mut e.translation,
+                1 => &mut e.rotation,
+                _ => &mut e.echelle,
+            };
+            v[*i] = x as f32;
+        }
+        Champ::Nom => {}
+    }
+    Ok(())
+}
+
+/// Une clé de rendu du modeleur en (copie, révision, suite : « /étape » ou vide).
+fn cle_edition(k: &str) -> Option<(u64, u32, &str)> {
+    let (uid, reste) = k.strip_prefix("ed")?.split_once('.')?;
+    let (rev, suite) = reste.find('/').map_or((reste, ""), |i| reste.split_at(i));
+    Some((uid.parse().ok()?, rev.parse().ok()?, suite))
+}
+
+/// Un nombre en base 36, pour les ids.
+fn base36(mut x: u64) -> String {
+    let mut s = Vec::new();
+    loop {
+        s.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(x % 36) as usize]);
+        x /= 36;
+        if x == 0 {
+            break;
+        }
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}
+
+fn maintenant_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64)
 }
 
 /// Un nombre à la française, sans zéros inutiles.
@@ -595,6 +714,12 @@ pub struct App {
     conversion_echouee: bool,
     /// Le numéro de la prochaine copie de travail du modeleur.
     prochaine_edition: u64,
+    /// Le champ du modeleur en cours de saisie.
+    saisie: Option<Saisie>,
+    /// La copie de travail dont l'abandon attend confirmation.
+    abandon: Option<u64>,
+    /// Le résultat du dernier enregistrement du modeleur.
+    avis_modeleur: Option<String>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
@@ -640,6 +765,9 @@ impl App {
             bilan_import: None,
             conversion_echouee: false,
             prochaine_edition: 1,
+            saisie: None,
+            abandon: None,
+            avis_modeleur: None,
             calcul: None,
             acces: false,
             racine: None,
@@ -746,6 +874,77 @@ impl App {
         }
     }
 
+    /// Modifie un champ de l'étape `etape` de la copie de travail du verse `vi` ; une
+    /// révision de plus si la valeur change.
+    fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        let et = e.brique.csg.as_mut().and_then(|a| a.etapes.iter_mut().find(|x| x.id == etape)).ok_or("étape introuvable")?;
+        let avant = et.clone();
+        appliquer_champ(et, champ, texte)?;
+        if *et != avant {
+            e.revision += 1;
+            self.abandon = None;
+        }
+        Ok(())
+    }
+
+    /// Applique la saisie en cours ; faux (et la saisie reste, en rouge) si la valeur
+    /// est refusée.
+    fn valider_saisie(&mut self) -> bool {
+        let Some(s) = self.saisie.take() else { return true };
+        match self.modifier(s.verse, &s.etape, &s.champ, &s.ed.texte) {
+            Ok(()) => true,
+            Err(x) => {
+                self.avis_modeleur = Some(x);
+                self.saisie = Some(Saisie { erreur: true, ..s });
+                false
+            }
+        }
+    }
+
+    /// Enregistre la copie de travail du verse `vi` dans le catalogue : comme une
+    /// nouvelle brique (`copie`), ou sur elle-même si c'est déjà une brique de
+    /// Briques. Une brique importée de rBang n'est jamais réécrite.
+    fn enregistrer(&mut self, vi: usize, copie: bool) -> Result<String, String> {
+        if !self.valider_saisie() {
+            return Err("valeur refusée dans le champ en cours".into());
+        }
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail")?;
+        let mut br = e.brique.clone();
+        let ms = maintenant_ms();
+        if copie {
+            br.origine = br.id.clone();
+            br.id = format!("br-{}", base36(ms));
+            br.nom = format!("{} (copie)", br.nom);
+            br.source = "briques".into();
+        } else if br.source != "briques" {
+            return Err("une brique importée de rBang n'est jamais réécrite : enregistre une copie".into());
+        }
+        br.modifiee = stock::date_iso(ms);
+        let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
+        let msg = format!("Enregistrée : {} ({}), {}", br.nom, br.id, chemin.display());
+        let choisie = e.choisie.clone();
+        let uid = self.prochaine_edition;
+        self.prochaine_edition += 1;
+        let v = &mut self.verses[vi];
+        v.brique = Some(br.id.clone());
+        v.edition = Some(Copie { uid, revision: 0, brique: br, choisie });
+        self.abandon = None;
+        self.relire();
+        Ok(msg)
+    }
+
+    /// La clé de rendu `k` si son rendu est prêt ; sinon, pour le modeleur, celle de
+    /// la plus récente révision déjà calculée (on la montre en attendant).
+    fn cle_prete(&self, k: String) -> String {
+        if self.rendus.contains_key(&k) {
+            return k;
+        }
+        let Some((uid, rev, suite)) = cle_edition(&k) else { return k };
+        self.rendus.keys().filter_map(|x| cle_edition(x).filter(|c| c.0 == uid && c.2 == suite && c.1 < rev).map(|c| (c.1, x))).max().map_or(k.clone(), |x| x.1.clone())
+    }
+
     /// Si la cellule `f` montre de la 3D : pas en mode Étapes, ni en mode Modeleur
     /// sans copie de travail.
     fn en_3d(&self, f: CelluleId) -> bool {
@@ -779,17 +978,37 @@ impl App {
             cx.body_end(b, &mut self.scrolls);
             return;
         };
-        let rendu = self.rendus.get(&e.cle());
+        let cle_rendu = self.cle_prete(e.cle());
+        let a_jour = cle_rendu == e.cle();
+        let rendu = self.rendus.get(&cle_rendu);
         cx.section(&mut b, &format!("ÉTAPES · {}", e.brique.nom.to_uppercase()));
-        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, révision {}", e.revision) };
-        cx.note(&mut b, &format!("{} · {etat}", e.brique.id));
+        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
+        let origine = if e.brique.origine.is_empty() { String::new() } else { format!(" · copie de {}", e.brique.origine) };
+        cx.note(&mut b, &format!("{} · {etat}{origine}", e.brique.id));
+        let attente = if a_jour { "" } else { " (recalcul en cours)" };
         cx.note(&mut b, &match rendu {
             Some(r) => match &r.diagnostic {
-                Some(d) => format!("Brique : {} ; {}", r.resume(), d.resume()),
-                None => format!("Brique : {}", r.resume()),
+                Some(d) => format!("Brique{attente} : {} ; {}", r.resume(), d.resume()),
+                None => format!("Brique{attente} : {}", r.resume()),
             },
             None => "Brique : calcul en cours…".into(),
         });
+        // Enregistrer, abandonner
+        let mut liens = vec!["Enregistrer une copie"];
+        if e.brique.source == "briques" && e.revision > 0 {
+            liens.push("Enregistrer");
+        }
+        if e.revision > 0 {
+            liens.push(if self.abandon == Some(e.uid) { "Confirmer l'abandon" } else { "Abandonner" });
+        }
+        let action = cx.liens(&mut b, sub_id(ACTIONS, f as usize), &liens).map(|i| liens[i]);
+        if e.brique.source != "briques" && e.revision > 0 {
+            cx.note(&mut b, "Brique importée de rBang : elle n'est jamais réécrite. « Enregistrer une copie » en fait une brique de Briques.");
+        }
+        if let Some(x) = &self.avis_modeleur {
+            cx.note(&mut b, x);
+        }
+        let mut nouvelle: Option<Saisie> = None;
         let infos: HashMap<&str, &InfoEtape> = rendu.map(|r| r.par_etape.iter().map(|x| (x.id.as_str(), x)).collect()).unwrap_or_default();
         let mut choix = None;
         let mut hors = false;
@@ -862,12 +1081,64 @@ impl App {
             if cx.ligne_arbre(&mut b, sub_id(LIGNES_ETAPES, f as usize * 10_000 + rang), &l) {
                 choix = Some(if est { None } else { Some(et.id.clone()) });
             }
+            if !est {
+                continue;
+            }
+            // Les champs de l'étape choisie : nom, paramètres, déplacer, tourner,
+            // échelle
+            let (dp, pale) = (cx.dp, cx.couleurs().pale);
+            let x0 = b.x + (g.niveau as f32 + 1.0) * 18.0 * dp;
+            let xl = x0 + 74.0 * dp;
+            let h = (cx.commande() * 0.8).round();
+            let ecart = 6.0 * dp;
+            for (n, (libelle, champs)) in lignes_champs(et).into_iter().enumerate() {
+                let y = b.y + 3.0 * dp;
+                cx.text_at(x0, y + h / 2.0, &libelle, 13.5, pale);
+                let k = champs.len() as f32;
+                let w = ((b.x + b.w - xl - ecart * (k - 1.0)) / k).max(30.0 * dp);
+                for (j, ch) in champs.into_iter().enumerate() {
+                    let cle = sub_id(CHAMPS, (f as usize * 100 + n) * 4 + j);
+                    let r = Rect::new(xl + j as f32 * (w + ecart), y, w, h);
+                    match self.saisie.as_mut().filter(|s| s.cle == cle && s.etape == et.id) {
+                        Some(s) => clavier::champ_dans(cx, &b, r, cle, "", &mut s.ed, &mut self.clavier, s.erreur),
+                        None => {
+                            let mut ed = Edition::new(&valeur_champ(et, &ch));
+                            clavier::champ_dans(cx, &b, r, cle, "", &mut ed, &mut self.clavier, false);
+                            if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle || s.etape != et.id) {
+                                nouvelle = Some(Saisie { cle, verse: vi, etape: et.id.clone(), champ: ch, ed, erreur: false });
+                            }
+                        }
+                    }
+                }
+                b.y += h + ecart;
+            }
+            b.y += 8.0 * dp;
         }
         cx.body_end(b, &mut self.scrolls);
         if let Some(c) = choix {
             if let Some(e) = self.verses[vi].edition.as_mut() {
                 e.choisie = c;
             }
+        }
+        // Un autre champ prend le focus : le précédent est validé d'abord
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.avis_modeleur = None;
+            self.saisie = Some(n);
+        }
+        match action {
+            Some("Enregistrer une copie") => self.avis_modeleur = Some(self.enregistrer(vi, true).unwrap_or_else(|x| x)),
+            Some("Enregistrer") => self.avis_modeleur = Some(self.enregistrer(vi, false).unwrap_or_else(|x| x)),
+            Some("Abandonner") => self.abandon = self.verses[vi].edition.as_ref().map(|e| e.uid),
+            Some("Confirmer l'abandon") => {
+                self.verses[vi].edition = None;
+                self.abandon = None;
+                self.saisie = None;
+                self.avis_modeleur = Some("Modifications abandonnées.".into());
+            }
+            _ => {}
         }
     }
 
@@ -952,13 +1223,14 @@ impl App {
     /// construction, la brique dont le catalogue montre le détail, sans toucher au verse.
     fn choisir(&mut self, brique: Option<String>) {
         match self.cellules.get(&self.active).and_then(|c| self.verses.get_mut(c.verse)) {
+            Some(v) if v.edition.as_ref().is_some_and(|e| e.revision > 0) && v.brique != brique => {
+                self.bilan_import = Some(format!("Le verse « {} » a une copie modifiée de sa brique : enregistre-la ou abandonne-la (mode Étapes) avant de changer de brique.", v.nom));
+            }
             Some(v) if !v.est_construction() => v.brique = brique,
             _ => self.detail = brique,
         }
     }
 
-    /// La brique d'une clé de rendu : dans le catalogue, sinon parmi celles
-    /// qu'embarquent les constructions des verses. Seulement si elle a un arbre CSG.
     /// La copie de travail et l'étape (sinon la brique entière) d'une clé de rendu du
     /// modeleur.
     fn edition_de(&self, c: &str) -> Option<(&Copie, Option<String>)> {
@@ -976,6 +1248,8 @@ impl App {
         self.definition(c).and_then(|b| Some((b.csg.clone()?, b.couleur, false, None)))
     }
 
+    /// La brique d'une clé de rendu : dans le catalogue, sinon parmi celles
+    /// qu'embarquent les constructions des verses. Seulement si elle a un arbre CSG.
     fn definition(&self, c: &str) -> Option<&Brique> {
         let catalogue = self.catalogue.as_ref().map(|c| c.briques()).unwrap_or(&[]);
         let embarquees = self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques);
@@ -1008,10 +1282,10 @@ impl App {
         let maillage = |c: &String| self.rendus.get(c).and_then(|r| r.maillage.clone());
         let un = math::scale(1.0);
         if let Some(e) = &v.edition {
-            let entiere = maillage(&e.cle());
+            let entiere = maillage(&self.cle_prete(e.cle()));
             let etape = e.choisie.as_deref().filter(|c| mode == MODE_MODELEUR && Some(*c) != e.racine());
             let Some(etape) = etape else { return entiere.map(|m| (m, un, 1.0)).into_iter().collect() };
-            let mut o: Vec<(Arc<Maillage>, Mat4, f32)> = maillage(&e.cle_etape(etape)).map(|m| (m, un, 1.0)).into_iter().collect();
+            let mut o: Vec<(Arc<Maillage>, Mat4, f32)> = maillage(&self.cle_prete(e.cle_etape(etape))).map(|m| (m, un, 1.0)).into_iter().collect();
             o.extend(entiere.map(|m| (m, un, FANTOME)));
             return o;
         }
@@ -1103,6 +1377,11 @@ impl App {
             if let Some(rendu) = fini {
                 let id = id.clone();
                 self.calcul = None;
+                // Les révisions plus anciennes de la même copie ne servent plus
+                if let Some((uid, rev, suite)) = cle_edition(&id) {
+                    let suite = suite.to_string();
+                    self.rendus.retain(|k, _| cle_edition(k).map_or(true, |(u, r, s)| u != uid || s != suite || r >= rev));
+                }
                 self.rendus.insert(id, Arc::new(rendu));
             }
         }
@@ -1162,9 +1441,19 @@ impl App {
 
     fn frappes(&mut self, cx: &mut Cx, zone: Rect, dt: f32) {
         for f in self.clavier.saisir(cx, zone, dt) {
-            // Entrée referme le clavier
-            if self.clavier.cible == Some(ESSAI) && self.essai.appliquer(f) {
-                self.clavier.fermer();
+            // Entrée referme le clavier ; dans le modeleur, seulement si la valeur
+            // est acceptée
+            let modeleur = self.saisie.as_ref().is_some_and(|s| self.clavier.cible == Some(s.cle));
+            if self.clavier.cible == Some(ESSAI) {
+                if self.essai.appliquer(f) {
+                    self.clavier.fermer();
+                }
+            } else if modeleur {
+                let Some(s) = self.saisie.as_mut() else { continue };
+                s.erreur = false;
+                if s.ed.appliquer(f) && self.valider_saisie() {
+                    self.clavier.fermer();
+                }
             }
         }
     }
@@ -1178,6 +1467,11 @@ impl App {
         }
         self.suivre_constructions();
         self.suivre_editions();
+        // Un champ du modeleur qui perd le focus est validé ; refusé, il revient à sa
+        // valeur
+        if self.saisie.as_ref().is_some_and(|s| self.clavier.cible != Some(s.cle)) && !self.valider_saisie() {
+            self.saisie = None;
+        }
         // La barre de l'application, tout en bas
         let hb = cx.commande().min(screen.h / 4.0);
         let barre = Rect::new(screen.x, screen.bottom() - hb, screen.w, hb);
@@ -1902,6 +2196,40 @@ impl App {
                     }
                 }
                 Ok(r)
+            })(),
+            "valeur" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let etape = self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.choisie.clone()).ok_or("aucune étape choisie dans le verse de la cellule active")?;
+                let quoi = m.get(1).ok_or("valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>")?.clone();
+                let t = match quoi.as_str() {
+                    "deplacer" => Some(0),
+                    "tourner" => Some(1),
+                    "echelle" => Some(2),
+                    _ => None,
+                };
+                match t {
+                    Some(t) => {
+                        for i in 0..3 {
+                            let x = m.get(2 + i).ok_or("trois valeurs : x y z")?;
+                            self.modifier(vi, &etape, &Champ::Vecteur(t, i), x)?;
+                        }
+                    }
+                    None if quoi == "nom" => self.modifier(vi, &etape, &Champ::Nom, &m[2..].join(" "))?,
+                    None => self.modifier(vi, &etape, &Champ::Nombre(quoi.clone()), m.get(2).ok_or("valeur manquante")?)?,
+                }
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                Ok(format!("{etape} : {quoi} modifié ({} modifications)", e.revision))
+            })(),
+            "enregistrer" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                self.enregistrer(vi, m.get(1).is_some_and(|x| x == "copie"))
+            })(),
+            "abandonner" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let v = self.verses.get_mut(vi).ok_or("pas de verse")?;
+                v.edition.take().ok_or("pas de copie de travail")?;
+                self.saisie = None;
+                Ok("modifications abandonnées".into())
             })(),
             "etape" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;

@@ -574,8 +574,17 @@ impl Edition {
 /// Un champ de texte d'une ligne dans une colonne de composants. Le toucher lui donne
 /// le focus et place le curseur ; le clavier s'ouvre alors pour lui.
 pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier) {
-    let (d, col) = (cx.dp, cx.couleurs());
+    let d = cx.dp;
     let r = Rect::new(b.x, b.y + (cx.theme.marge * 0.4 * d).round(), b.w, cx.commande());
+    champ_dans(cx, b, r, cle, vide, ed, clavier, false);
+    b.y += r.h + (cx.theme.marge * 1.2 * d).round();
+}
+
+/// Un champ de texte placé en `r` dans une colonne de composants, sans la faire
+/// avancer (pour en mettre plusieurs sur une ligne). `erreur` : cadre rouge.
+#[allow(clippy::too_many_arguments)]
+pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut Edition, clavier: &mut Clavier, erreur: bool) {
+    let (d, col) = (cx.dp, cx.couleurs());
     let focus = clavier.cible == Some(cle);
     let pad = cx.pad() * 0.75;
     // Le texte défile pour garder le curseur visible
@@ -600,8 +609,9 @@ pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, c
         }
         ed.curseur = meilleur.0;
     }
-    cx.dl.rrect(r, cx.theme.rayon(r.h) * 0.4, if focus { col.accent } else { col.ligne });
-    cx.dl.rrect(r.inset(if focus { 2.0 } else { 1.0 } * d), cx.theme.rayon(r.h) * 0.4 - d, col.surface);
+    let cadre = if erreur { [0xD0, 0x3A, 0x3A, 255] } else if focus { col.accent } else { col.ligne };
+    cx.dl.rrect(r, cx.theme.rayon(r.h) * 0.4, cadre);
+    cx.dl.rrect(r.inset(if focus || erreur { 2.0 } else { 1.0 } * d), cx.theme.rayon(r.h) * 0.4 - d, col.surface);
     let interieur = Rect::new(r.x + pad, r.y, r.w - 2.0 * pad, r.h);
     cx.clip(Some(interieur.intersect(&b.rect())));
     if ed.texte.is_empty() {
@@ -617,7 +627,6 @@ pub fn champ(cx: &mut Cx, b: &mut Body, cle: Id, vide: &str, ed: &mut Edition, c
     // On revient au découpage de la colonne, pas à aucun : la suite resterait sinon
     // visible (et touchable) hors de la fenêtre
     cx.clip(Some(b.rect()));
-    b.y += r.h + (cx.theme.marge * 1.2 * d).round();
 }
 
 #[cfg(test)]

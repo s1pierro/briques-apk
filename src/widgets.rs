@@ -712,6 +712,31 @@ impl Cx<'_> {
         clicked
     }
 
+    /// Une rangée de liens texte, passant à la ligne s'il le faut. Renvoie le rang du
+    /// lien touché.
+    pub fn liens(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {
+        let (dp, c) = (self.dp, self.couleurs());
+        let h = 36.0 * dp * self.theme.texte;
+        let ecart = 20.0 * dp;
+        let (mut x, mut y) = (b.x, b.y);
+        let mut touche = None;
+        for (i, l) in liens.iter().enumerate() {
+            let w = self.measure(l, 15.0);
+            if x > b.x && x + w > b.x + b.w {
+                (x, y) = (b.x, y + h);
+            }
+            let zone = Rect::new(x - 8.0 * dp, y, w + 16.0 * dp, h);
+            let k = sub_id(id, i);
+            if self.ui.click(k, zone, Some(b.id)) {
+                touche = Some(i);
+            }
+            self.label(x, y + h / 2.0, l, 15.0, if self.ui.pressed(k) { c.texte } else { c.accent });
+            x += w + ecart;
+        }
+        b.y = y + h;
+        touche
+    }
+
     /// Titre de section avec, à droite, un lien texte. Renvoie vrai à l'appui du lien.
     pub fn section_lien(&mut self, b: &mut Body, id: Id, title: &str, lien: &str) -> bool {
         let y0 = b.y;

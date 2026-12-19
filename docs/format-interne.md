@@ -32,6 +32,9 @@ Texte UTF-8, comme espace.txt :
   version plus récente que la sienne et ignore les clés inconnues ;
 - `source` et `modifiee` : d'où vient l'objet et quand il a changé (date de
   rBang à l'import, puis date de la modification dans Briques).
+- `origine` (brique) : pour une copie enregistrée depuis le modeleur, l'id de
+  la brique copiée ; sa `source` est alors `briques`. Une brique de source
+  `rbang` n'est jamais réécrite par Briques, seules ses copies le sont.
 
 ## Brique
 

@@ -175,6 +175,9 @@ fn cles_brique(b: &Brique, s: &mut Section) {
     s.mettre("forme", &b.forme);
     s.mettre("source", &b.source);
     s.mettre("modifiee", &b.modifiee);
+    if !b.origine.is_empty() {
+        s.mettre("origine", &b.origine);
+    }
     if let Some(a) = &b.csg {
         s.mettre("racine", &a.racine);
     }
@@ -271,6 +274,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes }),
         source: tete.texte("source"),
         modifiee: tete.texte("modifiee"),
+        origine: tete.texte("origine"),
     }
 }
 

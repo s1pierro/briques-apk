@@ -112,6 +112,9 @@ pub struct Brique {
     /// dernière fois (date de rBang, puis de Briques).
     pub source: String,
     pub modifiee: String,
+    /// Pour une copie faite dans le modeleur : l'id de la brique copiée (vide
+    /// sinon).
+    pub origine: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,6 +258,7 @@ fn brique(j: &J) -> Brique {
         csg: j.get("csgTree").and_then(arbre),
         source: "rbang".into(),
         modifiee: texte(j, "updatedAt"),
+        origine: String::new(),
     }
 }
 
