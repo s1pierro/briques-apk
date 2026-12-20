@@ -408,7 +408,8 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
     match genre {
         "cube" => &[("x", 1.0), ("y", 1.0), ("z", 1.0)],
         "sphere" => &[("r", 0.5), ("segs", 24.0)],
-        "cylinder" | "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
+        "cylinder" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0), ("chanfrein_bas", 0.0), ("chanfrein_haut", 0.0), ("segs_chanfrein", 1.0)],
+        "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
         "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.2), ("segs", 8.0)],
         "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0)],
         _ => &[],
@@ -419,7 +420,12 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
 fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
     let p = parametres(&e.genre);
     let mut l = vec![("nom".to_string(), vec![Champ::Nom])];
-    l.extend(p.iter().map(|(k, _)| (k.to_string(), vec![Champ::Nombre(k.to_string())])));
+    // Les chanfreins du bas et du haut d'un cylindre sur une même ligne
+    l.extend(p.iter().filter(|(k, _)| *k != "chanfrein_haut").map(|(k, _)| match *k {
+        "chanfrein_bas" => ("chanfrein".to_string(), vec![Champ::Nombre(k.to_string()), Champ::Nombre("chanfrein_haut".into())]),
+        "segs_chanfrein" => ("segs ch.".to_string(), vec![Champ::Nombre(k.to_string())]),
+        _ => (k.to_string(), vec![Champ::Nombre(k.to_string())]),
+    }));
     l.extend(e.nombres.iter().filter(|(k, _)| !p.iter().any(|x| x.0 == k)).map(|(k, _)| (k.clone(), vec![Champ::Nombre(k.clone())])));
     for (t, nom) in ["déplacer", "tourner", "échelle"].iter().enumerate() {
         l.push((nom.to_string(), (0..3).map(|i| Champ::Vecteur(t, i)).collect()));
@@ -452,7 +458,10 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
     }
     match c {
         Champ::Nombre(k) => {
-            if k == "n" || k == "segs" {
+            if k.starts_with("chanfrein") && x < 0.0 {
+                return Err("un chanfrein ne peut pas être négatif".into());
+            }
+            if k == "n" || k == "segs" || k == "segs_chanfrein" {
                 x = x.round();
                 if x < 1.0 {
                     return Err(format!("{k} doit valoir au moins 1"));
@@ -572,6 +581,9 @@ fn resume_etape(e: &Etape) -> String {
         "cube" => format!("{} × {} × {}", n("x", 1.0), n("y", 1.0), n("z", 1.0)),
         "roundedBox" => format!("{} × {} × {} · arrondi {}", n("x", 2.0), n("y", 2.0), n("z", 2.0), n("r", 0.2)),
         "sphere" => format!("r {}", n("r", 0.5)),
+        "cylinder" if n("chanfrein_bas", 0.0) != "0" || n("chanfrein_haut", 0.0) != "0" => {
+            format!("r {} · h {} · chanfrein {} / {}", n("r", 0.5), n("h", 1.0), n("chanfrein_bas", 0.0), n("chanfrein_haut", 0.0))
+        }
         "cylinder" | "cone" => format!("r {} · h {}", n("r", 0.5), n("h", 1.0)),
         "repeat" => {
             let pas: Vec<String> = ["dx", "dy", "dz"].iter().filter(|k| e.nombres.iter().any(|x| x.0 == **k && x.1 != 0.0)).map(|k| format!("{} {}", &k[1..], n(k, 0.0))).collect();

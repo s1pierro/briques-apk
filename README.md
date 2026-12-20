@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.41.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.41/briques-0.41.apk)
+**Télécharger :** [briques-0.42.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.42/briques-0.42.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -41,8 +41,8 @@ session à l'autre.
 
 ## Modeler une brique
 
-Une brique est un arbre d'étapes CSG : primitives (cube, cylindre, cône, cube
-arrondi), opérations (union, soustraction, intersection), répétitions, chacune
+Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
+chanfreinés ou arrondis, cône, cube arrondi), opérations (union, soustraction, intersection), répétitions, chacune
 avec ses déplacements, rotations et mises à l'échelle. Le mode Étapes permet de
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les

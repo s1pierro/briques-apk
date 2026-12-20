@@ -129,6 +129,68 @@ pub fn cylindre(bas: f64, haut: f64, h: f64, cotes: usize) -> Solide {
     orienter(Solide { sommets, faces })
 }
 
+/// Un cylindre le long de Z, centré, dont les bords du bas et du haut sont
+/// chanfreinés : un quart de cercle de rayon `bas` (`haut`) en `segs` segments
+/// (1 : chanfrein droit à 45°). Un rayon nul laisse l'arête vive ; un rayon égal
+/// à `r` ferme le bout en dôme. Les rayons doivent tenir dans `r` et dans `h`.
+pub fn cylindre_chanfreine(r: f64, h: f64, cotes: usize, bas: f64, haut: f64, segs: usize) -> Solide {
+    let (n, k) = (cotes.max(3), segs.max(1));
+    // Le profil (rayon, z) du bas vers le haut
+    let mut profil: Vec<(f64, f64)> = Vec::with_capacity(2 * k + 2);
+    if bas > 0.0 {
+        for i in 0..=k {
+            let (c, s) = quart(3 * k + i, k);
+            profil.push((r - bas + bas * c, -h / 2.0 + bas + bas * s));
+        }
+    } else {
+        profil.push((r, -h / 2.0));
+    }
+    if haut > 0.0 {
+        for i in 0..=k {
+            let (c, s) = quart(i, k);
+            profil.push((r - haut + haut * c, h / 2.0 - haut + haut * s));
+        }
+    } else {
+        profil.push((r, h / 2.0));
+    }
+    profil.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
+    // Un anneau de `n` points par point du profil, un seul point sur l'axe
+    let mut sommets: Vec<[f64; 3]> = Vec::new();
+    let mut anneaux: Vec<Vec<u32>> = Vec::new();
+    for &(rr, z) in &profil {
+        let debut = sommets.len() as u32;
+        if rr <= 1e-9 {
+            sommets.push([0.0, 0.0, z]);
+            anneaux.push(vec![debut]);
+        } else {
+            for i in 0..n {
+                let (c, s) = quart(4 * i, n);
+                sommets.push([rr * c, rr * s, z]);
+            }
+            anneaux.push((debut..debut + n as u32).collect());
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for w in anneaux.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            match (a.len(), b.len()) {
+                (1, 1) => {}
+                (1, _) => faces.push(vec![a[0], b[i], b[j]]),
+                (_, 1) => faces.push(vec![a[i], a[j], b[0]]),
+                _ => faces.push(vec![a[i], a[j], b[j], b[i]]),
+            }
+        }
+    }
+    for a in [anneaux.first(), anneaux.last()].into_iter().flatten() {
+        if a.len() > 1 {
+            faces.push(a.clone());
+        }
+    }
+    orienter(Solide { sommets, faces })
+}
+
 /// Un pavé arrondi centré : l'enveloppe de 8 sphères de rayon `r` placées aux coins
 /// (ce que fait rBang avec `Manifold.hull`). Faces planes, arêtes en quarts de
 /// cylindre, coins en huitièmes de sphère. Avec des côtés de `2 r`, c'est une sphère.
@@ -270,7 +332,23 @@ impl Eval<'_> {
                 let r = n("r", 0.5);
                 self.primitive(e, pave_arrondi(2.0 * r, 2.0 * r, 2.0 * r, r, cotes(24.0)))
             }
-            "cylinder" => self.primitive(e, cylindre(n("r", 0.5), n("r", 0.5), n("h", 1.0), cotes(24.0))),
+            "cylinder" => {
+                let (r, h) = (n("r", 0.5), n("h", 1.0));
+                let (mut bas, mut haut) = (n("chanfrein_bas", 0.0).clamp(0.0, r.max(0.0)), n("chanfrein_haut", 0.0).clamp(0.0, r.max(0.0)));
+                if bas + haut > h && h > 0.0 {
+                    let f = h / (bas + haut);
+                    (bas, haut) = (bas * f, haut * f);
+                }
+                if (bas, haut) != (n("chanfrein_bas", 0.0), n("chanfrein_haut", 0.0)) {
+                    self.remarque(e, format!("chanfreins ramenés à {bas:.3} / {haut:.3} (rayon {r}, hauteur {h})"));
+                }
+                let f = if bas > 0.0 || haut > 0.0 {
+                    cylindre_chanfreine(r, h, cotes(24.0), bas, haut, n("segs_chanfrein", 1.0).round().max(1.0) as usize)
+                } else {
+                    cylindre(r, r, h, cotes(24.0))
+                };
+                self.primitive(e, f)
+            }
             "cone" => self.primitive(e, cylindre(n("r", 0.5), 0.0, n("h", 1.0), cotes(24.0))),
             "roundedBox" => {
                 let (x, y, z) = (n("x", 2.0), n("y", 2.0), n("z", 2.0));
