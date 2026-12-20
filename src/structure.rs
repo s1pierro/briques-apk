@@ -379,6 +379,47 @@ fn transmettre_nom(a: &mut Arbre, de: &str, vers: &str) {
 /// chose garde son nom. Renvoie (l'opération, l'étape de la ligne neuve : la
 /// primitive neuve, la chose ajoutée, ou la répétition).
 pub fn ajouter_en_fin(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, graine: &mut u64) -> Result<(String, String), String> {
+    // Une chose dans son enveloppe (union d'un seul opérande, sans
+    // transformation) : l'enveloppe devient l'opération, et garde son nom
+    let i = position(a, id)?;
+    if enveloppe(&a.etapes[i]) {
+        let b = match (op, autre) {
+            ("repeat", _) => None,
+            (_, Some(Autre::Primitive(g))) => {
+                if !PRIMITIVES.contains(&g.as_str()) {
+                    return Err(format!("primitive inconnue : {g}"));
+                }
+                let pid = nouvel_id(a, graine);
+                a.etapes.push(neuve(pid.clone(), &g));
+                Some(pid)
+            }
+            (_, Some(Autre::Etape(b))) => {
+                position(a, &b)?;
+                if ascendants(a, id).contains(&b) {
+                    return Err("cette étape utilise déjà l'étape choisie : le renvoi ferait une boucle".into());
+                }
+                Some(b)
+            }
+            (_, None) => return Err("il manque l'autre opérande".into()),
+        };
+        if op != "repeat" && !BOOLEENS.contains(&op) {
+            return Err(format!("opération inconnue : {op}"));
+        }
+        let e = &mut a.etapes[i];
+        if e.nom == libelle(&e.genre) {
+            e.nom = libelle(op).into();
+        }
+        e.genre = op.into();
+        match &b {
+            None => {
+                e.renvois[0].0 = "src".into();
+                e.nombres = defauts(op);
+            }
+            Some(b) => e.renvois.push(("b".into(), b.clone())),
+        }
+        ordonner(a);
+        return Ok((id.into(), b.unwrap_or_else(|| id.into())));
+    }
     let choisir = combiner(a, id, op, autre, graine)?;
     let oid = a
         .etapes
@@ -419,13 +460,21 @@ pub fn preparer_transformation(a: &mut Arbre, id: &str, genre: usize, graine: &m
 /// Le mode Recette : retire une ligne en repliant l'opération `id` sur son renvoi
 /// `garder` (« a » : retire l'opérande b ; « src » : retire la répétition). Ce qui
 /// renvoyait vers `id` renvoie vers ce qui reste ; une opération transformée reste,
-/// en union d'un seul opérande, pour garder sa transformation. Les sous-étapes que
-/// plus rien n'utilise disparaissent.
-pub fn replier(a: &mut Arbre, id: &str, garder: &str) -> Result<(), String> {
+/// en union d'un seul opérande, pour garder sa transformation. `detacher` : ce qui
+/// est lâché (une chose) reste dans l'arbre, libre, avec ce qu'il utilise ;
+/// sinon, les sous-étapes que plus rien n'utilise disparaissent.
+pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<(), String> {
     let i = position(a, id)?;
     let reste = a.etapes[i].renvois.iter().find(|(k, _)| k == garder).map(|(_, r)| r.clone()).ok_or("rien à garder : la ligne ne se retire pas")?;
     position(a, &reste)?;
-    let avant = utilisees(a);
+    let mut avant = utilisees(a);
+    if detacher {
+        for (k, r) in &a.etapes[i].renvois {
+            if k != garder {
+                avant.remove(r);
+            }
+        }
+    }
     let e = &mut a.etapes[i];
     if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] {
         e.genre = "union".into();
@@ -444,9 +493,41 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Une union d'un seul opérande qui ne transforme rien : elle ne sert à rien.
-pub fn enveloppe_vide(e: &Etape) -> bool {
+/// Vrai si rien n'utilise l'étape `id` et qu'elle n'est pas la racine : une chose
+/// libre du mode Recette.
+pub fn libre(a: &Arbre, id: &str) -> bool {
+    a.racine != id && a.etape(id).is_some() && !a.etapes.iter().any(|e| e.renvois.iter().any(|(_, r)| r == id))
+}
+
+/// Le mode Recette : une nouvelle chose libre, « Chose n » : une enveloppe (union
+/// d'un seul opérande) autour d'une primitive de ce genre, qui garde son nom
+/// générique ; le nom de la chose et celui de sa première ligne sont ainsi
+/// déliés. Renvoie l'id de l'enveloppe.
+pub fn nouvelle_chose(a: &mut Arbre, genre: &str, graine: &mut u64) -> Result<String, String> {
+    if !PRIMITIVES.contains(&genre) {
+        return Err(format!("primitive inconnue : {genre}"));
+    }
+    let n = a.etapes.iter().filter_map(|e| e.nom.strip_prefix("Chose ").and_then(|k| k.parse::<u32>().ok())).max().unwrap_or(0) + 1;
+    let pid = nouvel_id(a, graine);
+    a.etapes.push(neuve(pid.clone(), genre));
+    let id = nouvel_id(a, graine);
+    let mut e = neuve(id.clone(), "union");
+    e.nom = format!("Chose {n}");
+    e.renvois.push(("a".into(), pid));
+    a.etapes.push(e);
+    Ok(id)
+}
+
+/// Une union d'un seul opérande, sans transformation : une enveloppe.
+fn enveloppe(e: &Etape) -> bool {
     e.genre == "union" && e.renvois.len() == 1 && e.renvois[0].0 == "a" && e.translation == [0.0; 3] && e.rotation == [0.0; 3] && e.echelle == [1.0; 3]
+}
+
+/// Une enveloppe qui ne sert à rien : la replier ne perd pas de nom (son nom est
+/// celui de son genre, ou passe à l'opération qu'elle enveloppe, ou est déjà
+/// celui de ce qu'elle enveloppe). L'enveloppe nommée d'une nouvelle chose reste.
+pub fn enveloppe_vide(a: &Arbre, e: &Etape) -> bool {
+    enveloppe(e) && a.etape(&e.renvois[0].1).is_some_and(|r| !nommee(e) || !r.renvois.is_empty() || r.nom == e.nom)
 }
 
 /// Le mode Recette : retire une transformation (0 déplacer, 1 tourner, 2 échelle)
@@ -460,8 +541,8 @@ pub fn neutraliser(a: &mut Arbre, id: &str, genre: usize) -> Result<(), String> 
         1 => e.rotation = [0.0; 3],
         _ => e.echelle = [1.0; 3],
     }
-    if enveloppe_vide(e) {
-        replier(a, id, "a")?;
+    if enveloppe_vide(a, &a.etapes[i]) {
+        replier(a, id, "a", false)?;
     }
     Ok(())
 }

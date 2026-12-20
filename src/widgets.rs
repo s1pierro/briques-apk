@@ -129,6 +129,7 @@ pub enum Icon {
     /// tourner, mettre à l'échelle, répéter (dev-rust/icons/s1p--*.svg).
     Recette,
     Couronne,
+    ChoseLibre,
     SignePlus,
     SigneMoins,
     SigneEt,
@@ -419,6 +420,7 @@ impl Cx<'_> {
             Icon::Graphe => self.trace_svg(S1P_GRAPHE, r, t, color),
             Icon::Recette => self.trace_svg(S1P_RECETTE, r, t, color),
             Icon::Couronne => self.trace_svg(S1P_COURONNE, r, t, color),
+            Icon::ChoseLibre => self.trace_svg(S1P_CHOSE_LIBRE, r, t, color),
             Icon::SignePlus => self.trace_svg(S1P_PLUS, r, t, color),
             Icon::SigneMoins => self.trace_svg(S1P_MOINS, r, t, color),
             Icon::SigneEt => self.trace_svg(S1P_ET, r, t, color),
@@ -1011,6 +1013,7 @@ const S1P_ETAPES: &str = "M4.6 3H9.4C9.73137 3 10 3.26863 10 3.6V6.4C10 6.73137 
 const S1P_GRAPHE: &str = "M3.4 6.5C3.4 5.06 4.56 3.9 6 3.9C7.44 3.9 8.6 5.06 8.6 6.5C8.6 7.94 7.44 9.1 6 9.1C4.56 9.1 3.4 7.94 3.4 6.5Z M15.4 9C15.4 7.56 16.56 6.4 18 6.4C19.44 6.4 20.6 7.56 20.6 9C20.6 10.44 19.44 11.6 18 11.6C16.56 11.6 15.4 10.44 15.4 9Z M6.4 18C6.4 16.56 7.56 15.4 9 15.4C10.44 15.4 11.6 16.56 11.6 18C11.6 19.44 10.44 20.6 9 20.6C7.56 20.6 6.4 19.44 6.4 18Z M8.55 7.03L15.45 8.47 M16.16 10.84L10.84 16.16 M6.66 9.02L8.34 15.48";
 const S1P_RECETTE: &str = "M3.5 6H13.5 M3.5 12H13.5 M3.5 18H13.5 M18.5 4V8 M16.5 6H20.5 M16.5 12H20.5 M16.5 18H20.5";
 const S1P_COURONNE: &str = "M4.5 18.5L3 7.5L8.5 11.5L12 4.5L15.5 11.5L21 7.5L19.5 18.5Z M4.5 21.5H19.5";
+const S1P_CHOSE_LIBRE: &str = "M13.87 3.54L18.63 6.21 M20.5 9.34L20.5 14.66 M18.63 17.8L13.87 20.45 M10.13 20.45L5.37 17.8 M3.5 14.66L3.5 9.34 M5.37 6.21L10.13 3.54 M10.13 10.96L5.37 8.29 M13.87 10.96L18.63 8.29 M12 14.09L12 19.41";
 const S1P_PLUS: &str = "M12 5V19 M5 12H19";
 const S1P_MOINS: &str = "M5 12H19";
 const S1P_ET: &str = "M18.5 19.5L8.9 9.9C7.6 8.6 7.5 6.5 8.8 5.2C10.1 3.9 12.3 4.1 13.3 5.6C14.2 7 13.6 8.7 12.2 9.6L8.2 12.2C6.3 13.4 5.6 15.9 6.8 17.8C8.1 19.9 11 20.3 13 18.7L17.8 13.8";

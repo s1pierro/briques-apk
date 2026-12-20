@@ -10,6 +10,9 @@
 //! transformation (déplacer, tourner, mettre à l'échelle) ou de répétition
 //! s'applique à tout ce qui la précède. La couronne marque la chose racine.
 //!
+//! Les choses que rien n'utilise (hors de la brique) sont montrées d'abord,
+//! marquées d'un cube en pointillés ; « Nouvelle chose » en crée une.
+//!
 //! Lecture de l'arbre : une chose suit la branche `a` d'une opération (la base)
 //! jusqu'à sa primitive de départ ; chaque opérande `b` devient une ligne, en
 //! ligne si c'est une primitive sans transformation, sinon une chose à part. Une
@@ -22,6 +25,7 @@ const LIGNES_RECETTE: Id = id("lignes-recette");
 const ATELIER: Id = id("atelier-recette");
 const CHAMPS_RECETTE: Id = id("champs-recette");
 const ACTIONS_RECETTE: Id = id("actions-recette");
+const NOUVELLE_CHOSE: Id = id("nouvelle-chose");
 
 /// Les couleurs des signes du croquis.
 const VERT: Color = [0x3C, 0xB4, 0x5A, 255];
@@ -142,8 +146,10 @@ pub(super) enum MenuRecette {
     Ajouter(Signe),
     /// … une chose existante : laquelle ?
     Chose(Signe),
-    /// Confirmer un retrait qui enlève ces étapes.
+    /// Confirmer un retrait qui enlève ces choses.
     Retirer(Vec<String>),
+    /// Une nouvelle chose : par quelle primitive commence-t-elle ?
+    Nouvelle,
 }
 
 /// Un geste du mode Recette, de l'écran ou du pilote.
@@ -157,9 +163,12 @@ pub(super) enum GesteRecette {
     Ajouter(Signe, Autre),
     Transformer(usize),
     Repeter,
-    /// Retirer la ligne choisie ; sans confirmation, un retrait qui enlève plus
-    /// d'une étape ouvre d'abord le menu Retirer.
+    /// Retirer la ligne choisie, ou supprimer la chose libre choisie (son titre) ;
+    /// sans confirmation, un retrait qui enlève des choses ouvre d'abord le menu
+    /// Retirer.
     Retirer { confirme: bool },
+    /// Une nouvelle chose libre, qui commence par une primitive de ce genre.
+    Nouvelle(String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
 }
@@ -169,6 +178,8 @@ pub(super) struct Chose {
     pub etape: usize,
     pub lignes: Vec<Ligne>,
     pub racine: bool,
+    /// Rien ne l'utilise : une chose en attente, hors de la brique.
+    pub libre: bool,
 }
 
 /// Les recettes d'un arbre, les choses utilisées avant celles qui les utilisent (la
@@ -194,7 +205,7 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
             }
             let mut lignes = Vec::new();
             self.derouler(i, &mut lignes);
-            self.choses.push(Chose { etape: i, lignes, racine: false });
+            self.choses.push(Chose { etape: i, lignes, racine: false, libre: false });
             let c = self.choses.len() - 1;
             self.chose_de.insert(i, c);
             c
@@ -258,24 +269,34 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
     }
     let n = a.etapes.len();
     let rang: HashMap<&str, usize> = a.etapes.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
-    // Ce que la racine atteint, et combien de fois chaque étape y est renvoyée
-    let mut atteinte = vec![false; n];
+    // Combien de fois chaque étape est renvoyée ; celles que rien n'utilise, hors
+    // la racine, sont les choses libres
     let mut renvoyee = vec![0usize; n];
+    for e in &a.etapes {
+        for (_, r) in &e.renvois {
+            if let Some(&j) = rang.get(r.as_str()) {
+                renvoyee[j] += 1;
+            }
+        }
+    }
     let racine = rang.get(a.racine.as_str()).copied();
-    let mut pile: Vec<usize> = racine.into_iter().collect();
+    let libres: Vec<usize> = (0..n).filter(|&i| renvoyee[i] == 0 && Some(i) != racine).collect();
+    // Ce que les choses montrées atteignent : le reste (une boucle) est hors
+    let mut atteinte = vec![false; n];
+    let mut pile: Vec<usize> = libres.iter().copied().chain(racine).collect();
     while let Some(i) = pile.pop() {
         if std::mem::replace(&mut atteinte[i], true) {
             continue;
         }
-        for (_, r) in &a.etapes[i].renvois {
-            if let Some(&j) = rang.get(r.as_str()) {
-                renvoyee[j] += 1;
-                pile.push(j);
-            }
-        }
+        pile.extend(a.etapes[i].renvois.iter().filter_map(|(_, r)| rang.get(r.as_str()).copied()));
     }
     let hors = atteinte.iter().filter(|x| !**x).count();
     let mut l = Lecture { a, rang, renvoyee, choses: Vec::new(), chose_de: HashMap::new(), en_cours: vec![false; n], montrer };
+    // Les choses libres d'abord, la racine en dernier
+    for i in libres {
+        let c = l.chose(i);
+        l.choses[c].libre = true;
+    }
     if let Some(r) = racine {
         let c = l.chose(r);
         l.choses[c].racine = true;
@@ -316,13 +337,22 @@ fn signe_de(l: &Ligne) -> (Icon, Color, &'static str) {
 }
 
 
-/// Retire de l'arbre la ligne choisie.
+/// Vrai si retirer la ligne choisie détache une chose, qui reste libre : un
+/// opérande qui est une chose (une opération, ou une primitive transformée), et
+/// non une primitive écrite sur la ligne.
+fn detache(a: &Arbre, s: &LigneChoisie) -> bool {
+    matches!(s.partie, Partie::Operande(Some(_))) && a.etape(&s.etape).is_some_and(|e| !e.renvois.is_empty() || transformee(e))
+}
+
+/// Retire de l'arbre la ligne choisie ; une chose qu'elle utilisait est détachée,
+/// libre.
 fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
     match &s.partie {
-        Partie::Operande(Some(p)) => structure::replier(a, p, "a"),
-        Partie::Repetition => structure::replier(a, &s.etape, "src"),
+        Partie::Operande(Some(p)) => structure::replier(a, p, "a", detache(a, s)),
+        Partie::Repetition => structure::replier(a, &s.etape, "src", false),
         Partie::Transformation(g) => structure::neutraliser(a, &s.etape, *g),
         Partie::Operande(None) => Err("c'est le départ de la chose : il ne se retire pas".into()),
+        Partie::Titre if structure::libre(a, &s.etape) => structure::supprimer(a, &s.etape).map(|_| ()),
         Partie::Titre => Err("une chose se retire par la ligne qui l'utilise".into()),
     }
 }
@@ -331,7 +361,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// chose), dessinés sous elle dans la colonne `x`, `w`, à partir de `y`. Renvoie
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -392,8 +422,15 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 });
             }
         }
+        // Le menu Nouvelle chose s'ouvre dans l'en-tête
+        Some(MenuRecette::Nouvelle) => {}
         Some(MenuRecette::Retirer(noms)) => {
-            cx.note(b, &format!("Retirer la ligne enlève {} étapes : {}.", noms.len(), noms.join(", ")));
+            let noms: Vec<String> = noms.iter().map(|x| format!("« {x} »")).collect();
+            let verbe = if s.partie == Partie::Titre { "Supprimer la chose" } else { "Retirer la ligne" };
+            cx.note(b, &match noms.len() {
+                1 => format!("{verbe} enlève la chose {}.", noms[0]),
+                n => format!("{verbe} enlève {n} choses : {}.", noms.join(", ")),
+            });
             match cx.liens(b, lien(2), &["Confirmer le retrait", "Fermer"]) {
                 Some(0) => *geste = Some(GesteRecette::Retirer { confirme: true }),
                 Some(_) => *geste = Some(GesteRecette::Menu(None)),
@@ -410,6 +447,12 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                     Some(3) => *geste = Some(GesteRecette::Repeter),
                     Some(k) => *geste = Some(GesteRecette::Transformer(k)),
                     None => {}
+                }
+                if libre {
+                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (+ − &, « Une chose »).");
+                    if cx.liens(b, lien(7), &["Supprimer la chose"]).is_some() {
+                        *geste = Some(GesteRecette::Retirer { confirme: false });
+                    }
                 }
             }
             Partie::Operande(par) => {
@@ -489,6 +532,10 @@ impl App {
         cx.section(&mut b, &format!("RECETTE · {}", e.brique.nom.to_uppercase()));
         let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let mut note = format!("{} chose{} · {etat} ; la couronne marque la racine.", choses.len(), if choses.len() > 1 { "s" } else { "" });
+        let libres = choses.iter().filter(|c| c.libre).count();
+        if libres > 0 {
+            note += &format!(" {libres} chose{} que rien n'utilise, en pointillés.", if libres > 1 { "s" } else { "" });
+        }
         if hors > 0 {
             note += &format!(" {hors} étape{} hors de l'arbre (voir Étapes).", if hors > 1 { "s" } else { "" });
         }
@@ -497,6 +544,21 @@ impl App {
         if let Some(x) = &self.avis_modeleur {
             cx.note(&mut b, x);
         }
+        let mut geste: Option<GesteRecette> = None;
+        if menu == Some(MenuRecette::Nouvelle) {
+            cx.note(&mut b, "La nouvelle chose commence par :");
+            let n = structure::PRIMITIVES.len();
+            let mut l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
+            l.push("Fermer");
+            match cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, f as usize * 2 + 1), &l) {
+                Some(k) if k < n => geste = Some(GesteRecette::Nouvelle(structure::PRIMITIVES[k].into())),
+                Some(_) => geste = Some(GesteRecette::Menu(None)),
+                None => {}
+            }
+        } else if cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, f as usize * 2), &["Nouvelle chose"]).is_some() {
+            geste = Some(GesteRecette::Menu(Some(MenuRecette::Nouvelle)));
+        }
+        let menu = menu.filter(|m| *m != MenuRecette::Nouvelle);
         let (dp, col) = (cx.dp, cx.couleurs());
         let choisie = e.choisie.as_deref().and_then(|id| a.etapes.iter().position(|x| x.id == id));
         let surligne = [col.accent[0], col.accent[1], col.accent[2], 60];
@@ -505,7 +567,6 @@ impl App {
         let ncol = (((b.w + ecart) / (240.0 * dp + ecart)).floor() as usize).clamp(1, choses.len().max(1));
         let lc = (b.w - ecart * (ncol as f32 - 1.0)) / ncol as f32;
         let (h_titre, h_ligne) = (40.0 * dp, 46.0 * dp);
-        let mut geste: Option<GesteRecette> = None;
         let mut nouvelle: Option<Saisie> = None;
         let mut y_rangee = b.y + 8.0 * dp;
         for (debut, rangee) in choses.chunks(ncol).enumerate().map(|(k, x)| (k * ncol, x)) {
@@ -524,21 +585,24 @@ impl App {
                 if titre_choisi {
                     cx.dl.rrect(titre.inset(1.0 * dp), 6.0 * dp, surligne);
                 }
-                let place = lc - if c.racine { 40.0 * dp } else { 12.0 * dp };
-                let t = cx.raccourcir(&nom(et), 17.0, place);
-                cx.text_at(x + 6.0 * dp, y + 17.0 * dp, &t, 17.0, col.texte);
-                let w_titre = (cx.measure(&t, 17.0) + 12.0 * dp).min(lc);
-                cx.dl.line([x + 2.0 * dp, y + 33.0 * dp], [x + w_titre, y + 33.0 * dp], 3.0 * dp, ORANGE);
-                if c.racine {
-                    cx.icon(Rect::new(x + w_titre + 4.0 * dp, y + 4.0 * dp, 28.0 * dp, 28.0 * dp), Icon::Couronne, ORANGE);
+                // La couronne de la racine, ou le cube en pointillés d'une chose
+                // libre, devant le nom
+                let marque = if c.racine { Some(Icon::Couronne) } else if c.libre { Some(Icon::ChoseLibre) } else { None };
+                let dx = if marque.is_some() { 32.0 * dp } else { 0.0 };
+                if let Some(i) = marque {
+                    cx.icon(Rect::new(x + 2.0 * dp, y + 3.0 * dp, 28.0 * dp, 28.0 * dp), i, ORANGE);
                 }
+                let t = cx.raccourcir(&nom(et), 17.0, lc - 12.0 * dp - dx);
+                cx.text_at(x + 6.0 * dp + dx, y + 17.0 * dp, &t, 17.0, col.texte);
+                let w_titre = (cx.measure(&t, 17.0) + 12.0 * dp + dx).min(lc);
+                cx.dl.line([x + 2.0 * dp, y + 33.0 * dp], [x + w_titre, y + 33.0 * dp], 3.0 * dp, ORANGE);
                 if r.contains(titre.cx(), titre.y + titre.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + 999), titre, Some(sub_id(RECETTE, f as usize))) {
                     let s = LigneChoisie { verse: vi, etape: et.id.clone(), partie: Partie::Titre };
                     geste = Some(GesteRecette::Choisir(if titre_choisi && sel.is_some() { None } else { Some(s) }));
                 }
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None);
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre);
                 }
                 // Les lignes, puis le trait orange de la chose
                 let y_trait = y;
@@ -566,7 +630,7 @@ impl App {
                     }
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l));
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false);
                     }
                 }
                 if y > y_trait {
@@ -611,7 +675,7 @@ impl App {
                 // seul opérande, s'il en fallait une, n'a plus de raison d'être
                 if let Some(LigneChoisie { etape, partie: Partie::Transformation(t), .. }) = &sel {
                     let a = self.verses[vi].edition.as_ref().and_then(|e| e.brique.csg.as_ref());
-                    let reste = a.and_then(|a| a.etape(etape)).filter(|e| structure::enveloppe_vide(e)).map(|e| e.renvois[0].1.clone());
+                    let reste = a.and_then(|a| a.etape(etape).filter(|e| structure::enveloppe_vide(a, e))).map(|e| e.renvois[0].1.clone());
                     if let Some(reste) = reste {
                         let (etape, t) = (etape.clone(), *t);
                         self.structurer(vi, |a, _| structure::neutraliser(a, &etape, t).map(|_| None))?;
@@ -674,18 +738,44 @@ impl App {
             GesteRecette::Retirer { confirme } => {
                 let s = sel.ok_or("aucune ligne choisie")?;
                 if !confirme {
+                    // Les choses qui partiraient ; l'opération repliée n'en est pas
+                    // une : sa chose continue, sous ce qui reste
                     let a = self.verses[vi].edition.as_ref().and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
                     let mut apres = a.clone();
                     retrait(&mut apres, &s)?;
-                    let partis: Vec<String> = a.etapes.iter().filter(|e| apres.etape(&e.id).is_none()).map(nom).collect();
-                    if partis.len() > 1 {
+                    let replie = match &s.partie {
+                        Partie::Operande(Some(p)) => Some(p.as_str()),
+                        Partie::Repetition => Some(s.etape.as_str()),
+                        _ => None,
+                    };
+                    let partis: Vec<String> = recettes(a, None).0.iter().map(|c| &a.etapes[c.etape]).filter(|e| apres.etape(&e.id).is_none() && replie != Some(e.id.as_str())).map(nom).collect();
+                    if !partis.is_empty() {
                         self.menu_recette = Some(MenuRecette::Retirer(partis));
                         return Ok(());
                     }
                 }
-                self.structurer(vi, |a, _| retrait(a, &s).map(|_| None))?;
+                // Une chose détachée reste, libre : son titre est choisi
+                let mut libre = None;
+                self.structurer(vi, |a, _| {
+                    let d = detache(a, &s);
+                    retrait(a, &s)?;
+                    libre = d.then(|| s.etape.clone());
+                    Ok(libre.clone())
+                })?;
                 self.menu_recette = None;
-                self.ligne_recette = None;
+                self.ligne_recette = libre.and_then(|id| choisir(id, Partie::Titre));
+            }
+            GesteRecette::Nouvelle(genre) => {
+                let mut neuve = None;
+                self.structurer(vi, |a, gr| {
+                    let id = structure::nouvelle_chose(a, &genre, gr)?;
+                    neuve = Some(id.clone());
+                    Ok(Some(id))
+                })?;
+                self.menu_recette = None;
+                if let Some(id) = neuve {
+                    self.ligne_recette = choisir(id, Partie::Titre);
+                }
             }
             GesteRecette::VoirChose => {
                 let s = sel.ok_or("aucune ligne choisie")?;
@@ -697,7 +787,8 @@ impl App {
 
     /// Pour le pilote : recette [aucune | ligne <chose> <ligne, 0 : le titre> |
     /// signe <+|-|&> | ajouter <+|-|&> <primitive | chose n> | ajouter
-    /// <deplacer|tourner|echelle|repeter> | retirer | voir]. Les valeurs se
+    /// <deplacer|tourner|echelle|repeter> | retirer | voir | nouvelle <primitive>].
+    /// Retirer le titre d'une chose libre la supprime. Les valeurs se
     /// règlent avec la commande valeur.
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
         let Some(quoi) = m.get(1) else { return self.decrire_recette() };
@@ -733,8 +824,12 @@ impl App {
                 }
             },
             "retirer" => GesteRecette::Retirer { confirme: true },
+            "nouvelle" => match arg(2)? {
+                p if structure::PRIMITIVES.contains(&p) => GesteRecette::Nouvelle(p.into()),
+                p => return Err(format!("« {p} » : une primitive ({})", structure::PRIMITIVES.join(", "))),
+            },
             "voir" => GesteRecette::VoirChose,
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | nouvelle primitive]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()
@@ -756,7 +851,8 @@ impl App {
                 Some(x) => x.partie == Partie::Titre && x.etape == et.id,
                 None => choisie == Some(et.id.as_str()),
             };
-            s += &format!("chose {} : {}{} ({}){}\n", n + 1, nom(et), if c.racine { " [racine]" } else { "" }, et.id, if marque { " (choisie)" } else { "" });
+            let genre = if c.racine { " [racine]" } else if c.libre { " [libre]" } else { "" };
+            s += &format!("chose {} : {}{genre} ({}){}\n", n + 1, nom(et), et.id, if marque { " (choisie)" } else { "" });
             for (j, l) in c.lignes.iter().enumerate() {
                 let (libelle, valeurs) = textes(a, &choses, l);
                 let (_, _, signe) = signe_de(l);

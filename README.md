@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.45.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.45.1/briques-0.45.1.apk)
+**Télécharger :** [briques-0.46.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.46.2/briques-0.46.2.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -58,6 +58,13 @@ sous elle ses champs (paramètres, x y z, × n et pas) et ses gestes : changer
 le signe d'une ligne, la retirer, et, sous le titre d'une chose, ajouter à sa
 fin une primitive ou une autre chose (+ − &), un déplacement, une rotation,
 une mise à l'échelle ou une répétition. La chose garde son nom.
+
+Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
+en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »,
+dont la première ligne garde le nom générique de sa primitive) ; l'ajouter à
+une autre chose l'intègre à la brique, et retirer la ligne qui l'utilise la
+détache, libre à nouveau, sans rien perdre. Seul *Supprimer la chose*, sur une
+chose libre, l'enlève vraiment, après confirmation.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.
