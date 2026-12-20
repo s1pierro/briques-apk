@@ -6,6 +6,8 @@ points d'accroche (slots), puis on les assemble selon des liaisons mécaniques ;
 une fois un assemblage verrouillé, Briques en calcule le graphe cinématique et
 permet de faire jouer ses articulations.
 
+<p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
+
 **Télécharger :** [briques-0.41.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.41/briques-0.41.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
@@ -49,6 +51,8 @@ arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseu
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.
 
+![Modeleur et Étapes côte à côte : l'étape choisie à sa place, la brique en fantôme](docs/captures/modeleur.png)
+
 ## Slots et mécanique
 
 Un **slot** est un point d'accroche orienté, d'un certain **type** (tenon,
@@ -84,6 +88,8 @@ Dans la cellule verrouillée, toucher une brique choisit sa classe ; ses
 liaisons apparaissent, et leurs réglettes font tourner ou glisser la classe et
 tout ce qui en dépend autour de l'articulation. Une liaison prise dans une
 boucle fermée ne bouge pas encore : un système de pose est prévu.
+
+![Trois cellules : un assemblage verrouillé, une classe tournée de 45° sur son pivot, et le graphe de ses classes](docs/captures/graphe.png)
 
 ## Les données
 
