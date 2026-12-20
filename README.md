@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.52.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.52/briques-0.52.apk)
+**Télécharger :** [briques-0.53.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.53/briques-0.53.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -38,6 +38,7 @@ commandes Partager / Fermer.
 | Liste des slots | les slots en liste : position, orientation, répétitions |
 | Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
 | Graphe | le graphe des classes d'équivalence d'un assemblage verrouillé |
+| Nomenclature | les briques du verse par référence : quantités, familles, slots, volume total |
 
 Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
 (le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.

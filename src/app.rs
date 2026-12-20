@@ -56,7 +56,17 @@ pub enum Panneau {
 pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 8] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur), ("Graphe", Icon::Graphe), ("Recette", Icon::Recette)];
+pub const MODES: [(&str, Icon); 9] = [
+    ("Visualisation", Icon::Cube),
+    ("Modeleur", Icon::Modeleur),
+    ("Étapes", Icon::Etapes),
+    ("Slots", Icon::Slots),
+    ("Liste des slots", Icon::ListeSlots),
+    ("Assembleur", Icon::Assembleur),
+    ("Graphe", Icon::Graphe),
+    ("Recette", Icon::Recette),
+    ("Nomenclature", Icon::ListeSlots),
+];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
@@ -74,6 +84,8 @@ const MODE_ASSEMBLEUR: u32 = 5;
 const MODE_GRAPHE: u32 = 6;
 /// L'arbre CSG lu comme des recettes (src/app/recette.rs).
 const MODE_RECETTE: u32 = 7;
+/// Les briques du verse par référence, avec leurs quantités.
+const MODE_NOMENCLATURE: u32 = 8;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -131,6 +143,8 @@ const DEPLIER_DIAGNOSTIC: Id = id("deplier-diagnostic");
 const REPERE: Id = id("repere-orientation");
 const CHAMPS_AXES: Id = id("champs-axes");
 const LISTE_SLOTS: Id = id("liste-slots");
+const NOMENCLATURE: Id = id("nomenclature");
+const LIGNES_NOMENCLATURE: Id = id("lignes-nomenclature");
 const LIGNES_SLOTS: Id = id("lignes-slots");
 const CHAMPS_SLOT: Id = id("champs-slot");
 const GESTES_SLOT: Id = id("gestes-slot");
@@ -1750,11 +1764,90 @@ impl App {
     /// Modeleur).
     fn en_3d(&self, f: CelluleId) -> bool {
         match self.mode(f) {
-            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE | MODE_RECETTE => false,
+            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE | MODE_RECETTE | MODE_NOMENCLATURE => false,
             MODE_MODELEUR => self.verse_de(f).and_then(|v| v.edition.as_ref()).is_some_and(|e| e.brique.csg.is_some()),
             MODE_SLOTS => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
             _ => true,
         }
+    }
+
+    /// Le mode Nomenclature : les briques du verse de la cellule `f` par référence
+    /// (quantité, famille, id), puis le total des slots par type et le volume.
+    fn contenu_nomenclature(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
+        let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
+        let Some(v) = self.verses.get(vi) else { return };
+        let k = &v.assemblage;
+        let titre = format!("NOMENCLATURE · {}", if k.nom.is_empty() { &v.nom } else { &k.nom }.to_uppercase());
+        // Les références : (brique, quantité), la plus posée d'abord
+        let mut refs: Vec<(String, usize)> = Vec::new();
+        for i in &k.instances {
+            match refs.iter_mut().find(|x| x.0 == i.brique) {
+                Some(x) => x.1 += 1,
+                None => refs.push((i.brique.clone(), 1)),
+            }
+        }
+        let brique = |id: &str| k.briques.iter().find(|b| b.id == id);
+        let nom = |id: &str| brique(id).map_or(id.to_string(), |b| b.nom.clone());
+        refs.sort_by(|a, b| b.1.cmp(&a.1).then(nom(&a.0).cmp(&nom(&b.0))));
+        let nature = if v.a_charger.is_some() {
+            "construction pas encore chargée".to_string()
+        } else if v.libre() {
+            "assemblage libre".into()
+        } else if v.brouillon {
+            format!("construction {} en cours de modification", v.origine.as_deref().unwrap_or(&k.id))
+        } else {
+            format!("construction {}", k.id)
+        };
+        let resume = format!("{nature} · {} · {} référence{}", briques(k.instances.len(), false), refs.len(), if refs.len() > 1 { "s" } else { "" });
+        // Chaque ligne : (nom, couleur, quantité, détail)
+        let lignes: Vec<(String, Option<Color>, usize, String)> = refs
+            .iter()
+            .map(|(id, n)| {
+                let b = brique(id);
+                let mut d: Vec<&str> = b.map_or(Vec::new(), |b| [b.famille.as_str(), b.sous_famille.as_str()].into_iter().filter(|x| !x.is_empty()).collect());
+                d.push(id);
+                let sans = if b.is_some_and(|b| b.csg.is_none()) { " · sans CSG" } else { "" };
+                (nom(id), b.map(|b| b.couleur), *n, format!("{}{sans}", d.join(" · ")))
+            })
+            .collect();
+        // Les slots par type, et le volume si tous les rendus sont là
+        let mut types: Vec<(String, usize)> = Vec::new();
+        let mut volume = Some(0.0);
+        for (id, n) in &refs {
+            let Some(b) = brique(id) else {
+                volume = None;
+                continue;
+            };
+            for sl in &b.slots {
+                match types.iter_mut().find(|t| t.0 == sl.type_id) {
+                    Some(t) => t.1 += sl.compte() * n,
+                    None => types.push((sl.type_id.clone(), sl.compte() * n)),
+                }
+            }
+            let vol = self.rendus.get(&cle(b)).and_then(|r| r.diagnostic.as_ref()).map(|d| d.volume * *n as f64);
+            volume = volume.zip(vol).map(|(a, x)| a + x);
+        }
+        types.sort_by(|a, b| b.1.cmp(&a.1));
+        let nom_type = |t: &str| self.catalogue.as_ref().map_or(t.to_string(), |c| c.nom_type(t).to_string());
+        let slots = types.iter().map(|(t, n)| format!("{n} × {}", nom_type(t))).collect::<Vec<_>>().join(", ");
+        let mut b = cx.body(sub_id(NOMENCLATURE, f as usize), r, &self.scrolls);
+        cx.section(&mut b, &titre);
+        cx.note(&mut b, &resume);
+        if lignes.is_empty() {
+            cx.note(&mut b, "Aucune brique posée : choisis-en une dans le panneau Briques, ou assemble-en dans une cellule Assembleur.");
+        }
+        for (j, (nom, couleur, n, detail)) in lignes.iter().enumerate() {
+            cx.row_info(&mut b, sub_id(LIGNES_NOMENCLATURE, f as usize * 1000 + j), nom, *couleur, &format!("× {n}"), false);
+            cx.note(&mut b, detail);
+        }
+        if !lignes.is_empty() {
+            cx.note(&mut b, &format!("Slots : {}", if slots.is_empty() { "aucun".into() } else { slots }));
+            cx.note(&mut b, &match volume {
+                Some(x) => format!("Volume total : {}", format!("{x:.4}").replace('.', ",")),
+                None => "Volume total : en attente des rendus".into(),
+            });
+        }
+        cx.body_end(b, &mut self.scrolls);
     }
 
     /// Ce que montre une cellule du modeleur sans 3D : la liste des étapes (mode
@@ -3157,6 +3250,7 @@ impl App {
                     MODE_SLOTS | MODE_LISTE_SLOTS => self.contenu_slots(cx, p.id, c),
                     MODE_GRAPHE => self.contenu_graphe(cx, p.id, c),
                     MODE_RECETTE => self.contenu_recette(cx, p.id, c),
+                    MODE_NOMENCLATURE => self.contenu_nomenclature(cx, p.id, c),
                     _ => self.contenu_modeleur(cx, p.id, c),
                 }
                 continue;
@@ -3724,10 +3818,6 @@ impl App {
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |j| sub_id(CHAMPS_CONSTRUCTION, 10 + j), "nom", vec![(Champ::NomConstruction, k.nom.clone())], 0, &k.id);
                     cx.note(&mut b, &format!("{} · {}", k.id, k.modifiee));
                     cx.note(&mut b, &format!("{} types de briques, {} types de slots, {} liaisons", k.briques.len(), k.types.len(), k.liaisons.len()));
-                    for (j, (nom, n, csg)) in c.posees(k).iter().enumerate() {
-                        let info = if *csg { format!("× {n}") } else { format!("× {n}, sans CSG") };
-                        cx.row_info(&mut b, sub_id(LIGNES, 1000 + j), nom, None, &info, false);
-                    }
                     if self.jeter.as_deref() == Some(k.id.as_str()) {
                         cx.note(&mut b, "La construction va dans Briques/corbeille ; les verses qui la montrent se vident.");
                         match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 2), &["Confirmer la suppression", "Garder"]) {
@@ -3993,7 +4083,7 @@ impl App {
             }
             "mode" => (|| {
                 if m.len() < 2 {
-                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette>".into());
+                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature>".into());
                 }
                 let nom = m[1..].join(" ");
                 let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;

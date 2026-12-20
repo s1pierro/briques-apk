@@ -1286,6 +1286,8 @@ impl App {
         }
         let k = Arc::make_mut(&mut v.assemblage);
         let ancien = std::mem::replace(&mut k.nom, t.into());
+        // Sans nom, l'assemblage portait celui du verse
+        let ancien = if ancien.is_empty() { v.nom.clone() } else { ancien };
         k.modifiee = stock::date_iso(maintenant_ms());
         self.ecrire_brouillon(vi)?;
         Ok(format!("Assemblage « {ancien} » renommé « {t} »."))
