@@ -29,6 +29,7 @@ pub mod diagnostic;
 pub mod draw;
 pub mod gles;
 pub mod glyphes;
+pub mod lod;
 pub mod math;
 pub mod pilote;
 pub mod modele;

@@ -270,6 +270,65 @@ struct Eval<'a> {
     arbre: &'a Arbre,
     faits: HashMap<usize, Option<Volume>>,
     remarques: Vec<String>,
+    suivi: Option<&'a Suivi>,
+    finesse: Finesse,
+}
+
+/// La finesse d'une évaluation, pour les niveaux de détail : les nombres de
+/// segments des primitives réduits (jamais au-dessus de ceux de la recette), les
+/// jonctions chanfreinées gardées ou non.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Finesse {
+    /// Le facteur appliqué aux segments, et les planchers : autour d'un cylindre,
+    /// d'un cône ou d'une sphère ; dans un arrondi ou un chanfrein.
+    pub facteur: f64,
+    pub min_tour: usize,
+    pub min_arrondi: usize,
+    /// Les jonctions chanfreinées des unions, et leurs segments au plus.
+    pub jonctions: bool,
+    pub max_jonction: usize,
+}
+
+/// Le nombre de niveaux de détail : 0 (la recette telle quelle) à 3.
+pub const NIVEAUX: usize = 4;
+
+impl Finesse {
+    pub fn niveau(k: usize) -> Finesse {
+        match k {
+            0 => Finesse { facteur: 1.0, min_tour: 3, min_arrondi: 1, jonctions: true, max_jonction: usize::MAX },
+            1 => Finesse { facteur: 0.5, min_tour: 12, min_arrondi: 3, jonctions: true, max_jonction: 2 },
+            2 => Finesse { facteur: 0.25, min_tour: 8, min_arrondi: 2, jonctions: false, max_jonction: 1 },
+            _ => Finesse { facteur: 0.125, min_tour: 6, min_arrondi: 1, jonctions: false, max_jonction: 1 },
+        }
+    }
+
+    /// `segs` de la recette ramenés à ce niveau : jamais plus, jamais sous le
+    /// plancher (sauf si la recette elle-même en demande moins).
+    fn reduire(&self, segs: usize, plancher: usize) -> usize {
+        ((segs as f64 * self.facteur).round() as usize).max(plancher).min(segs)
+    }
+}
+
+/// L'avancement d'un calcul, lu par un autre fil (la barre de l'application).
+#[derive(Clone, Debug, Default)]
+pub struct Avancement {
+    /// Ce qui se fait : « étape » pendant l'évaluation de l'arbre, puis le maillage
+    /// et les diagnostics.
+    pub phase: String,
+    /// Les étapes faites, sur combien (pour la phase en cours).
+    pub faites: usize,
+    pub total: usize,
+    /// L'étape en cours (son nom, sinon son genre).
+    pub etape: String,
+}
+
+pub type Suivi = std::sync::Mutex<Avancement>;
+
+/// Met à jour l'avancement, si quelqu'un le suit.
+pub fn avancer(suivi: Option<&Suivi>, f: impl FnOnce(&mut Avancement)) {
+    if let Some(mut a) = suivi.and_then(|s| s.lock().ok()) {
+        f(&mut a);
+    }
 }
 
 impl Eval<'_> {
@@ -318,14 +377,40 @@ impl Eval<'_> {
         }
     }
 
+    /// Le volume de l'étape `i` : ses renvois d'abord, puis elle, l'avancement
+    /// tenu à jour.
     fn calculer(&mut self, i: usize) -> Option<Volume> {
+        if let Some(v) = self.faits.get(&i) {
+            return v.clone();
+        }
+        if self.suivi.is_some() {
+            let arbre = self.arbre;
+            let e = &arbre.etapes[i];
+            // Les renvois d'abord (sans remarque : l'étape les relira), pour que
+            // l'étape en cours soit bien celle-ci pendant son calcul
+            for (_, id) in &e.renvois {
+                if let Some(j) = arbre.etapes.iter().position(|x| &x.id == id).filter(|&j| j < i) {
+                    self.calculer(j);
+                }
+            }
+            let nom = if e.nom.is_empty() { e.genre.clone() } else { e.nom.clone() };
+            avancer(self.suivi, |a| a.etape = nom);
+        }
+        let v = self.calculer_seule(i);
+        avancer(self.suivi, |a| a.faites += 1);
+        v
+    }
+
+    fn calculer_seule(&mut self, i: usize) -> Option<Volume> {
         if let Some(v) = self.faits.get(&i) {
             return v.clone();
         }
         let arbre = self.arbre;
         let e = &arbre.etapes[i];
         let n = |k: &str, d: f64| e.nombre(k).unwrap_or(d);
-        let cotes = |d: f64| n("segs", d).round().max(3.0) as usize;
+        let fi = self.finesse;
+        let cotes = |d: f64| fi.reduire(n("segs", d).round().max(3.0) as usize, fi.min_tour);
+        let arrondi = |d: f64| fi.reduire(n("segs", d).round().max(1.0) as usize, fi.min_arrondi);
         let v = match e.genre.as_str() {
             "cube" => self.primitive(e, pave(n("x", 1.0), n("y", 1.0), n("z", 1.0))),
             "sphere" => {
@@ -343,7 +428,7 @@ impl Eval<'_> {
                     self.remarque(e, format!("chanfreins ramenés à {bas:.3} / {haut:.3} (rayon {r}, hauteur {h})"));
                 }
                 let f = if bas > 0.0 || haut > 0.0 {
-                    cylindre_chanfreine(r, h, cotes(24.0), bas, haut, n("segs_chanfrein", 1.0).round().max(1.0) as usize)
+                    cylindre_chanfreine(r, h, cotes(24.0), bas, haut, fi.reduire(n("segs_chanfrein", 1.0).round().max(1.0) as usize, fi.min_arrondi))
                 } else {
                     cylindre(r, r, h, cotes(24.0))
                 };
@@ -353,11 +438,11 @@ impl Eval<'_> {
             "roundedBox" => {
                 let (x, y, z) = (n("x", 2.0), n("y", 2.0), n("z", 2.0));
                 let r = n("r", 0.2).min(x / 2.0 - 0.001).min(y / 2.0 - 0.001).min(z / 2.0 - 0.001);
-                self.primitive(e, pave_arrondi(x, y, z, r, cotes(8.0)))
+                self.primitive(e, pave_arrondi(x, y, z, r, arrondi(8.0)))
             }
             "union" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
-                (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 => {
-                    let segs = n("segs_chanfrein", 1.0).round().max(1.0) as usize;
+                (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 && fi.jonctions => {
+                    let segs = (n("segs_chanfrein", 1.0).round().max(1.0) as usize).min(fi.max_jonction);
                     match crate::chanfrein::unir(&a, &b, n("chanfrein", 0.0), segs) {
                         Ok((v, bilan)) => {
                             if bilan.cordons == 0 && bilan.courts == 0 && bilan.ramene.is_none() {
@@ -472,7 +557,20 @@ pub fn placer(e: &Etape, v: &Volume) -> Result<Option<Volume>, String> {
 
 /// Évalue l'arbre depuis sa racine.
 pub fn evaluer(a: &Arbre) -> Evaluation {
-    let mut ev = Eval { arbre: a, faits: HashMap::new(), remarques: Vec::new() };
+    evaluer_suivi(a, None)
+}
+
+/// Comme `evaluer`, l'avancement tenu dans `suivi` (phase « étapes »).
+pub fn evaluer_suivi(a: &Arbre, suivi: Option<&Suivi>) -> Evaluation {
+    evaluer_finesse(a, suivi, Finesse::niveau(0))
+}
+
+/// Comme `evaluer_suivi`, à une finesse donnée (un niveau de détail).
+pub fn evaluer_finesse(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse) -> Evaluation {
+    avancer(suivi, |x| {
+        *x = Avancement { phase: "étapes".into(), total: crate::structure::descendants(a, &a.racine).len(), ..Default::default() };
+    });
+    let mut ev = Eval { arbre: a, faits: HashMap::new(), remarques: Vec::new(), suivi, finesse };
     let volume = match a.etapes.iter().position(|e| e.id == a.racine) {
         Some(i) => ev.calculer(i),
         None => {
@@ -509,8 +607,14 @@ pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
 /// entière, pour une étape du modeleur montrée à sa place) au lieu du sien.
 pub fn maillage_centre(v: &Volume, couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
     let (ps, tris) = booleens::triangles(v);
+    maillage_de(&ps, &tris, couleur, centre)
+}
+
+/// Comme `maillage_centre`, depuis des sommets et des triangles (un rendu relu du
+/// cache).
+pub fn maillage_de(ps: &[[f64; 3]], tris: &[[usize; 3]], couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
     let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3] };
-    for t in &tris {
+    for t in tris {
         let [a, b, c] = t.map(|i| ps[i]);
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];

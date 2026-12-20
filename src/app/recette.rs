@@ -173,6 +173,8 @@ pub(super) enum GesteRecette {
     VoirChose,
     /// Prendre la chose choisie (son titre) pour racine de la brique.
     Racine,
+    /// Une copie indépendante et libre de la chose choisie (son titre).
+    Dupliquer,
     /// Monter (vrai) ou descendre la ligne choisie d'un cran dans sa chose.
     Deplacer(bool),
 }
@@ -539,15 +541,20 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 if libre {
                     cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (+ − &, « Une chose »), ou prends-la pour racine.");
                 }
-                // Prendre pour racine : l'ancienne racine devient libre si rien
-                // ne l'utilise
-                if a.racine != et.id {
-                    let l: &[&str] = if libre { &["Prendre pour racine", "Supprimer la chose"] } else { &["Prendre pour racine"] };
-                    match cx.liens(b, lien(7), l) {
-                        Some(0) => *geste = Some(GesteRecette::Racine),
-                        Some(_) => *geste = Some(GesteRecette::Retirer { confirme: false }),
-                        None => {}
-                    }
+                // Prendre pour racine (l'ancienne racine devient libre si rien
+                // ne l'utilise), dupliquer, supprimer une chose libre
+                let racine = a.racine == et.id;
+                let mut l: Vec<(&str, GesteRecette)> = Vec::new();
+                if !racine {
+                    l.push(("Prendre pour racine", GesteRecette::Racine));
+                }
+                l.push(("Dupliquer la chose", GesteRecette::Dupliquer));
+                if libre && !racine {
+                    l.push(("Supprimer la chose", GesteRecette::Retirer { confirme: false }));
+                }
+                let textes: Vec<&str> = l.iter().map(|x| x.0).collect();
+                if let Some(k) = cx.liens(b, lien(7), &textes) {
+                    *geste = Some(l.swap_remove(k).1);
                 }
             }
             Partie::Operande(par) => {
@@ -908,6 +915,21 @@ impl App {
                 self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| Some(id.clone())))?;
                 self.menu_recette = None;
             }
+            GesteRecette::Dupliquer => {
+                let id = titre()?;
+                let mut copie = None;
+                self.structurer(vi, |a, gr| {
+                    let choses: std::collections::HashSet<String> = recettes(a, None).0.iter().map(|c| a.etapes[c.etape].id.clone()).collect();
+                    let c = structure::copier_chose(a, &id, &choses, gr)?;
+                    copie = Some(c.clone());
+                    Ok(Some(c))
+                })?;
+                self.menu_recette = None;
+                // La copie, libre, est choisie : elle se montre en tête
+                if let Some(c) = copie {
+                    self.ligne_recette = choisir(c, Partie::Titre);
+                }
+            }
             GesteRecette::VoirChose => {
                 let s = sel.ok_or("aucune ligne choisie")?;
                 return self.geste_recette(vi, GesteRecette::Choisir(choisir(s.etape, Partie::Titre)));
@@ -992,9 +1014,10 @@ impl App {
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
+            "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | monter | descendre | nouvelle primitive | jonction d [segs] | morceaux]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | jonction d [segs] | morceaux]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.49.7.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.49.7/briques-0.49.7.apk)
+**Télécharger :** [briques-0.51.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.51.1/briques-0.51.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -52,6 +52,15 @@ ne s'amincit que là où une face s'arrête de front. Le mode Étapes permet de
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les
 arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
+La brique s'affiche dès son maillage prêt ; les diagnostics suivent en fond, et
+la barre d'état montre la réévaluation en cours (phase, étape, durée).
+
+**Niveaux de détail.** Chaque brique du catalogue est mise en cache en
+Wavefront dans `Briques/rendus/<id>/lod0.obj` … `lod3.obj` (avec `brique.mtl`),
+calculés en fond : le niveau 0 tel que la recette, puis des primitives de moins
+en moins segmentées, sans jonctions chanfreinées aux niveaux 2 et 3. Chaque
+fichier porte l'empreinte de la recette (il est refait si elle change) et son
+diagnostic ; une brique dont le niveau 0 est à jour s'affiche sans calcul.
 
 Le mode Recette, expérimental, présente le même arbre autrement : chaque
 « chose » est une suite de lignes (**+** ajoute, **−** retire, **&** garde
@@ -72,7 +81,8 @@ dont la première ligne garde le nom générique de sa primitive) ; l'ajouter à
 une autre chose l'intègre à la brique, et retirer la ligne qui l'utilise la
 détache, libre à nouveau, sans rien perdre. Seul *Supprimer la chose*, sur une
 chose libre, l'enlève vraiment, après confirmation. *Prendre pour racine*,
-sous le titre d'une chose, en fait la brique entière.
+sous le titre d'une chose, en fait la brique entière ; *Dupliquer la chose*
+en fait une copie libre et indépendante, choses qu'elle utilise comprises.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.

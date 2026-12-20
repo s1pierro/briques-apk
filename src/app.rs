@@ -31,7 +31,7 @@ mod recette;
 use graphe::Graphe;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use crate::reglages::Reglages;
 use crate::shell::{Layout, Shell, Side};
@@ -769,14 +769,36 @@ pub struct Rendu {
     pub par_etape: Vec<InfoEtape>,
     /// La durée du calcul, en secondes.
     pub duree: f32,
+    /// Montré dès le maillage prêt : les diagnostics se font encore, ils
+    /// arriveront dans un rendu complet.
+    pub diagnostics_en_cours: bool,
+    /// Relu du cache des rendus (`rendus/<id>/lod0.obj`), sans calcul.
+    pub depuis_cache: bool,
+}
+
+/// Où un calcul trouve, et met, le niveau 0 d'une brique en cache.
+struct Cache {
+    chemin: PathBuf,
+    empreinte: String,
+    couleur: [u8; 4],
+    /// Seulement pour une brique du catalogue : celle qu'embarque une construction
+    /// peut différer sous le même id.
+    ecrire: bool,
 }
 
 impl Rendu {
     /// En une ligne, pour le panneau et le pilote.
     pub fn resume(&self) -> String {
+        let suite = if self.diagnostics_en_cours {
+            " ; diagnostics en cours"
+        } else if self.depuis_cache {
+            " ; relus du cache"
+        } else {
+            ""
+        };
         match &self.maillage {
-            Some(m) => format!("{} triangles, calculés en {:.1} s", m.triangles, self.duree),
-            None => format!("rien à dessiner (calcul de {:.1} s)", self.duree),
+            Some(m) => format!("{} triangles, calculés en {:.1} s{suite}", m.triangles, self.duree),
+            None => format!("rien à dessiner (calcul de {:.1} s){suite}", self.duree),
         }
     }
 }
@@ -818,13 +840,30 @@ impl InfoEtape {
 /// Évalue l'arbre CSG d'une brique, dans un fil à part ; `toutes` : diagnostiquer
 /// aussi chaque étape (pour le modeleur) ; `etape` : rendre seulement cette étape,
 /// à sa place dans la brique (recentrée comme la brique entière).
-fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>) -> Arc<Mutex<Option<Rendu>>> {
+/// Le rendu de la brique entière est publié deux fois : dès le maillage prêt
+/// (`diagnostics_en_cours`), puis complet ; `annule` arrête les diagnostics devenus
+/// inutiles, sans rien publier.
+fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>, suivi: Arc<csg::Suivi>, annule: Arc<std::sync::atomic::AtomicBool>, cache: Option<Cache>) -> Arc<Mutex<Option<Rendu>>> {
     let res = Arc::new(Mutex::new(None));
     let r = res.clone();
     std::thread::spawn(move || {
         let t0 = std::time::Instant::now();
+        let arrete = || annule.load(std::sync::atomic::Ordering::Relaxed);
+        // Le niveau 0 en cache, à jour et sans anomalie : pas de calcul
+        if let Some(lu) = cache.as_ref().and_then(|c| crate::lod::lire(&c.chemin, &c.empreinte)).filter(|lu| lu.diagnostic.as_ref().is_some_and(|d| d.anomalies() == 0)) {
+            let maillage = Some(Arc::new(csg::maillage_de(&lu.sommets, &lu.triangles, couleur, None))).filter(|m| m.triangles > 0);
+            if let Ok(mut x) = r.lock() {
+                *x = Some(Rendu { maillage, remarques: lu.remarques, diagnostic: lu.diagnostic, duree: t0.elapsed().as_secs_f32(), depuis_cache: true, ..Default::default() });
+            }
+            return;
+        }
+        let suivi = Some(&*suivi);
+        let phase = |nom: &str, total: usize| {
+            csg::avancer(suivi, |a| *a = csg::Avancement { phase: nom.into(), total, ..Default::default() });
+        };
         let rendu = std::panic::catch_unwind(|| {
-            let e = csg::evaluer(&arbre);
+            let e = csg::evaluer_suivi(&arbre, suivi);
+            phase("maillage", 0);
             if let Some(id) = &etape {
                 let centre = e.volume.as_ref().and_then(diagnostic::boite).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
                 let vol = match e.etapes.iter().find(|x| &x.0 == id) {
@@ -834,16 +873,32 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
                 };
                 let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, couleur, centre))).filter(|m| m.triangles > 0);
                 let diag = vol.as_ref().map(diagnostic::diagnostiquer);
-                return Rendu { maillage, remarques: e.remarques, diagnostic: diag, ..Default::default() };
+                return Some(Rendu { maillage, remarques: e.remarques, diagnostic: diag, ..Default::default() });
             }
             let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, couleur))).filter(|m| m.triangles > 0);
+            // Montrer tout de suite ; les diagnostics suivent
+            if let Ok(mut x) = r.lock() {
+                *x = Some(Rendu { maillage: maillage.clone(), remarques: e.remarques.clone(), duree: t0.elapsed().as_secs_f32(), diagnostics_en_cours: true, ..Default::default() });
+            }
+            if arrete() {
+                return None;
+            }
+            phase("diagnostic", 0);
             let diag = e.volume.as_ref().map(diagnostic::diagnostiquer);
             // Une anomalie : chercher les étapes où elle apparaît
             let mut etapes_en_defaut = Vec::new();
             let mut par_etape = Vec::new();
             if toutes || diag.as_ref().is_some_and(|d| d.anomalies() > 0) {
+                phase("diagnostic des étapes", e.etapes.len());
                 let volume = |id: &str| e.etapes.iter().find(|x| x.0 == id).map(|x| &x.3);
                 for (id, nom, genre, v) in &e.etapes {
+                    if arrete() {
+                        return None;
+                    }
+                    csg::avancer(suivi, |a| {
+                        a.faites += 1;
+                        a.etape = nom.clone();
+                    });
                     let d = diagnostic::diagnostiquer(v);
                     if d.anomalies() > 0 {
                         etapes_en_defaut.push((nom.clone(), genre.clone(), d.clone()));
@@ -876,9 +931,17 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
                     }
                 }
             }
-            Rendu { maillage, remarques: e.remarques, diagnostic: diag, etapes_en_defaut, par_etape, duree: 0.0 }
+            // Le niveau 0 mis en cache (une brique enregistrée du catalogue)
+            if let (Some(c), Some(v)) = (cache.as_ref().filter(|c| c.ecrire && !arrete()), e.volume.as_ref()) {
+                if let Err(x) = crate::lod::ecrire(&c.chemin, &c.empreinte, v, c.couleur, diag.as_ref(), &e.remarques) {
+                    crate::android::log(&format!("cache des rendus : {x}"));
+                }
+            }
+            Some(Rendu { maillage, remarques: e.remarques, diagnostic: diag, etapes_en_defaut, par_etape, ..Default::default() })
         })
-        .unwrap_or_else(|_| Rendu { remarques: vec!["le calcul a échoué".into()], ..Default::default() });
+        .unwrap_or_else(|_| Some(Rendu { remarques: vec!["le calcul a échoué".into()], ..Default::default() }));
+        // Arrêté : rien de plus (le rendu montré reste, en attendant le suivant)
+        let Some(rendu) = rendu.filter(|_| !arrete()) else { return };
         if let Ok(mut x) = r.lock() {
             *x = Some(Rendu { duree: t0.elapsed().as_secs_f32(), ..rendu });
         }
@@ -1000,6 +1063,16 @@ pub struct App {
     abandon_meca: bool,
     paire: Option<Option<String>>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
+    /// Le début du calcul en cours et son avancement, pour la barre de
+    /// l'application.
+    debut_calcul: Option<std::time::Instant>,
+    avancement: Option<Arc<csg::Suivi>>,
+    /// Arrête les diagnostics du calcul en cours quand une autre brique attend.
+    annule: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Le calcul de fond des niveaux de détail : ce qu'il fait, et s'il a fini ; les
+    /// (clé, niveau) déjà vus pendant cette session.
+    lod_tache: Option<(String, Arc<std::sync::atomic::AtomicBool>)>,
+    lod_vus: HashSet<(String, usize)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
     pub acces: bool,
     pub racine: Option<PathBuf>,
@@ -1072,6 +1145,11 @@ impl App {
             abandon_meca: false,
             paire: None,
             calcul: None,
+            debut_calcul: None,
+            avancement: None,
+            annule: None,
+            lod_tache: None,
+            lod_vus: HashSet::new(),
             acces: false,
             racine: None,
             fichier_reglages: None,
@@ -1724,7 +1802,7 @@ impl App {
                     details.push((texte_boite(lo, hi), false));
                 } else if g.hors {
                     details.push(("pas calculée".to_string(), false));
-                } else if rendu.is_some() && a_jour {
+                } else if rendu.is_some_and(|r| !r.diagnostics_en_cours) && a_jour {
                     // Toute étape de l'arbre est calculée : sans volume, elle est vide
                     details.push(("vide : aucun volume".to_string(), true));
                 }
@@ -1759,7 +1837,7 @@ impl App {
                 }
                 match (info, g.hors) {
                     (Some(x), _) => details.push((x.diagnostic.resume(), defaut)),
-                    (None, false) if rendu.is_none() => details.push(("Diagnostic : calcul en cours…".to_string(), false)),
+                    (None, false) if rendu.is_none_or(|r| r.diagnostics_en_cours) => details.push(("Diagnostic : calcul en cours…".to_string(), false)),
                     _ => {}
                 }
             }
@@ -2624,13 +2702,82 @@ impl App {
         (1..).map(nom).find(|x| !self.verses.iter().any(|v| &v.nom == x)).unwrap_or_default()
     }
 
+    /// Le cache du niveau 0 pour une clé de rendu : seulement une brique enregistrée
+    /// (pas une copie de travail).
+    fn cache_de(&self, c: &str) -> Option<Cache> {
+        if self.edition_de(c).is_some() {
+            return None;
+        }
+        let dossier = self.dossier.as_ref()?;
+        let b = self.definition(c)?;
+        let ecrire = self.catalogue.as_ref().is_some_and(|k| k.briques().iter().any(|x| cle(x) == c));
+        Some(Cache { chemin: crate::lod::chemin(dossier, &b.id, 0), empreinte: crate::lod::empreinte(b, 0), couleur: b.couleur, ecrire })
+    }
+
+    /// Quand rien d'autre ne se calcule : les niveaux de détail des briques du
+    /// catalogue (celles montrées d'abord) qui manquent au cache ou sont périmés,
+    /// un à la fois.
+    fn suivre_lod(&mut self, voulues: &[String]) {
+        if let Some((_, fini)) = &self.lod_tache {
+            if !fini.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            self.lod_tache = None;
+        }
+        let (Some(dossier), Some(k)) = (self.dossier.clone(), self.catalogue.as_ref()) else { return };
+        let mut briques: Vec<&Brique> = k.briques().iter().filter(|b| b.csg.is_some()).collect();
+        briques.sort_by_key(|b| !voulues.contains(&cle(b)));
+        // Quelques fichiers regardés par image, pas plus
+        let mut vus = 0;
+        let mut a_faire = None;
+        'cherche: for b in briques {
+            for n in 0..csg::NIVEAUX {
+                if !self.lod_vus.insert((cle(b), n)) {
+                    continue;
+                }
+                let (chemin, empreinte) = (crate::lod::chemin(&dossier, &b.id, n), crate::lod::empreinte(b, n));
+                if !crate::lod::valide(&chemin, &empreinte) {
+                    a_faire = Some((b.clone(), n, chemin, empreinte));
+                    break 'cherche;
+                }
+                vus += 1;
+                if vus >= 4 {
+                    return;
+                }
+            }
+        }
+        let Some((b, n, chemin, empreinte)) = a_faire else { return };
+        let fini = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let nom = if b.nom.is_empty() { b.id.clone() } else { b.nom.clone() };
+        self.lod_tache = Some((format!("{nom} · niveau {n}"), fini.clone()));
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(|| {
+                let Some(arbre) = &b.csg else { return };
+                let e = csg::evaluer_finesse(arbre, None, csg::Finesse::niveau(n));
+                if let Some(v) = &e.volume {
+                    let d = diagnostic::diagnostiquer(v);
+                    if let Err(x) = crate::lod::ecrire(&chemin, &empreinte, v, b.couleur, Some(&d), &e.remarques) {
+                        crate::android::log(&format!("cache des rendus : {x}"));
+                    }
+                }
+            });
+            fini.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+
     /// Recueille le calcul fini, et lance celui de la brique choisie s'il manque.
     fn suivre_calcul(&mut self) {
         if let Some((id, res)) = &self.calcul {
             let fini = res.lock().ok().and_then(|mut x| x.take());
             if let Some(rendu) = fini {
                 let id = id.clone();
-                self.calcul = None;
+                // Un rendu montré avant ses diagnostics : le calcul continue
+                if !rendu.diagnostics_en_cours {
+                    self.calcul = None;
+                    self.debut_calcul = None;
+                    self.avancement = None;
+                    self.annule = None;
+                }
                 // Les révisions plus anciennes de la même copie ne servent plus
                 if let Some((uid, rev, suite)) = cle_edition(&id) {
                     let suite = suite.to_string();
@@ -2639,7 +2786,12 @@ impl App {
                 self.rendus.insert(id, Arc::new(rendu));
             }
         }
-        if self.calcul.is_some() {
+        // Un calcul à la fois ; pendant ses seuls diagnostics (le rendu est déjà
+        // montré), seule une révision plus récente de la même copie de travail les
+        // interrompt : ils sont devenus inutiles
+        let courant = self.calcul.as_ref().map(|(id, _)| id.clone());
+        let diagnostics = courant.as_ref().is_some_and(|id| self.rendus.contains_key(id));
+        if courant.is_some() && !diagnostics {
             return;
         }
         // La brique choisie d'abord, puis celles des verses montrés (la cellule active
@@ -2650,10 +2802,39 @@ impl App {
         for f in ids {
             voulues.extend(self.verse_de(f).map(|v| self.cles(v)).unwrap_or_default());
         }
-        let Some((id, (arbre, couleur, toutes, etape))) = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x))) else { return };
+        let mut choix = voulues.iter().filter(|c| !self.rendus.contains_key(*c)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x)));
+        if choix.is_none() && courant.is_none() {
+            // Un rendu resté sans ses diagnostics (interrompus) : le reprendre en entier
+            choix = voulues.iter().filter(|c| self.rendus.get(*c).is_some_and(|r| r.diagnostics_en_cours)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x)));
+        }
+        let Some((id, (arbre, couleur, toutes, etape))) = choix else {
+            if courant.is_none() {
+                self.suivre_lod(&voulues);
+            }
+            return;
+        };
+        if let Some(cur) = &courant {
+            let plus_recente = match (cle_edition(cur), cle_edition(&id)) {
+                (Some((u1, r1, s1)), Some((u2, r2, s2))) => u1 == u2 && s1 == s2 && r2 > r1,
+                _ => false,
+            };
+            if !plus_recente {
+                return;
+            }
+        }
+        if let Some(a) = self.annule.take() {
+            a.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let couleur = couleur.map(|c| c as f32 / 255.0);
-        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes, etape)));
+        let suivi = Arc::new(csg::Suivi::default());
+        let annule = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cache = self.cache_de(&id);
+        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes, etape, suivi.clone(), annule.clone(), cache)));
+        self.debut_calcul = Some(std::time::Instant::now());
+        self.avancement = Some(suivi);
+        self.annule = Some(annule);
     }
+
 
     /// Chaque cellule se cadre une fois sur la brique de son verse, quand son rendu est
     /// prêt. Après `Surface::frame`, pour connaître la forme des cellules.
@@ -3088,6 +3269,33 @@ impl App {
         let v = v.strip_suffix(".0").unwrap_or(v);
         x -= cx.measure(v, 13.0);
         cx.text_at(x, r.cy(), v, 13.0, col.pale);
+        // Devant la version, pendant une réévaluation : ce qui se fait (l'étape
+        // en cours et combien sont faites), depuis combien de temps
+        if let Some(t) = self.debut_calcul.filter(|_| self.calcul.is_some()) {
+            let av = self.avancement.as_ref().and_then(|s| s.lock().ok().map(|a| a.clone())).unwrap_or_default();
+            let mut s = String::from("réévaluation");
+            if !av.phase.is_empty() && av.phase != "étapes" {
+                s += &format!(" · {}", av.phase);
+            }
+            if av.total > 0 {
+                s += &format!(" · {}/{}", av.faites.min(av.total), av.total);
+            }
+            if !av.etape.is_empty() && av.phase != "maillage" && av.phase != "diagnostic" {
+                let mut nom: String = av.etape.chars().take(28).collect();
+                if av.etape.chars().count() > 28 {
+                    nom.push('…');
+                }
+                s += &format!(" · {nom}");
+            }
+            s += &format!(" · {} s", t.elapsed().as_secs());
+            x -= cx.pad() + cx.measure(&s, 13.0);
+            cx.text_at(x, r.cy(), &s, 13.0, col.accent);
+        } else if let Some((quoi, _)) = &self.lod_tache {
+            // Sinon, le calcul de fond des niveaux de détail
+            let s = format!("niveaux de détail · {quoi}");
+            x -= cx.pad() + cx.measure(&s, 13.0);
+            cx.text_at(x, r.cy(), &s, 13.0, col.pale);
+        }
     }
 
     /// Le panneau d'un côté : cadre, en-tête avec ✕, puis son contenu.
@@ -3210,6 +3418,8 @@ impl App {
                             }
                             if let Some(d) = &r.diagnostic {
                                 cx.note(&mut b, &format!("Diagnostic : {}", d.resume()));
+                            } else if r.diagnostics_en_cours {
+                                cx.note(&mut b, "Diagnostic : en cours…");
                             }
                             if let Some((nom, genre, _)) = r.etapes_en_defaut.first() {
                                 cx.note(&mut b, &format!("Première étape en défaut : {nom} ({genre})"));
@@ -3571,6 +3781,24 @@ impl App {
                 self.surface.changer_mode(self.active, i as u32);
                 Ok(format!("cellule {} en mode {}", self.active, MODES[i].0))
             })(),
+            "lod" => (|| {
+                let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+                let b = self.brique_choisie().and_then(|b| self.brique_par_id(b)).ok_or("aucune brique choisie")?;
+                let mut s = format!("{}", crate::lod::dossier(&dossier, &b.id).display());
+                for n in 0..csg::NIVEAUX {
+                    let chemin = crate::lod::chemin(&dossier, &b.id, n);
+                    s += &format!("\nniveau {n} : ");
+                    s += &match crate::lod::lire(&chemin, &crate::lod::empreinte(b, n)) {
+                        Some(lu) => format!("{} triangles ; {}", lu.triangles.len(), lu.diagnostic.map_or("sans diagnostic".into(), |d| d.resume())),
+                        None if chemin.exists() => "périmé".into(),
+                        None => "absent".into(),
+                    };
+                }
+                if let Some((quoi, _)) = &self.lod_tache {
+                    s += &format!("\nen cours : {quoi}");
+                }
+                Ok(s)
+            })(),
             "etapes" => (|| {
                 let e = self.verse_de(self.active).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
                 let a = e.brique.csg.as_ref().ok_or("pas d'arbre")?;
@@ -3581,6 +3809,7 @@ impl App {
                     let info = rendu.and_then(|r| r.par_etape.iter().find(|x| x.id == et.id));
                     let d = match (info, rendu) {
                         (Some(x), _) => x.diagnostic.resume(),
+                        (None, Some(r)) if r.diagnostics_en_cours => "calcul en cours".into(),
                         (None, _) if g.hors => "pas calculée".into(),
                         (None, Some(_)) => "vide : aucun volume".into(),
                         (None, None) => "calcul en cours".into(),
@@ -3887,7 +4116,7 @@ impl App {
                 Ok(format!("cellule {} : {}, {}", self.active, v.nom, v.contenu().unwrap_or("aucune brique".into())))
             })(),
             "diagnostic" => {
-                let Some(r) = self.rendu_choisi() else { return Some(Err(self.etat_rendu())) };
+                let Some(r) = self.rendu_choisi().filter(|r| !r.diagnostics_en_cours) else { return Some(Err("calcul en cours".into())) };
                 let mut s = match &r.diagnostic {
                     Some(d) => format!("brique : {}", d.resume()),
                     None => "rien à diagnostiquer".into(),

@@ -551,6 +551,24 @@ pub fn neutraliser(a: &mut Arbre, id: &str, genre: usize) -> Result<(), String> 
 /// n'est copiée qu'une fois) et réunit la copie à l'original par une union neuve.
 /// Renvoie la copie, à choisir ensuite.
 pub fn dupliquer(a: &mut Arbre, id: &str, graine: &mut u64) -> Result<String, String> {
+    let copie = copier(a, id, &HashSet::from([id.to_string()]), graine)?;
+    combiner(a, id, "union", Some(Autre::Etape(copie.clone())), graine)?;
+    Ok(copie)
+}
+
+/// Le mode Recette : une copie indépendante de la chose `id`, libre (rien ne
+/// l'utilise) ; les choses qu'elle utilise sont copiées aussi (`choses` : les
+/// étapes qui sont des choses, dont les copies prennent « (copie) » au nom).
+pub fn copier_chose(a: &mut Arbre, id: &str, choses: &HashSet<String>, graine: &mut u64) -> Result<String, String> {
+    let mut renommer: HashSet<String> = choses.intersection(&descendants(a, id)).cloned().collect();
+    renommer.insert(id.to_string());
+    copier(a, id, &renommer, graine)
+}
+
+/// Copie l'étape `id` et ses sous-étapes (ids neufs ; une sous-étape partagée
+/// n'est copiée qu'une fois, et ses copies restent partagées entre elles) ; les
+/// étapes de `renommer` prennent « (copie) » au nom. Renvoie la copie de `id`.
+fn copier(a: &mut Arbre, id: &str, renommer: &HashSet<String>, graine: &mut u64) -> Result<String, String> {
     position(a, id)?;
     let sous = descendants(a, id);
     let mut ids: HashMap<String, String> = HashMap::new();
@@ -570,17 +588,17 @@ pub fn dupliquer(a: &mut Arbre, id: &str, graine: &mut u64) -> Result<String, St
                     *r = n.clone();
                 }
             }
-            if e.id == id {
+            if renommer.contains(&e.id) {
                 c.nom = format!("{} (copie)", if e.nom.is_empty() { &e.id } else { &e.nom });
+            }
+            if e.id == id {
                 c.visible = true;
             }
             c
         })
         .collect();
     a.etapes.extend(copies);
-    let copie = ids[id].clone();
-    combiner(a, id, "union", Some(Autre::Etape(copie.clone())), graine)?;
-    Ok(copie)
+    Ok(ids[id].clone())
 }
 
 /// Prend `id` pour racine.

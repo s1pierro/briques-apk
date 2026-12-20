@@ -171,8 +171,11 @@ pub fn diagnostiquer(v: &Volume) -> Diagnostic {
             plans.push(Some((n, dot(n, a))));
         }
     }
-    // Les paires de faces parallèles proches qui se recouvrent
+    // Les paires de faces parallèles proches qui se recouvrent : seuls les triangles
+    // d'un même plan, ou d'un plan voisin, sont comparés
     let centre = |t: &[usize; 3]| -> [f64; 3] { std::array::from_fn(|i| (ps[t[0]][i] + ps[t[1]][i] + ps[t[2]][i]) / 3.0) };
+    let index = ParPlan::nouveau(plans.iter().enumerate().filter_map(|(i, p)| p.map(|(n, d)| (i, n, d))));
+    let mut voisins = Vec::new();
     for i in 0..tris.len() {
         let Some((ni, di)) = plans[i] else { continue };
         // Deux axes du plan de i
@@ -181,7 +184,8 @@ pub fn diagnostiquer(v: &Volume) -> Diagnostic {
         let u = u.map(|x| x / dot(u, u).sqrt());
         let w = cross(ni, u);
         let plat = |t: &[usize; 3]| t.map(|k| [dot(ps[k], u), dot(ps[k], w)]);
-        for j in i + 1..tris.len() {
+        index.voisins(ni, di, &mut voisins);
+        for &j in voisins.iter().filter(|&&j| j > i) {
             let Some((nj, dj)) = plans[j] else { continue };
             let c = dot(ni, nj);
             let (meme, ecart) = if c > 0.999999 {
@@ -209,6 +213,55 @@ pub fn diagnostiquer(v: &Volume) -> Diagnostic {
         }
     }
     d
+}
+
+/// Les triangles rangés par plan (normale et distance à l'origine, en cases) :
+/// deux triangles de plans parallèles, de même sens ou opposés, distants d'au plus
+/// `FINE`, sont dans des cases voisines. Évite de comparer toutes les paires.
+struct ParPlan {
+    cases: HashMap<[i64; 4], Vec<usize>>,
+}
+
+/// La largeur d'une case de normale : deux normales parallèles au sens des tests
+/// (cosinus > 0,999999, écart < 1,5e-3 par composante) sont dans des cases voisines.
+const PAS_NORMALE: f64 = 2e-3;
+
+impl ParPlan {
+    fn cle(n: [f64; 3], d: f64) -> [i64; 4] {
+        [(n[0] / PAS_NORMALE).floor() as i64, (n[1] / PAS_NORMALE).floor() as i64, (n[2] / PAS_NORMALE).floor() as i64, (d / FINE).floor() as i64]
+    }
+
+    fn nouveau(plans: impl Iterator<Item = (usize, [f64; 3], f64)>) -> ParPlan {
+        let mut cases: HashMap<[i64; 4], Vec<usize>> = HashMap::new();
+        for (i, n, d) in plans {
+            cases.entry(ParPlan::cle(n, d)).or_default().push(i);
+        }
+        ParPlan { cases }
+    }
+
+    /// Les triangles des plans voisins de (n, d), de même sens ou opposés (n et d
+    /// changés de signe), dans `out`.
+    fn voisins(&self, n: [f64; 3], d: f64, out: &mut Vec<usize>) {
+        out.clear();
+        for (n, d) in [(n, d), (n.map(|x| -x), -d)] {
+            let c = ParPlan::cle(n, d);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        for dd in -1..=1 {
+                            if let Some(v) = self.cases.get(&[c[0] + dx, c[1] + dy, c[2] + dz, c[3] + dd]) {
+                                out.extend_from_slice(v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Près d'une composante nulle, les cases du sens direct et celles du sens
+        // opposé se recouvrent : chaque triangle une seule fois
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 /// La boîte d'un volume : (min, max) sur chaque axe.
@@ -270,6 +323,8 @@ pub fn faces_communes(a: &Volume, b: &Volume) -> Vec<Commune> {
         (ps, out)
     };
     let ((pa, ta), (pb, tb)) = (plans(a), plans(b));
+    let index = ParPlan::nouveau(tb.iter().enumerate().map(|(j, (_, n, d))| (j, *n, *d)));
+    let mut voisins = Vec::new();
     let mut out: Vec<Commune> = Vec::new();
     for (ti, ni, di) in &ta {
         let e = if ni[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
@@ -277,7 +332,8 @@ pub fn faces_communes(a: &Volume, b: &Volume) -> Vec<Commune> {
         let u = u.map(|x| x / dot(u, u).sqrt());
         let w = cross(*ni, u);
         let plat = |ps: &[[f64; 3]], t: &[usize; 3]| t.map(|k| [dot(ps[k], u), dot(ps[k], w)]);
-        for (tj, nj, dj) in &tb {
+        index.voisins(*ni, *di, &mut voisins);
+        for (tj, nj, dj) in voisins.iter().map(|&j| &tb[j]) {
             let c = dot(*ni, *nj);
             let (meme, ecart) = if c > 0.999999 {
                 (true, (di - dj).abs())
