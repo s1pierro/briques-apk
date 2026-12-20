@@ -302,6 +302,20 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
     if let Some(r) = racine {
         let c = l.chose(r);
         l.choses[c].racine = true;
+        // Toujours en dernier, même quand une chose libre l'utilise (une ancienne
+        // racine) : elle a alors été lue avant celle-ci, et les renvois des lignes
+        // vers les choses suivent le déplacement
+        let fin = l.choses.len() - 1;
+        if c != fin {
+            let x = l.choses.remove(c);
+            l.choses.push(x);
+            let place = |k: usize| if k == c { fin } else if k > c { k - 1 } else { k };
+            for ligne in l.choses.iter_mut().flat_map(|ch| ch.lignes.iter_mut()) {
+                if let Ligne::Chose { chose, .. } = ligne {
+                    *chose = place(*chose);
+                }
+            }
+        }
     }
     (l.choses, hors)
 }
