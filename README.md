@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.46.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.46.2/briques-0.46.2.apk)
+**Télécharger :** [briques-0.48.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.48/briques-0.48.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -44,7 +44,9 @@ session à l'autre.
 
 Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
 chanfreinés ou arrondis, cône, cube arrondi), opérations (union, soustraction, intersection), répétitions, chacune
-avec ses déplacements, rotations et mises à l'échelle. Le mode Étapes permet de
+avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
+les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
+droit, ou congé arrondi avec plusieurs segments. Le mode Étapes permet de
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les
 arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
@@ -57,14 +59,17 @@ couronne, vient en dernier. Toucher une ligne la choisit, elle seule, et ouvre
 sous elle ses champs (paramètres, x y z, × n et pas) et ses gestes : changer
 le signe d'une ligne, la retirer, et, sous le titre d'une chose, ajouter à sa
 fin une primitive ou une autre chose (+ − &), un déplacement, une rotation,
-une mise à l'échelle ou une répétition. La chose garde son nom.
+une mise à l'échelle ou une répétition. La chose garde son nom. Sous une
+ligne ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
+précède.
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
 en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »,
 dont la première ligne garde le nom générique de sa primitive) ; l'ajouter à
 une autre chose l'intègre à la brique, et retirer la ligne qui l'utilise la
 détache, libre à nouveau, sans rien perdre. Seul *Supprimer la chose*, sur une
-chose libre, l'enlève vraiment, après confirmation.
+chose libre, l'enlève vraiment, après confirmation. *Prendre pour racine*,
+sous le titre d'une chose, en fait la brique entière.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.

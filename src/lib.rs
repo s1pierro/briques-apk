@@ -22,6 +22,7 @@ pub mod acces;
 pub mod android;
 pub mod app;
 pub mod booleens;
+pub mod chanfrein;
 pub mod clavier;
 pub mod csg;
 pub mod diagnostic;

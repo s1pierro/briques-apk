@@ -512,6 +512,28 @@ pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, St
     std::panic::catch_unwind(|| Manifold::new_with_values(&pos, &idx, &coins)).unwrap_or_else(|_| Err(NON_FERME.into())).map_err(|_| NON_FERME.to_string())
 }
 
+/// Le numéro de face d'origine de chaque triangle d'un volume.
+pub fn faces_de(v: &Volume) -> Vec<usize> {
+    (0..v.hs.len() / 3).map(|t| v.vals.get(3 * t).map_or(usize::MAX, |c| (c.face + 0.5).floor().max(0.0) as usize)).collect()
+}
+
+/// Le volume avec des numéros de face neufs, un par face d'origine : il ne partage
+/// plus rien avec un autre volume (une copie répétée, une étape utilisée deux fois).
+pub fn renumeroter(v: &Volume) -> Volume {
+    let mut n = FACES.load(std::sync::atomic::Ordering::Relaxed);
+    let mut neufs: HashMap<usize, f64> = HashMap::new();
+    let mut r = v.clone();
+    for c in r.vals.iter_mut() {
+        let k = (c.face + 0.5).floor().max(0.0) as usize;
+        c.face = *neufs.entry(k).or_insert_with(|| {
+            n += 1;
+            (n - 1) as f64
+        });
+    }
+    FACES.store(n, std::sync::atomic::Ordering::Relaxed);
+    r
+}
+
 /// `a` op `b` ; `None` quand rien ne reste. Une panique de la bibliothèque devient une
 /// erreur.
 pub fn combiner(a: &Volume, b: &Volume, op: Op) -> Result<Option<Volume>, String> {

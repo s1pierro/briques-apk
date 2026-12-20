@@ -171,6 +171,8 @@ pub(super) enum GesteRecette {
     Nouvelle(String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
+    /// Prendre la chose choisie (son titre) pour racine de la brique.
+    Racine,
 }
 
 pub(super) struct Chose {
@@ -310,6 +312,19 @@ fn nom(e: &Etape) -> String {
 
 /// Le libellé et la ligne de valeurs d'une ligne de recette.
 fn textes(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
+    let (libelle, valeurs) = textes_seuls(a, choses, l);
+    // Le chanfrein de la jonction, porté par l'union qui ajoute la ligne
+    let jonction = match l {
+        Ligne::Primitive { par: Some(p), .. } | Ligne::Chose { par: Some(p), .. } => a.etapes.get(*p).filter(|o| o.genre == "union").and_then(|o| o.nombre("chanfrein")).filter(|&d| d > 0.0),
+        _ => None,
+    };
+    match jonction {
+        Some(d) => (libelle, format!("{valeurs} · jonction {}", fr(d))),
+        None => (libelle, valeurs),
+    }
+}
+
+fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
     match l {
         Ligne::Primitive { etape, .. } => {
             let e = &a.etapes[*etape];
@@ -387,6 +402,16 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
         });
         rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + k) * 4 + j), &libelle, champs.collect(), s.verse, &et.id);
     }
+    // Le chanfrein de la jonction : un paramètre de l'union qui ajoute la ligne
+    if let Partie::Operande(Some(p)) = &s.partie {
+        if let Some(op) = a.etape(p).filter(|o| o.genre == "union") {
+            for (k, (libelle, cle)) in [("jonction", "chanfrein"), ("segs jonc.", "segs_chanfrein")].into_iter().enumerate() {
+                let c = Champ::Nombre(cle.into());
+                let v = valeur_champ(op, &c);
+                rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + 50 + k) * 4 + j), libelle, vec![(c, v)], s.verse, &op.id);
+            }
+        }
+    }
     // Les gestes, ou le menu ouvert
     let lien = |k: usize| sub_id(ATELIER, f as usize * 16 + k);
     match menu {
@@ -449,9 +474,16 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                     None => {}
                 }
                 if libre {
-                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (+ − &, « Une chose »).");
-                    if cx.liens(b, lien(7), &["Supprimer la chose"]).is_some() {
-                        *geste = Some(GesteRecette::Retirer { confirme: false });
+                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (+ − &, « Une chose »), ou prends-la pour racine.");
+                }
+                // Prendre pour racine : l'ancienne racine devient libre si rien
+                // ne l'utilise
+                if a.racine != et.id {
+                    let l: &[&str] = if libre { &["Prendre pour racine", "Supprimer la chose"] } else { &["Prendre pour racine"] };
+                    match cx.liens(b, lien(7), l) {
+                        Some(0) => *geste = Some(GesteRecette::Racine),
+                        Some(_) => *geste = Some(GesteRecette::Retirer { confirme: false }),
+                        None => {}
                     }
                 }
             }
@@ -777,6 +809,11 @@ impl App {
                     self.ligne_recette = choisir(id, Partie::Titre);
                 }
             }
+            GesteRecette::Racine => {
+                let id = titre()?;
+                self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| Some(id.clone())))?;
+                self.menu_recette = None;
+            }
             GesteRecette::VoirChose => {
                 let s = sel.ok_or("aucune ligne choisie")?;
                 return self.geste_recette(vi, GesteRecette::Choisir(choisir(s.etape, Partie::Titre)));
@@ -787,12 +824,26 @@ impl App {
 
     /// Pour le pilote : recette [aucune | ligne <chose> <ligne, 0 : le titre> |
     /// signe <+|-|&> | ajouter <+|-|&> <primitive | chose n> | ajouter
-    /// <deplacer|tourner|echelle|repeter> | retirer | voir | nouvelle <primitive>].
+    /// <deplacer|tourner|echelle|repeter> | retirer | voir | racine |
+    /// nouvelle <primitive>].
     /// Retirer le titre d'une chose libre la supprime. Les valeurs se
     /// règlent avec la commande valeur.
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
         let Some(quoi) = m.get(1) else { return self.decrire_recette() };
         let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+        if quoi == "jonction" {
+            // Le chanfrein de la jonction de la ligne choisie : d [segs]
+            let p = match self.choix_recette(vi).map(|s| &s.partie) {
+                Some(Partie::Operande(Some(p))) => p.clone(),
+                _ => return Err("choisir d'abord une ligne ajoutée (recette ligne c j)".into()),
+            };
+            let d = m.get(2).ok_or("recette jonction <chanfrein> [segs]")?.clone();
+            self.modifier(vi, &p, &Champ::Nombre("chanfrein".into()), &d)?;
+            if let Some(n) = m.get(3) {
+                self.modifier(vi, &p, &Champ::Nombre("segs_chanfrein".into()), n)?;
+            }
+            return self.decrire_recette();
+        }
         let (choses, _) = self.lire_recettes(vi).ok_or("pas de copie de travail avec un arbre CSG dans le verse de la cellule active")?;
         let a = self.verses[vi].edition.as_ref().and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
         let arg = |k: usize| m.get(k).map(String::as_str).ok_or_else(|| format!("argument {k} manquant"));
@@ -829,7 +880,8 @@ impl App {
                 p => return Err(format!("« {p} » : une primitive ({})", structure::PRIMITIVES.join(", "))),
             },
             "voir" => GesteRecette::VoirChose,
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | nouvelle primitive]")),
+            "racine" => GesteRecette::Racine,
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | nouvelle primitive | jonction d [segs]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

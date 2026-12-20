@@ -356,6 +356,20 @@ impl Eval<'_> {
                 self.primitive(e, pave_arrondi(x, y, z, r, cotes(8.0)))
             }
             "union" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+                (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 => {
+                    let segs = n("segs_chanfrein", 1.0).round().max(1.0) as usize;
+                    match crate::chanfrein::unir(&a, &b, n("chanfrein", 0.0), segs) {
+                        Ok((v, 0)) => {
+                            self.remarque(e, "chanfrein : aucune arête creuse entre a et b".into());
+                            v
+                        }
+                        Ok((v, _)) => v,
+                        Err(x) => {
+                            self.remarque(e, format!("chanfrein sauté ({x})"));
+                            self.operer(e, a, &b, Op::Union)
+                        }
+                    }
+                }
                 (Some(Some(a)), Some(Some(b))) => self.operer(e, a, &b, Op::Union),
                 (Some(a), Some(b)) => a.or(b),
                 (Some(a), None) | (None, Some(a)) => a,

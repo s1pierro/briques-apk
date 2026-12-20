@@ -415,6 +415,8 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
         "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
         "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.2), ("segs", 8.0)],
         "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0)],
+        // Le chanfrein des arêtes creuses nées de l'union
+        "union" => &[("chanfrein", 0.0), ("segs_chanfrein", 1.0)],
         _ => &[],
     }
 }
@@ -588,6 +590,7 @@ fn resume_etape(e: &Etape) -> String {
             format!("r {} · h {} · chanfrein {} / {}", n("r", 0.5), n("h", 1.0), n("chanfrein_bas", 0.0), n("chanfrein_haut", 0.0))
         }
         "cylinder" | "cone" => format!("r {} · h {}", n("r", 0.5), n("h", 1.0)),
+        "union" if n("chanfrein", 0.0) != "0" => format!("Union · chanfrein {}", n("chanfrein", 0.0)),
         "repeat" => {
             let pas: Vec<String> = ["dx", "dy", "dz"].iter().filter(|k| e.nombres.iter().any(|x| x.0 == **k && x.1 != 0.0)).map(|k| format!("{} {}", &k[1..], n(k, 0.0))).collect();
             if pas.is_empty() { format!("× {}", n("n", 2.0)) } else { format!("× {} · pas {}", n("n", 2.0), pas.join(" ")) }
