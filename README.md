@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.43.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.43.1/briques-0.43.1.apk)
+**Télécharger :** [briques-0.44.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.44.1/briques-0.44.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -29,6 +29,7 @@ cellule donne le mode, le verse, et les commandes Partager / Fermer.
 | Visualisation | voir une brique ou un assemblage, éclairage au choix (doux, standard, studio) |
 | Modeleur | la brique en 3D, l'étape CSG choisie à sa place, le reste en fantôme, axes gradués |
 | Étapes | l'arbre CSG : paramètres, transformations, structure, diagnostic |
+| Recette | expérimental : le même arbre CSG lu comme des recettes, en lecture seule |
 | Slots | les slots de la brique en 3D et les degrés de liberté de leurs liaisons |
 | Liste des slots | les slots en liste : position, orientation, répétitions |
 | Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
@@ -47,6 +48,13 @@ avec ses déplacements, rotations et mises à l'échelle. Le mode Étapes permet
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les
 arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
+
+Le mode Recette, expérimental, présente le même arbre autrement : chaque
+« chose » est une suite de lignes (**+** ajoute, **−** retire, **&** garde
+l'intersection), suivies des déplacements, rotations, mises à l'échelle et
+répétitions qui s'appliquent à tout ce qui précède. La racine, marquée d'une
+couronne, vient en dernier. Toucher une ligne choisit son étape, comme dans le
+mode Étapes.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.

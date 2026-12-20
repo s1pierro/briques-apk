@@ -27,6 +27,7 @@ use meca::{CopieMeca, GesteMeca};
 mod assembleur;
 use assembleur::{Glisse, Selection};
 mod graphe;
+mod recette;
 use graphe::Graphe;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
@@ -55,7 +56,7 @@ pub enum Panneau {
 pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 7] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur), ("Graphe", Icon::Graphe)];
+pub const MODES: [(&str, Icon); 8] = [("Visualisation", Icon::Cube), ("Modeleur", Icon::Modeleur), ("Étapes", Icon::Etapes), ("Slots", Icon::Slots), ("Liste des slots", Icon::ListeSlots), ("Assembleur", Icon::Assembleur), ("Graphe", Icon::Graphe), ("Recette", Icon::Recette)];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
 const MODE_ETAPES: u32 = 2;
@@ -71,6 +72,8 @@ const MODE_ASSEMBLEUR: u32 = 5;
 /// Le graphe des classes d'équivalence du verse, calculé au verrouillage d'une de
 /// ses cellules Assembleur.
 const MODE_GRAPHE: u32 = 6;
+/// L'arbre CSG lu comme des recettes (src/app/recette.rs).
+const MODE_RECETTE: u32 = 7;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -1607,7 +1610,7 @@ impl App {
     /// Modeleur).
     fn en_3d(&self, f: CelluleId) -> bool {
         match self.mode(f) {
-            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE => false,
+            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE | MODE_RECETTE => false,
             MODE_MODELEUR => self.verse_de(f).and_then(|v| v.edition.as_ref()).is_some_and(|e| e.brique.csg.is_some()),
             MODE_SLOTS => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
             _ => true,
@@ -2366,8 +2369,8 @@ impl App {
     }
 
     /// Les copies de travail du modeleur : un verse d'une seule brique en reçoit une
-    /// dès qu'une de ses cellules passe en mode Modeleur ou Étapes ; une copie non
-    /// modifiée s'en va quand plus aucune cellule n'est dans ces modes, ou quand le
+    /// dès qu'une de ses cellules passe en mode Modeleur, Étapes ou Recette ; une
+    /// copie non modifiée s'en va quand plus aucune cellule n'est dans ces modes, ou quand le
     /// verse change de brique.
     fn suivre_editions(&mut self) {
         let mut modeleur = vec![false; self.verses.len()];
@@ -2376,7 +2379,7 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let Some(c) = self.cellules.get(&f) else { continue };
             let t = match mode {
-                MODE_MODELEUR | MODE_ETAPES => &mut modeleur,
+                MODE_MODELEUR | MODE_ETAPES | MODE_RECETTE => &mut modeleur,
                 MODE_SLOTS | MODE_LISTE_SLOTS => &mut slots,
                 _ => continue,
             };
@@ -2802,6 +2805,7 @@ impl App {
                 match self.mode(p.id) {
                     MODE_SLOTS | MODE_LISTE_SLOTS => self.contenu_slots(cx, p.id, c),
                     MODE_GRAPHE => self.contenu_graphe(cx, p.id, c),
+                    MODE_RECETTE => self.contenu_recette(cx, p.id, c),
                     _ => self.contenu_modeleur(cx, p.id, c),
                 }
                 continue;
@@ -3552,7 +3556,7 @@ impl App {
             }
             "mode" => (|| {
                 if m.len() < 2 {
-                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>".into());
+                    return Err("mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette>".into());
                 }
                 let nom = m[1..].join(" ");
                 let i = MODES.iter().position(|x| simple(x.0) == simple(&nom)).ok_or(format!("mode inconnu : {nom}"))?;
@@ -3927,6 +3931,7 @@ impl App {
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
             "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" | "assembleur-retirer" | "assembleur-retourner" | "verrou" => self.piloter_assembleur(m),
+            "recette" => self.decrire_recette(),
             "graphe" => (|| {
                 let f = match m.get(1) {
                     Some(x) => x.parse().map_err(|_| format!("« {x} » : un numéro de cellule"))?,
