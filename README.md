@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.48.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.48.2/briques-0.48.2.apk)
+**Télécharger :** [briques-0.49.7.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.49.7/briques-0.49.7.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -46,8 +46,9 @@ Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
 chanfreinés ou arrondis, cône, cube arrondi), opérations (union, soustraction, intersection), répétitions, chacune
 avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
 les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
-droit, ou congé arrondi avec plusieurs segments ; un chanfrein trop grand est
-ramené à ce que les faces voisines permettent. Le mode Étapes permet de
+droit, ou congé arrondi avec plusieurs segments, posé sur les faces (même
+courbes) tout au long de la jonction, coins et passages de bord compris ; il
+ne s'amincit que là où une face s'arrête de front. Le mode Étapes permet de
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les
 arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
@@ -62,7 +63,8 @@ le signe d'une ligne, la retirer, et, sous le titre d'une chose, ajouter à sa
 fin une primitive ou une autre chose (+ − &), un déplacement, une rotation,
 une mise à l'échelle ou une répétition. La chose garde son nom. Sous une
 ligne ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
-précède.
+précède. *Monter* et *Descendre* changent l'ordre des lignes d'une chose
+quand l'échange garde un sens (une soustraction ne commence pas une chose).
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
 en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »,

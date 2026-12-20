@@ -173,6 +173,8 @@ pub(super) enum GesteRecette {
     VoirChose,
     /// Prendre la chose choisie (son titre) pour racine de la brique.
     Racine,
+    /// Monter (vrai) ou descendre la ligne choisie d'un cran dans sa chose.
+    Deplacer(bool),
 }
 
 pub(super) struct Chose {
@@ -318,6 +320,53 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
         }
     }
     (l.choses, hors)
+}
+
+/// Pour monter (descendre) d'un cran la ligne choisie : le haut de sa chose, ses
+/// lignes dans le nouvel ordre, et la place de la ligne ensuite. Le départ ne
+/// s'échange qu'avec une union ou une intersection, où l'ordre ne change rien ;
+/// une soustraction, une transformation ou une répétition ne commence pas une
+/// chose.
+fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> Result<(String, Vec<structure::Pas>, usize), String> {
+    use structure::Pas;
+    if s.partie == Partie::Titre {
+        return Err("choisis une ligne d'une chose".into());
+    }
+    let (c, j) = choses.iter().find_map(|c| c.lignes.iter().position(|l| l.choix(a, s.verse) == *s).map(|j| (c, j))).ok_or("ligne introuvable")?;
+    let k = if monter { j.checked_sub(1).ok_or("la ligne est déjà la première")? } else { j + 1 };
+    if k >= c.lignes.len() {
+        return Err("la ligne est déjà la dernière".into());
+    }
+    let id = |i: usize| a.etapes[i].id.clone();
+    let mut pas = Vec::with_capacity(c.lignes.len());
+    for (n, l) in c.lignes.iter().enumerate() {
+        pas.push(match l {
+            Ligne::Primitive { par: None, etape, .. } | Ligne::Chose { par: None, etape, .. } if n == 0 => Pas::Depart(id(*etape)),
+            Ligne::Primitive { par: Some(p), etape, .. } | Ligne::Chose { par: Some(p), etape, .. } => Pas::Operation(id(*p), id(*etape)),
+            Ligne::Transformation { genre, valeurs, .. } => Pas::Transformation(*genre, *valeurs),
+            Ligne::Repetition { etape } => Pas::Repetition(id(*etape)),
+            _ => return Err("cette chose ne se réordonne pas (un départ au milieu de ses lignes)".into()),
+        });
+    }
+    let (h, l) = (j.min(k), j.max(k));
+    if h == 0 {
+        // Une ligne chose qui deviendrait le départ se déroulerait dans celle-ci
+        if !matches!(c.lignes[1], Ligne::Primitive { .. }) {
+            return Err("seule une forme s'échange avec le départ : une chose s'y déroulerait".into());
+        }
+        match (&pas[0], &pas[1]) {
+            (Pas::Depart(d), Pas::Operation(o, b)) if matches!(a.etape(o).map(|e| e.genre.as_str()), Some("union" | "intersect")) => {
+                let (d, o, b) = (d.clone(), o.clone(), b.clone());
+                pas[0] = Pas::Depart(b);
+                pas[1] = Pas::Operation(o, d);
+            }
+            (_, Pas::Operation(..)) => return Err("une soustraction ne peut pas commencer une chose".into()),
+            _ => return Err("une transformation ou une répétition agit sur ce qui précède : elle ne peut pas commencer une chose".into()),
+        }
+    } else {
+        pas.swap(h, l);
+    }
+    Ok((id(c.etape), pas, k))
 }
 
 fn nom(e: &Etape) -> String {
@@ -517,6 +566,11 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 if matches!(ligne, Some(Ligne::Chose { .. })) {
                     l.push(("Voir la chose", GesteRecette::VoirChose));
                 }
+                for (t, m) in [("Monter", true), ("Descendre", false)] {
+                    if deplacement(a, choses, s, m).is_ok() {
+                        l.push((t, GesteRecette::Deplacer(m)));
+                    }
+                }
                 if par.is_some() {
                     l.push(("Retirer la ligne", GesteRecette::Retirer { confirme: false }));
                 } else {
@@ -530,8 +584,16 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 }
             }
             Partie::Transformation(_) | Partie::Repetition => {
-                if cx.liens(b, lien(6), &["Retirer la ligne"]).is_some() {
-                    *geste = Some(GesteRecette::Retirer { confirme: false });
+                let mut l: Vec<(&str, GesteRecette)> = Vec::new();
+                for (t, m) in [("Monter", true), ("Descendre", false)] {
+                    if deplacement(a, choses, s, m).is_ok() {
+                        l.push((t, GesteRecette::Deplacer(m)));
+                    }
+                }
+                l.push(("Retirer la ligne", GesteRecette::Retirer { confirme: false }));
+                let t: Vec<&str> = l.iter().map(|x| x.0).collect();
+                if let Some(k) = cx.liens(b, lien(6), &t) {
+                    *geste = Some(l.swap_remove(k).1);
                 }
             }
         },
@@ -823,6 +885,24 @@ impl App {
                     self.ligne_recette = choisir(id, Partie::Titre);
                 }
             }
+            GesteRecette::Deplacer(monter) => {
+                let s = sel.ok_or("aucune ligne choisie")?;
+                let mut neuve = None;
+                self.structurer(vi, |a, gr| {
+                    let montrer = match &s.partie {
+                        Partie::Transformation(g) => a.etapes.iter().position(|x| x.id == s.etape).map(|i| (i, *g)),
+                        _ => None,
+                    };
+                    let (haut, pas, k) = deplacement(a, &recettes(a, montrer).0, &s, monter)?;
+                    let h = structure::reecrire_chose(a, &haut, &pas, gr)?;
+                    // La ligne déplacée reste choisie, à sa nouvelle place
+                    let (choses, _) = recettes(a, None);
+                    neuve = choses.iter().find(|c| a.etapes[c.etape].id == h).and_then(|c| c.lignes.get(k)).map(|l| l.choix(a, vi));
+                    Ok(neuve.as_ref().map(|n| n.etape.clone()))
+                })?;
+                self.menu_recette = None;
+                self.ligne_recette = neuve;
+            }
             GesteRecette::Racine => {
                 let id = titre()?;
                 self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| Some(id.clone())))?;
@@ -845,6 +925,23 @@ impl App {
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
         let Some(quoi) = m.get(1) else { return self.decrire_recette() };
         let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+        if quoi == "morceaux" {
+            // Les morceaux de la jonction de la ligne choisie, sans rien changer
+            let p = match self.choix_recette(vi).map(|s| &s.partie) {
+                Some(Partie::Operande(Some(p))) => p.clone(),
+                _ => return Err("choisir d'abord une ligne ajoutée (recette ligne c j)".into()),
+            };
+            let a = self.verses[vi].edition.as_ref().and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
+            let op = a.etape(&p).filter(|o| o.genre == "union").ok_or("la ligne n'est pas ajoutée par une union")?;
+            let d = op.nombre("chanfrein").filter(|&d| d > 0.0).ok_or("pas de chanfrein sur cette jonction")?;
+            let segs = op.nombre("segs_chanfrein").unwrap_or(1.0).round().max(1.0) as usize;
+            let renvoi = |k: &str| op.renvois.iter().find(|(c, _)| c == k).map(|(_, r)| r.clone()).ok_or(format!("pas d'opérande {k}"));
+            let (ia, ib) = (renvoi("a")?, renvoi("b")?);
+            let ev = crate::csg::evaluer(a);
+            let volume = |id: &str| ev.etapes.iter().find(|x| x.0 == id).map(|x| x.3.clone()).ok_or(format!("{id} non calculée"));
+            let (va, vb) = (volume(&ia)?, volume(&ib)?);
+            return Ok(crate::chanfrein::decrire(&va, &vb, d, segs)?.join("\n"));
+        }
         if quoi == "jonction" {
             // Le chanfrein de la jonction de la ligne choisie : d [segs]
             let p = match self.choix_recette(vi).map(|s| &s.partie) {
@@ -895,7 +992,9 @@ impl App {
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | nouvelle primitive | jonction d [segs]]")),
+            "monter" => GesteRecette::Deplacer(true),
+            "descendre" => GesteRecette::Deplacer(false),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | monter | descendre | nouvelle primitive | jonction d [segs] | morceaux]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

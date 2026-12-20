@@ -597,3 +597,179 @@ pub fn nettoyer(a: &mut Arbre) -> usize {
     a.etapes.retain(|e| garder.contains(&e.id));
     n - a.etapes.len()
 }
+
+/// Une ligne de recette, pour réécrire une chose dans un autre ordre (mode
+/// Recette).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pas {
+    /// La première ligne : l'étape de départ.
+    Depart(String),
+    /// Une opération (son étape) et son opérande b.
+    Operation(String, String),
+    /// Une transformation (0 déplacer, 1 tourner, 2 échelle) et ses valeurs.
+    Transformation(usize, [f64; 3]),
+    /// Une répétition (son étape).
+    Repetition(String),
+}
+
+/// Les étapes de la chose `haut` : en descendant par a (ou src) tant que l'étape
+/// ne sert qu'ici, jusqu'à une primitive (comprise) ou une chose utilisée ailleurs
+/// (non comprise) ; et parmi elles, les enveloppes (unions d'un seul opérande).
+fn chaine(a: &Arbre, haut: &str) -> Result<(HashSet<String>, Vec<String>), String> {
+    let mut renvoyee: HashMap<&str, usize> = HashMap::new();
+    for e in &a.etapes {
+        for (_, r) in &e.renvois {
+            *renvoyee.entry(r.as_str()).or_default() += 1;
+        }
+    }
+    let (mut dans, mut enveloppes) = (HashSet::new(), Vec::new());
+    let mut s = haut.to_string();
+    loop {
+        let e = a.etape(&s).ok_or_else(|| format!("étape {s} introuvable"))?;
+        if !dans.insert(s.clone()) {
+            return Err("la chose boucle sur elle-même".into());
+        }
+        let Some((_, n)) = e.renvois.iter().find(|(k, _)| k == "a" || k == "src") else { break };
+        if e.genre == "union" && e.renvois.len() == 1 {
+            enveloppes.push(s.clone());
+        }
+        if renvoyee.get(n.as_str()).copied().unwrap_or(0) > 1 {
+            break;
+        }
+        match a.etape(n) {
+            Some(x) if x.renvois.is_empty() => {
+                dans.insert(n.clone());
+                break;
+            }
+            Some(_) => s = n.clone(),
+            None => break,
+        }
+    }
+    Ok((dans, enveloppes))
+}
+
+/// Le mode Recette : réécrit la chose `haut` d'après ses lignes `pas`, dans leur
+/// nouvel ordre. Chaque opération et chaque répétition garde son étape (son b,
+/// son chanfrein) et prend pour a ce qui précède ; chaque transformation se pose
+/// sur l'étape en cours, ou sur une union d'un seul opérande quand cette étape en
+/// porte déjà une qui s'applique après (déplacer, tourner, puis échelle) ou
+/// appartient à une autre chose. Ce qui utilisait la chose utilise son nouveau
+/// haut, qui prend son nom. Renvoie le nouveau haut.
+pub fn reecrire_chose(a: &mut Arbre, haut: &str, pas: &[Pas], graine: &mut u64) -> Result<String, String> {
+    let (dans, enveloppes) = chaine(a, haut)?;
+    for p in pas {
+        if let Pas::Operation(x, _) | Pas::Repetition(x) = p {
+            if !dans.contains(x) {
+                return Err(format!("l'étape {x} n'est pas dans cette chose"));
+            }
+        }
+    }
+    // Ce qui utilise la chose, hors d'elle
+    let dehors: Vec<(usize, usize)> = a
+        .etapes
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !dans.contains(&e.id))
+        .flat_map(|(i, e)| e.renvois.iter().enumerate().filter(|(_, (_, r))| r == haut).map(move |(k, _)| (i, k)))
+        .collect();
+    let racine = a.racine == haut;
+    // L'enveloppe nommée d'une chose (« Chose n ») reste en haut ; les autres
+    // enveloppes servent à porter des transformations, et partent si elles ne
+    // servent plus
+    let garder_haut = enveloppes.iter().any(|x| x == haut) && a.etape(haut).is_some_and(nommee);
+    let mut reserve: Vec<String> = enveloppes.iter().filter(|x| !(garder_haut && x.as_str() == haut)).cloned().collect();
+    reserve.reverse();
+    for e in a.etapes.iter_mut().filter(|e| dans.contains(&e.id)) {
+        (e.translation, e.rotation, e.echelle) = ([0.0; 3], [0.0; 3], [1.0; 3]);
+    }
+    let fixer = |a: &mut Arbre, id: &str, cle: &str, vers: &str| -> Result<(), String> {
+        let i = position(a, id)?;
+        let e = &mut a.etapes[i];
+        match e.renvois.iter_mut().find(|(k, _)| k == cle) {
+            Some(r) => r.1 = vers.into(),
+            None => e.renvois.push((cle.into(), vers.into())),
+        }
+        Ok(())
+    };
+    let mut acc: Option<String> = None;
+    // La dernière transformation posée sur l'étape en cours (-1 : aucune), et si
+    // cette étape appartient à une autre chose
+    let (mut porte, mut etrangere) = (-1i32, false);
+    let mut servies: HashSet<String> = HashSet::new();
+    for (k, p) in pas.iter().enumerate() {
+        match (p, acc.clone()) {
+            (Pas::Depart(x), None) if k == 0 => {
+                position(a, x)?;
+                etrangere = !dans.contains(x);
+                acc = Some(x.clone());
+            }
+            (Pas::Depart(_), _) => return Err("seule la première ligne est un départ".into()),
+            (_, None) => return Err("la première ligne doit être un départ (une forme, une chose)".into()),
+            (Pas::Operation(o, b), Some(x)) => {
+                fixer(a, o, "a", &x)?;
+                fixer(a, o, "b", b)?;
+                (acc, porte, etrangere) = (Some(o.clone()), -1, false);
+            }
+            (Pas::Repetition(r), Some(x)) => {
+                fixer(a, r, "src", &x)?;
+                (acc, porte, etrangere) = (Some(r.clone()), -1, false);
+            }
+            (Pas::Transformation(g, v), Some(mut x)) => {
+                if etrangere || porte >= *g as i32 {
+                    let w = match reserve.pop() {
+                        Some(w) => w,
+                        None => {
+                            let w = nouvel_id(a, graine);
+                            a.etapes.push(neuve(w.clone(), "union"));
+                            w
+                        }
+                    };
+                    let i = position(a, &w)?;
+                    let e = &mut a.etapes[i];
+                    (e.genre, e.renvois, e.nombres) = ("union".into(), vec![("a".into(), x)], Vec::new());
+                    e.nom = libelle("union").into();
+                    servies.insert(w.clone());
+                    (x, etrangere) = (w, false);
+                }
+                let i = position(a, &x)?;
+                let e = &mut a.etapes[i];
+                match g {
+                    0 => e.translation = *v,
+                    1 => e.rotation = *v,
+                    _ => e.echelle = *v,
+                }
+                porte = *g as i32;
+                acc = Some(x);
+            }
+        }
+    }
+    let mut nouveau = acc.ok_or("une chose vide")?;
+    if garder_haut && nouveau != haut {
+        fixer(a, haut, "a", &nouveau)?;
+        nouveau = haut.into();
+    }
+    if nouveau != haut {
+        for &(i, k) in &dehors {
+            a.etapes[i].renvois[k].1 = nouveau.clone();
+        }
+        if racine {
+            a.racine = nouveau.clone();
+        }
+        // Le nouveau haut prend le nom de la chose ; une opération qui était en
+        // haut prend celui qu'il avait, et aucun nom ne se perd (une primitive
+        // garde le sien, une enveloppe n'en a pas à garder)
+        let (i, j) = (position(a, haut)?, position(a, &nouveau)?);
+        let h = &a.etapes[i];
+        if h.renvois.is_empty() || (h.genre == "union" && h.renvois.len() == 1) {
+            transmettre_nom(a, haut, &nouveau);
+        } else {
+            let n = std::mem::take(&mut a.etapes[i].nom);
+            a.etapes[i].nom = std::mem::replace(&mut a.etapes[j].nom, n);
+        }
+    }
+    // Les enveloppes qui ne portent plus rien
+    let parties: HashSet<String> = enveloppes.into_iter().filter(|x| !servies.contains(x) && !(garder_haut && x == haut)).collect();
+    a.etapes.retain(|e| !parties.contains(&e.id));
+    ordonner(a);
+    Ok(nouveau)
+}

@@ -513,6 +513,12 @@ pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, St
 }
 
 /// Le numéro de face d'origine de chaque triangle d'un volume.
+/// Le numéro de face porté par chaque coin, tel quel (sans arrondi) : pour voir un
+/// triangle dont les coins ne s'accordent pas.
+pub fn faces_des_coins(v: &Volume) -> Vec<f64> {
+    v.vals.iter().map(|c| c.face).collect()
+}
+
 pub fn faces_de(v: &Volume) -> Vec<usize> {
     (0..v.hs.len() / 3).map(|t| v.vals.get(3 * t).map_or(usize::MAX, |c| (c.face + 0.5).floor().max(0.0) as usize)).collect()
 }
