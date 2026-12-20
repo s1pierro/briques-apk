@@ -271,9 +271,9 @@ impl App {
     /// Le graphe du verse `vi`, si toutes ses briques sont prêtes.
     fn calculer_graphe(&self, vi: usize) -> Option<Graphe> {
         let v = self.verses.get(vi)?;
-        let k = v.construction.as_ref();
+        let k = &v.assemblage;
         let pieces = self.pieces(v);
-        let attendues = k.map_or(usize::from(v.brique.is_some()), |k| k.instances.len());
+        let attendues = k.instances.len();
         if pieces.len() != attendues || pieces.is_empty() {
             return None;
         }
@@ -352,7 +352,7 @@ impl App {
         }
         let composantes = (0..classes.len()).filter(|&i| racine(&mut p, i) == i).count();
         let positions = disposer(classes.len(), &aretes.iter().map(|e| (e.a, e.b)).collect::<Vec<_>>());
-        let id = k.map_or(v.brique.clone().unwrap_or_default(), |k| k.id.clone());
+        let id = if k.id.is_empty() { "assemblage libre".to_string() } else { k.id.clone() };
         Some(Graphe { construction: id, classes, aretes, positions, composantes })
     }
 
@@ -385,9 +385,7 @@ impl App {
 
     /// Les briques d'une classe, par nom : « ×2 brique technic 1x1 ».
     fn briques_de(&self, vi: usize, classe: &[usize]) -> Vec<String> {
-        let Some(k) = self.verses.get(vi).and_then(|v| v.construction.as_ref()) else {
-            return self.verses.get(vi).and_then(|v| v.brique.as_deref()).and_then(|b| self.brique_par_id(b)).map(|b| vec![b.nom.clone()]).unwrap_or_default();
-        };
+        let Some(k) = self.verses.get(vi).map(|v| &v.assemblage) else { return Vec::new() };
         let mut noms: Vec<(String, usize)> = Vec::new();
         for i in classe {
             let Some(x) = k.instances.get(*i) else { continue };

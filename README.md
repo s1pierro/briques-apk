@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.51.6.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.51.6/briques-0.51.6.apk)
+**Télécharger :** [briques-0.52.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.52/briques-0.52.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -19,10 +19,14 @@ dans le panneau Briques, crée un premier cube à retravailler.
 ## L'espace de travail
 
 L'écran est pavé de **cellules**, qu'on partage et redimensionne librement.
-Chaque cellule montre un **verse** (une brique seule, ou un assemblage de
-briques) et travaille dans un **mode** ; plusieurs cellules peuvent montrer le
-même verse, dans des modes différents, côte à côte. La barre d'état de chaque
-cellule donne le mode, le verse, et les commandes Partager / Fermer.
+Chaque cellule montre un **verse**, toujours une liste de briques posées (une
+seule, plusieurs, ou aucune), et travaille dans un **mode** ; plusieurs
+cellules peuvent montrer le même verse, dans des modes différents, côte à côte.
+Un assemblage libre suit le catalogue ; une construction enregistrée garde ses
+propres copies. Le catalogue change la brique d'un verse qui n'en a qu'une ; le
+Modeleur, les Étapes, la Recette et les Slots travaillent sur un verse d'une
+seule brique. La barre d'état de chaque cellule donne le mode, le verse, et les
+commandes Partager / Fermer.
 
 | Mode | Rôle |
 |---|---|
@@ -136,12 +140,12 @@ boucle fermée ne bouge pas encore : un système de pose est prévu.
 
 Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
 
-    espace.txt                        cellules, verses, caméras
+    espace.txt                        cellules, verses (assemblages libres), caméras
     briques/<id>.brique               une brique : arbre CSG et slots
     meca/slots/<id>.slot              un type de slot
     meca/liaisons/<id>.liaison        une liaison et ses degrés de liberté
     constructions/<id>.construction   un assemblage, autonome
-    brouillons/                       les assemblages en cours
+    brouillons/                       les constructions en cours de modification
     corbeille/                        ce qui a été supprimé, récupérable
 
 Une construction embarque la copie de ses briques et de la mécanique qu'elle

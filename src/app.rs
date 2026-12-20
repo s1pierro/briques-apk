@@ -652,16 +652,16 @@ fn boite(objets: &[(Arc<Maillage>, Mat4, f32)]) -> Option<([f32; 3], [f32; 3])> 
 #[derive(Clone, Debug)]
 pub struct Verse {
     pub nom: String,
-    pub brique: Option<String>,
-    /// La construction montrée : sa copie de travail, autonome (ses briques sont
-    /// dessinées d'après les copies qu'elle embarque).
-    pub construction: Option<Arc<Construction>>,
-    /// L'id de construction lu dans espace.txt, tant que le stockage ne l'a pas
-    /// donnée.
+    /// Ce que montre le verse, toujours une liste d'instances (vide : rien ; une
+    /// seule : une brique à l'origine), avec la copie de chaque brique posée, ses
+    /// types de slots et ses liaisons. Son id dit d'où il vient : vide, un
+    /// assemblage libre, qui suit le catalogue et s'écrit dans espace.txt ; sinon
+    /// une construction enregistrée (copies figées), ou, `brouillon`, sa
+    /// modification en cours (Briques/brouillons).
+    pub assemblage: Arc<Construction>,
+    /// L'id de construction (ou de brouillon) lu dans espace.txt, tant que le
+    /// stockage ne l'a pas donnée.
     a_charger: Option<String>,
-    /// Les briques posées d'un espace.txt d'avant la 0.9, à convertir une fois en
-    /// construction du stockage.
-    anciennes: Vec<Instance>,
     /// La copie de travail du modeleur, quand une cellule de ce verse est en mode
     /// Modeleur ou Étapes : toutes ses cellules la montrent.
     pub edition: Option<Copie>,
@@ -711,26 +711,43 @@ impl Copie {
 
 impl Verse {
     fn vide(nom: String) -> Verse {
-        Verse { nom, brique: None, construction: None, a_charger: None, anciennes: Vec::new(), edition: None, brouillon: false, origine: None, graphe: None }
+        Verse { nom, assemblage: Arc::new(Construction::default()), a_charger: None, edition: None, brouillon: false, origine: None, graphe: None }
     }
 
-    fn est_construction(&self) -> bool {
-        self.construction.is_some() || self.a_charger.is_some() || !self.anciennes.is_empty()
+    /// Un assemblage libre : ni construction enregistrée, ni son brouillon.
+    fn libre(&self) -> bool {
+        self.assemblage.id.is_empty() && self.a_charger.is_none()
+    }
+
+    /// Rien n'est posé (ni à charger).
+    fn est_vide(&self) -> bool {
+        self.assemblage.instances.is_empty() && self.a_charger.is_none()
     }
 
     /// Les briques posées.
     fn instances(&self) -> &[Instance] {
-        self.construction.as_ref().map_or(self.anciennes.as_slice(), |k| k.instances.as_slice())
+        &self.assemblage.instances
     }
 
-    /// Ce que montre le verse, pour savoir si une cellule s'est déjà cadrée dessus ;
+    /// La brique du verse, quand il n'en a qu'une.
+    fn brique(&self) -> Option<&String> {
+        match &self.assemblage.instances[..] {
+            [i] if self.a_charger.is_none() => Some(&i.brique),
+            _ => None,
+        }
+    }
+
+    /// Ce que montre le verse, pour savoir si une cellule s'est déjà cadrée dessus :
+    /// la construction, la brique seule d'un assemblage libre, ou l'assemblage ;
     /// rien tant que sa construction n'est pas là.
     fn contenu(&self) -> Option<String> {
-        match &self.construction {
-            Some(k) => Some(format!("construction {}", k.id)),
-            None if self.est_construction() => None,
-            None => self.brique.clone(),
+        if self.a_charger.is_some() || self.assemblage.instances.is_empty() {
+            return None;
         }
+        if !self.libre() {
+            return Some(format!("construction {}", self.assemblage.id));
+        }
+        Some(self.brique().cloned().unwrap_or_else(|| "assemblage".into()))
     }
 }
 
@@ -1028,9 +1045,6 @@ pub struct App {
     bilan_import: Option<String>,
     /// Les lignes `source` du stockage ont été effacées (une fois par lancement).
     sources_oubliees: bool,
-    /// La conversion des briques posées d'un ancien espace.txt a échoué : ne pas la
-    /// retenter à chaque image.
-    conversion_echouee: bool,
     /// Le numéro de la prochaine copie de travail du modeleur.
     prochaine_edition: u64,
     /// Le champ du modeleur en cours de saisie.
@@ -1146,7 +1160,6 @@ impl App {
             detail: None,
             bilan_import: None,
             sources_oubliees: false,
-            conversion_echouee: false,
             prochaine_edition: 1,
             saisie: None,
             abandon: None,
@@ -1257,57 +1270,61 @@ impl App {
         }
     }
 
-    /// Donne aux verses lus dans espace.txt leur construction, et convertit une fois
-    /// les briques posées d'un ancien espace.txt en construction du stockage.
+    /// Donne aux verses lus dans espace.txt leur construction ou leur brouillon ;
+    /// garde les assemblages libres à jour du catalogue.
     fn suivre_constructions(&mut self) {
         let Some(c) = &self.catalogue else { return };
+        let mut effaces = Vec::new();
         for v in &mut self.verses {
-            // Un assemblage en cours se lit dans les brouillons
+            // Une construction en cours de modification se lit dans les brouillons ;
+            // celui d'un assemblage parti de rien (d'avant la 0.52) en redevient un
+            // libre, et son fichier s'efface
             if let (true, Some(id), Some(d)) = (v.brouillon, &v.a_charger, &self.dossier) {
                 match Stock::new(d).lire_brouillon(id) {
-                    Ok(k) => {
-                        v.construction = Some(Arc::new(k));
-                        v.a_charger = None;
+                    Ok(mut k) => {
+                        if v.origine.is_none() {
+                            effaces.push(k.id.clone());
+                            k.id.clear();
+                            v.brouillon = false;
+                        }
+                        v.assemblage = Arc::new(k);
                     }
                     Err(e) => {
                         crate::android::log(&format!("brouillon {id} : {e}"));
                         v.brouillon = false;
                     }
                 }
+                v.a_charger = None;
                 continue;
             }
             if let Some(id) = &v.a_charger {
                 if let Some(k) = c.constructions.iter().find(|k| &k.id == id) {
-                    v.construction = Some(Arc::new(k.clone()));
+                    v.assemblage = Arc::new(k.clone());
                     v.a_charger = None;
                 }
-            }
-        }
-        let (Some(d), false) = (&self.dossier, self.conversion_echouee) else { return };
-        let sources: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).cloned().collect();
-        let mut nouvelles = Vec::new();
-        for v in &mut self.verses {
-            if v.anciennes.is_empty() || v.construction.is_some() {
                 continue;
             }
-            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64) + nouvelles.len() as u64;
-            let mut k = Construction { id: format!("co-{ms}"), nom: v.nom.clone(), modifiee: stock::date_iso(ms), instances: v.anciennes.clone(), ..Default::default() };
-            stock::completer(&mut k, &sources, c.meca(), &[]);
-            match Stock::new(d).enregistrer_construction(&k) {
-                Ok(_) => {
-                    v.anciennes.clear();
-                    v.construction = Some(Arc::new(k.clone()));
-                    nouvelles.push(k);
-                }
-                Err(e) => {
-                    self.bilan_import = Some(format!("conversion de {} impossible : {e}", v.nom));
-                    self.conversion_echouee = true;
-                    break;
-                }
+            // Un assemblage libre suit le catalogue : ses copies sont refaites dès
+            // qu'une brique posée y a changé (ou y manquait) ; une brique sortie du
+            // catalogue garde sa dernière copie
+            if !v.libre() {
+                continue;
+            }
+            let k = &v.assemblage;
+            let perimee = k.instances.iter().any(|i| match (c.brique(&i.brique), k.briques.iter().find(|b| b.id == i.brique)) {
+                (Some(x), Some(b)) => x.modifiee != b.modifiee,
+                (Some(_), None) => true,
+                _ => false,
+            });
+            if perimee {
+                let sources: Vec<Brique> = c.briques().iter().chain(&c.sans_csg).chain(&k.briques).cloned().collect();
+                stock::completer(Arc::make_mut(&mut v.assemblage), &sources, c.meca(), &[]);
             }
         }
-        if let Some(c) = &mut self.catalogue {
-            c.constructions.extend(nouvelles);
+        if let Some(d) = &self.dossier {
+            for id in effaces {
+                Stock::new(d).effacer_brouillon(&id);
+            }
         }
     }
 
@@ -1540,7 +1557,7 @@ impl App {
         self.relire();
         self.choisir(Some(br.id.clone()));
         let f = self.active;
-        if self.verse_de(f).and_then(|v| v.brique.as_deref()) != Some(br.id.as_str()) {
+        if self.verse_de(f).and_then(|v| v.brique()) != Some(&br.id) {
             return Ok(format!("Créée : {} ({}), {} ; pas ouverte dans la cellule active.", br.nom, br.id, chemin.display()));
         }
         if self.mode(f) == 0 {
@@ -1552,14 +1569,16 @@ impl App {
     /// Met une brique à la corbeille ; les verses qui la montraient se vident.
     /// Refusé si une copie de travail modifiée en dépend.
     fn jeter_brique(&mut self, id: &str) -> Result<String, String> {
-        if self.verses.iter().any(|v| v.brique.as_deref() == Some(id) && v.edition.as_ref().is_some_and(|e| e.revision > 0)) {
+        if self.verses.iter().any(|v| v.brique().map(|b| b.as_str()) == Some(id) && v.edition.as_ref().is_some_and(|e| e.revision > 0)) {
             return Err("cette brique a une copie de travail modifiée : enregistre-la ou abandonne-la d'abord (mode Étapes)".into());
         }
         let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
         let dest = Stock::new(dossier).jeter_brique(id)?;
+        // Un assemblage libre de cette seule brique se vide ; les autres gardent
+        // leur copie
         for v in &mut self.verses {
-            if v.brique.as_deref() == Some(id) {
-                v.brique = None;
+            if v.libre() && v.brique().map(|b| b.as_str()) == Some(id) {
+                v.assemblage = Arc::new(Construction::default());
                 v.edition = None;
             }
         }
@@ -1593,10 +1612,8 @@ impl App {
         n.modifiee = stock::date_iso(maintenant_ms());
         st.enregistrer_construction(&n)?;
         let ancien = std::mem::replace(k, n);
-        for v in self.verses.iter_mut().filter(|v| !v.brouillon) {
-            if let Some(x) = v.construction.as_mut().filter(|x| x.id == id) {
-                Arc::make_mut(x).nom = t.into();
-            }
+        for v in self.verses.iter_mut().filter(|v| !v.brouillon && v.assemblage.id == id) {
+            Arc::make_mut(&mut v.assemblage).nom = t.into();
         }
         Ok(format!("« {} » renommée « {t} ».", ancien.nom))
     }
@@ -1605,8 +1622,8 @@ impl App {
         let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
         let dest = Stock::new(dossier).jeter_construction(id)?;
         for v in &mut self.verses {
-            if v.construction.as_ref().is_some_and(|k| k.id == id) || v.a_charger.as_deref() == Some(id) {
-                v.construction = None;
+            if (!v.brouillon && v.assemblage.id == id) || v.a_charger.as_deref() == Some(id) {
+                v.assemblage = Arc::new(Construction::default());
                 v.a_charger = None;
             }
         }
@@ -1706,11 +1723,15 @@ impl App {
         let (choisie, slot) = (e.choisie.clone(), e.slot.clone());
         let uid = self.prochaine_edition;
         self.prochaine_edition += 1;
-        let v = &mut self.verses[vi];
-        v.brique = Some(br.id.clone());
-        v.edition = Some(Copie { uid, revision: 0, brique: br, choisie, slot });
+        let id = br.id.clone();
         self.abandon = None;
         self.relire();
+        // Une copie enregistrée à part devient la brique du verse
+        if self.verses[vi].brique() != Some(&id) {
+            self.verses[vi].edition = None;
+            self.mettre_brique(vi, Some(id))?;
+        }
+        self.verses[vi].edition = Some(Copie { uid, revision: 0, brique: br, choisie, slot });
         Ok(msg)
     }
 
@@ -1744,14 +1765,15 @@ impl App {
         let v = &self.verses[vi];
         let Some(e) = &v.edition else {
             cx.section(&mut b, "MODELEUR");
-            let pourquoi = if v.est_construction() {
-                "Ce verse montre une construction : le modeleur travaille sur un verse d'une seule brique."
-            } else if v.brique.is_some() {
-                "Cette brique n'a pas d'arbre CSG : rien à modeler."
+            let n = v.instances().len();
+            let pourquoi = if n > 1 {
+                format!("Ce verse contient {n} briques : le modeleur travaille sur un verse d'une seule brique.")
+            } else if v.brique().is_some() {
+                "Cette brique n'a pas d'arbre CSG : rien à modeler.".into()
             } else {
-                "Le modeleur travaille sur un verse d'une seule brique : choisis-en une dans le panneau Briques."
+                "Le modeleur travaille sur un verse d'une seule brique : choisis-en une dans le panneau Briques.".into()
             };
-            cx.note(&mut b, pourquoi);
+            cx.note(&mut b, &pourquoi);
             cx.body_end(b, &mut self.scrolls);
             return;
         };
@@ -2227,12 +2249,13 @@ impl App {
         let v = &self.verses[vi];
         let Some(e) = v.edition.clone() else {
             cx.section(&mut b, "SLOTS");
-            let pourquoi = if v.est_construction() {
-                "Ce verse montre une construction : les slots s'éditent sur un verse d'une seule brique."
+            let n = v.instances().len();
+            let pourquoi = if n > 1 {
+                format!("Ce verse contient {n} briques : les slots s'éditent sur un verse d'une seule brique.")
             } else {
-                "Les slots s'éditent sur un verse d'une seule brique : choisis-en une dans le panneau Briques."
+                "Les slots s'éditent sur un verse d'une seule brique : choisis-en une dans le panneau Briques.".into()
             };
-            cx.note(&mut b, pourquoi);
+            cx.note(&mut b, &pourquoi);
             cx.body_end(b, &mut self.scrolls);
             return;
         };
@@ -2509,15 +2532,15 @@ impl App {
         for (i, m) in modeleur.into_iter().enumerate() {
             let voulu = m || slots[i];
             let v = &self.verses[i];
-            let a_jour = v.edition.as_ref().is_some_and(|e| v.brique.as_ref() == Some(&e.brique.id));
+            let a_jour = v.edition.as_ref().is_some_and(|e| v.brique() == Some(&e.brique.id));
             if v.edition.as_ref().is_some_and(|e| e.revision == 0 && (!voulu || !a_jour)) {
                 self.verses[i].edition = None;
             }
             let v = &self.verses[i];
-            if !voulu || v.edition.is_some() || v.est_construction() {
+            if !voulu || v.edition.is_some() {
                 continue;
             }
-            let Some(b) = v.brique.as_deref().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some() || slots[i]).cloned() else { continue };
+            let Some(b) = v.brique().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some() || slots[i]).cloned() else { continue };
             let uid = self.prochaine_edition;
             self.prochaine_edition += 1;
             self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None, slot: None });
@@ -2527,7 +2550,7 @@ impl App {
     /// Une brique par son id : dans le catalogue, sinon parmi celles qu'embarquent
     /// les constructions des verses.
     fn brique_par_id(&self, id: &str) -> Option<&Brique> {
-        self.catalogue.as_ref().and_then(|c| c.brique(id)).or_else(|| self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques).find(|b| b.id == id))
+        self.catalogue.as_ref().and_then(|c| c.brique(id)).or_else(|| self.verses.iter().flat_map(|v| &v.assemblage.briques).find(|b| b.id == id))
     }
 
     /// Les clés de rendu de ce que montre le verse (sans doublon).
@@ -2536,20 +2559,14 @@ impl App {
             let etape = e.choisie.as_deref().filter(|c| Some(*c) != e.racine());
             return std::iter::once(e.cle()).chain(etape.map(|x| e.cle_etape(x))).collect();
         }
-        match &v.construction {
-            Some(k) => {
-                let mut t: Vec<String> = Vec::new();
-                for b in &k.briques {
-                    let c = cle(b);
-                    if !t.contains(&c) {
-                        t.push(c);
-                    }
-                }
-                t
+        let mut t: Vec<String> = Vec::new();
+        for b in &v.assemblage.briques {
+            let c = cle(b);
+            if !t.contains(&c) {
+                t.push(c);
             }
-            None if v.est_construction() => Vec::new(),
-            None => v.brique.as_deref().and_then(|id| self.brique_par_id(id)).map(cle).into_iter().collect(),
         }
+        t
     }
 
     /// Le verse de la cellule `f`.
@@ -2561,25 +2578,70 @@ impl App {
     /// catalogue montre le détail si ce verse est une construction.
     fn brique_choisie(&self) -> Option<&String> {
         match self.verse_de(self.active) {
-            Some(v) if !v.est_construction() => v.brique.as_ref(),
+            Some(v) if v.instances().len() <= 1 && v.a_charger.is_none() => v.brique(),
             _ => self.detail.as_ref(),
         }
     }
 
     /// Change la brique du verse de la cellule active ; si ce verse est une
     /// construction, la brique dont le catalogue montre le détail, sans toucher au verse.
+    /// Le catalogue ne change la brique d'un verse que s'il en a une seule (ou aucune) ;
+    /// sinon il montre seulement le détail de celle choisie.
     fn choisir(&mut self, brique: Option<String>) {
         let fige = self.verrouillee(self.active);
-        match self.cellules.get(&self.active).and_then(|c| self.verses.get_mut(c.verse)) {
-            Some(v) if fige && v.brique != brique => {
-                self.bilan_import = Some(format!("La cellule qui montre « {} » est verrouillée : ouvre son cadenas pour changer de brique.", v.nom));
+        let Some(vi) = self.cellules.get(&self.active).map(|c| c.verse).filter(|vi| *vi < self.verses.len()) else {
+            self.detail = brique;
+            return;
+        };
+        let v = &self.verses[vi];
+        let change = v.brique() != brique.as_ref();
+        if fige && change {
+            self.bilan_import = Some(format!("La cellule qui montre « {} » est verrouillée : ouvre son cadenas pour changer de brique.", v.nom));
+        } else if v.edition.as_ref().is_some_and(|e| e.revision > 0) && change {
+            self.bilan_import = Some(format!("Le verse « {} » a une copie modifiée de sa brique : enregistre-la ou abandonne-la (mode Étapes) avant de changer de brique.", v.nom));
+        } else if v.instances().len() <= 1 && v.a_charger.is_none() && (brique.is_some() || v.libre()) {
+            if change {
+                if let Err(e) = self.mettre_brique(vi, brique) {
+                    self.bilan_import = Some(e);
+                }
             }
-            Some(v) if v.edition.as_ref().is_some_and(|e| e.revision > 0) && v.brique != brique => {
-                self.bilan_import = Some(format!("Le verse « {} » a une copie modifiée de sa brique : enregistre-la ou abandonne-la (mode Étapes) avant de changer de brique.", v.nom));
-            }
-            Some(v) if !v.est_construction() => v.brique = brique,
-            _ => self.detail = brique,
+        } else {
+            self.detail = brique;
         }
+    }
+
+    /// La seule brique du verse `vi` devient `brique` (à la même pose ; posée à
+    /// l'origine dans un verse vide), ou s'enlève. Une construction enregistrée
+    /// passe en brouillon.
+    fn mettre_brique(&mut self, vi: usize, brique: Option<String>) -> Result<(), String> {
+        let b = match &brique {
+            Some(id) => Some(self.brique_par_id(id).cloned().ok_or("brique introuvable")?),
+            None => None,
+        };
+        let meca = self.meca_vue().cloned();
+        let mut graine = self.graine;
+        let k = self.brouillon_mut(vi)?;
+        if k.instances.len() > 1 {
+            return Err("ce verse contient plusieurs briques".into());
+        }
+        match (b, k.instances.first_mut()) {
+            (Some(b), Some(x)) => x.brique = b.id.clone(),
+            (Some(b), None) => {
+                let id = slots::id_libre("in-", |_| false, &mut graine);
+                k.instances.push(Instance { id, brique: b.id.clone(), position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] });
+            }
+            (None, _) => k.instances.clear(),
+        }
+        let mut sources: Vec<Brique> = self.catalogue.as_ref().map(|c| c.briques().iter().chain(&c.sans_csg).cloned().collect()).unwrap_or_default();
+        let k = Arc::make_mut(&mut self.verses[vi].assemblage);
+        sources.extend(k.briques.iter().cloned());
+        stock::completer(k, &sources, meca.as_ref(), &[]);
+        self.graine = graine;
+        self.verses[vi].edition = None;
+        for g in self.cellules.iter().filter(|(_, c)| c.verse == vi).map(|(g, _)| *g).collect::<Vec<_>>() {
+            self.selection.remove(&g);
+        }
+        self.ecrire_brouillon(vi)
     }
 
     /// La copie de travail et l'étape (sinon la brique entière) d'une clé de rendu du
@@ -2603,7 +2665,7 @@ impl App {
     /// qu'embarquent les constructions des verses. Seulement si elle a un arbre CSG.
     fn definition(&self, c: &str) -> Option<&Brique> {
         let catalogue = self.catalogue.as_ref().map(|c| c.briques()).unwrap_or(&[]);
-        let embarquees = self.verses.iter().filter_map(|v| v.construction.as_ref()).flat_map(|k| &k.briques);
+        let embarquees = self.verses.iter().flat_map(|v| &v.assemblage.briques);
         catalogue.iter().chain(embarquees).find(|b| b.csg.is_some() && cle(b) == c)
     }
 
@@ -2614,7 +2676,7 @@ impl App {
         let k = self.catalogue.as_ref().and_then(|c| c.constructions.get(i)).ok_or("construction introuvable")?.clone();
         let nom = self.nom_libre(|n| if n == 1 { k.nom.clone() } else { format!("{} ({n})", k.nom) });
         let mut v = Verse::vide(nom.clone());
-        v.construction = Some(Arc::new(k));
+        v.assemblage = Arc::new(k);
         self.verses.push(v);
         let i = self.verses.len() - 1;
         if let Some(c) = self.cellules.get_mut(&self.active) {
@@ -2651,9 +2713,7 @@ impl App {
             o.extend(entiere.map(|m| (m, un, FANTOME)));
             return o;
         }
-        let Some(k) = &v.construction else {
-            return self.cles(v).first().and_then(maillage).map(|m| (m, un, 1.0)).into_iter().collect();
-        };
+        let k = &v.assemblage;
         let cles: HashMap<&str, String> = k.briques.iter().map(|b| (b.id.as_str(), cle(b))).collect();
         k.instances.iter().filter_map(|i| Some((maillage(cles.get(i.brique.as_str())?)?, placement(i.position, i.rotation), 1.0))).collect()
     }
@@ -2717,8 +2777,8 @@ impl App {
         self.classe_choisie.clear();
         self.liaison_choisie.clear();
         // Son assemblage en cours part avec lui
-        if let (true, Some(k), Some(d)) = (self.verses[v].brouillon, &self.verses[v].construction, &self.dossier) {
-            Stock::new(d).effacer_brouillon(&k.id);
+        if let (true, Some(d)) = (self.verses[v].brouillon, &self.dossier) {
+            Stock::new(d).effacer_brouillon(&self.verses[v].assemblage.id);
         }
         self.verses.remove(v);
         for c in self.cellules.values_mut() {
@@ -2857,10 +2917,9 @@ impl App {
             let slots = matches!(self.mode(*f), MODE_SLOTS | MODE_LISTE_SLOTS);
             (slots || matches!(self.mode(*f), MODE_MODELEUR | MODE_ETAPES | MODE_RECETTE))
                 && self.verses.get(x.verse).is_some_and(|v| {
-                    !v.est_construction()
-                        && v.brique.as_deref().and_then(|id| self.brique_par_id(id)).is_some_and(|b| b.csg.is_some() || slots)
+                    v.brique().and_then(|id| self.brique_par_id(id)).is_some_and(|b| b.csg.is_some() || slots)
                         // Une copie modifiée reste : rien à attendre
-                        && v.edition.as_ref().is_none_or(|e| e.revision == 0 && v.brique.as_ref() != Some(&e.brique.id))
+                        && v.edition.as_ref().is_none_or(|e| e.revision == 0 && v.brique() != Some(&e.brique.id))
                 })
         })
     }
@@ -3143,7 +3202,7 @@ impl App {
             let v = cellules.get(&f)?.verse;
             let x = verses.get(v).filter(|_| !montre(v, Some(f)))?;
             // Un verse vide se quitte sans confirmation
-            (x.brique.is_some() || x.est_construction()).then(|| x.nom.clone())
+            (!x.est_vide()).then(|| x.nom.clone())
         };
         let choix = self.surface.dessus(cx, &MODES, &noms, &|f| cellules.get(&f).map(|c| c.verse), &perte);
         if let Some((f, choix)) = choix {
@@ -3164,18 +3223,21 @@ impl App {
         }
         for (i, v) in self.verses.iter().enumerate() {
             s += &format!("\n[verse {}]\nnom = {}\n", i + 1, v.nom);
-            if let Some(b) = &v.brique {
-                s += &format!("brique = {b}\n");
-            }
-            if let Some(id) = v.construction.as_ref().map(|k| &k.id).or(v.a_charger.as_ref()) {
+            if let Some(id) = v.a_charger.as_ref().or(Some(&v.assemblage.id).filter(|id| !id.is_empty())) {
                 s += &format!("{} = {id}\n", if v.brouillon { "brouillon" } else { "construction" });
             }
             if let Some(o) = v.origine.as_ref().filter(|_| v.brouillon) {
                 s += &format!("origine = {o}\n");
             }
-            for i in &v.anciennes {
-                let (p, q) = (i.position, i.rotation);
-                s += &format!("instance = {} {} {} {} {} {} {} {} {}\n", i.id, i.brique, p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
+            // Un assemblage libre s'écrit ici : ses briques suivent le catalogue
+            if v.libre() {
+                if !v.assemblage.nom.is_empty() {
+                    s += &format!("assemblage = {}\n", v.assemblage.nom);
+                }
+                for i in v.instances() {
+                    let (p, q) = (i.position, i.rotation);
+                    s += &format!("instance = {} {} {} {} {} {} {} {} {}\n", i.id, i.brique, p[0], p[1], p[2], q[0], q[1], q[2], q[3]);
+                }
             }
         }
         let mut ids: Vec<CelluleId> = self.cellules.keys().copied().collect();
@@ -3232,7 +3294,12 @@ impl App {
                 (Section::Aucune, "pavage") => surface = Surface::lire_avec(v, &mode_de),
                 (Section::Aucune, "active") => active = v.parse::<CelluleId>().ok(),
                 (Section::Verse(n), "nom") => verses.entry(*n).or_insert(Verse::vide(String::new())).nom = v.to_string(),
-                (Section::Verse(n), "brique") => verses.entry(*n).or_insert(Verse::vide(String::new())).brique = Some(v.to_string()).filter(|b| !b.is_empty()),
+                // D'avant la 0.52 : une brique seule, à l'origine
+                (Section::Verse(n), "brique") if !v.is_empty() => {
+                    let i = Instance { id: "in-1".into(), brique: v.to_string(), position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0] };
+                    Arc::make_mut(&mut verses.entry(*n).or_insert(Verse::vide(String::new())).assemblage).instances.push(i);
+                }
+                (Section::Verse(n), "assemblage") => Arc::make_mut(&mut verses.entry(*n).or_insert(Verse::vide(String::new())).assemblage).nom = v.to_string(),
                 (Section::Verse(n), "construction") => verses.entry(*n).or_insert(Verse::vide(String::new())).a_charger = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "origine") => verses.entry(*n).or_insert(Verse::vide(String::new())).origine = Some(v.to_string()).filter(|b| !b.is_empty()),
                 (Section::Verse(n), "brouillon") => {
@@ -3246,7 +3313,7 @@ impl App {
                     let n7: Vec<f32> = m.iter().skip(2).filter_map(|x| x.parse().ok()).collect();
                     if let ([id, brique, ..], [px, py, pz, qx, qy, qz, qw]) = (&m[..], &n7[..]) {
                         let i = Instance { id: id.to_string(), brique: brique.to_string(), position: [*px, *py, *pz], rotation: [*qx, *qy, *qz, *qw] };
-                        verses.entry(*n).or_insert(Verse::vide(String::new())).anciennes.push(i);
+                        Arc::make_mut(&mut verses.entry(*n).or_insert(Verse::vide(String::new())).assemblage).instances.push(i);
                     }
                 }
                 (Section::Cellule(f), "verse") => cellules.entry(*f).or_insert_with(neuve).0 = v.parse().unwrap_or(0),
@@ -3608,13 +3675,15 @@ impl App {
             Panneau::Constructions | Panneau::Interface => {
                 // L'assemblage en cours du verse de la cellule active
                 let actif = self.cellules.get(&self.active).map(|c| c.verse);
-                if let Some((vi, v)) = actif.and_then(|vi| Some((vi, self.verses.get(vi)?))).filter(|(_, v)| v.brouillon) {
+                // (un assemblage libre de plusieurs briques, ou la modification d'une
+                // construction)
+                if let Some((vi, v)) = actif.and_then(|vi| Some((vi, self.verses.get(vi)?))).filter(|(_, v)| v.brouillon || (v.libre() && v.instances().len() > 1)) {
                     cx.section(&mut b, "ASSEMBLAGE EN COURS");
-                    let n = v.construction.as_ref().map_or(0, |k| k.instances.len());
-                    let origine = v.origine.as_ref().and_then(|o| c.constructions.iter().find(|k| &k.id == o));
+                    let n = v.instances().len();
+                    let origine = v.origine.as_ref().filter(|_| v.brouillon).and_then(|o| c.constructions.iter().find(|k| &k.id == o));
                     match origine {
                         Some(o) => {
-                            let nom_k = v.construction.as_ref().map_or(String::new(), |k| k.nom.clone());
+                            let nom_k = v.assemblage.nom.clone();
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |j| sub_id(CHAMPS_CONSTRUCTION, j), "nom", vec![(Champ::NomAssemblage, nom_k)], vi, "assemblage");
                     cx.note(&mut b, &format!("« {} » : {}, d'après la construction « {} », gardé dans l'espace de travail jusqu'à son enregistrement.", v.nom, briques(n, false), o.nom));
                             match cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 3), &["Enregistrer", "Enregistrer comme nouvelle construction"]) {
@@ -3643,7 +3712,7 @@ impl App {
                 if let Some(x) = &self.avis_catalogue {
                     cx.note(&mut b, x);
                 }
-                let montree = self.verse_de(self.active).and_then(|v| v.construction.as_ref()).map(|k| k.id.clone());
+                let montree = self.verse_de(self.active).map(|v| v.assemblage.id.clone()).filter(|id| !id.is_empty());
                 for (i, k) in c.constructions.iter().enumerate() {
                     let est = montree.as_ref() == Some(&k.id);
                     if cx.row_info(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &briques(k.instances.len(), false), est) {
@@ -3854,22 +3923,22 @@ impl App {
         for (f, mode, _) in self.surface.disposer(Rect::new(0.0, 0.0, 1.0, 1.0)) {
             let v = self.verse_de(f);
             let brique = match v {
-                Some(Verse { construction: Some(k), brouillon, origine, .. }) => format!(
-                    "{} {}{}, {}, {} dessinées",
-                    if *brouillon { "assemblage en cours" } else { "construction" },
-                    k.id,
-                    origine.as_ref().filter(|_| *brouillon).map_or(String::new(), |o| format!(" (d'après {o})")),
-                    briques(k.instances.len(), true),
-                    v.map_or(0, |v| self.objets(v, 0).len())
-                ),
+                None => "aucune brique".into(),
                 Some(Verse { a_charger: Some(id), .. }) => format!("construction {id} introuvable dans le stockage"),
-                Some(v) if !v.anciennes.is_empty() => format!("{}, à convertir en construction", briques(v.anciennes.len(), true)),
                 Some(Verse { edition: Some(e), .. }) => {
                     let etape = e.choisie.as_ref().map_or(String::new(), |c| format!(", étape {c}"));
                     let slot = e.slot.as_ref().map_or(String::new(), |c| format!(", slot {c}"));
                     format!("{} (copie de travail, révision {}{etape}{slot})", e.brique.id, e.revision)
                 }
-                _ => v.and_then(|v| v.brique.clone()).unwrap_or("aucune brique".into()),
+                Some(v) if v.libre() && v.instances().len() <= 1 => v.brique().cloned().unwrap_or("aucune brique".into()),
+                Some(v) => format!(
+                    "{}{}{}, {}, {} dessinées",
+                    if v.libre() { "assemblage libre" } else if v.brouillon { "assemblage en cours " } else { "construction " },
+                    v.assemblage.id,
+                    v.origine.as_ref().filter(|_| v.brouillon).map_or(String::new(), |o| format!(" (d'après {o})")),
+                    briques(v.instances().len(), true),
+                    self.objets(v, 0).len()
+                ),
             };
             let active = if f == self.active { " (active)" } else { "" };
             let e = self.cellules.get(&f).map_or(Eclairage::Standard, |c| c.eclairage);
@@ -4287,8 +4356,10 @@ impl App {
                 let t = m[1..].join(" ");
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
                 let v = self.verses.get(vi).ok_or("pas de verse")?;
-                let k = v.construction.as_ref().ok_or("le verse de la cellule active ne montre pas de construction")?;
-                let (brouillon, id) = (v.brouillon, k.id.clone());
+                if v.est_vide() || v.a_charger.is_some() {
+                    return Err("le verse de la cellule active ne montre pas de construction".into());
+                }
+                let (brouillon, id) = (v.brouillon || v.libre(), v.assemblage.id.clone());
                 let msg = if brouillon { self.renommer_assemblage(vi, &t)? } else { self.renommer_construction(&id, &t)? };
                 if brouillon {
                     self.avis_assemblage = Some(msg.clone());
