@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.44.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.44.1/briques-0.44.1.apk)
+**Télécharger :** [briques-0.45.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.45.1/briques-0.45.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -29,7 +29,7 @@ cellule donne le mode, le verse, et les commandes Partager / Fermer.
 | Visualisation | voir une brique ou un assemblage, éclairage au choix (doux, standard, studio) |
 | Modeleur | la brique en 3D, l'étape CSG choisie à sa place, le reste en fantôme, axes gradués |
 | Étapes | l'arbre CSG : paramètres, transformations, structure, diagnostic |
-| Recette | expérimental : le même arbre CSG lu comme des recettes, en lecture seule |
+| Recette | expérimental : le même arbre CSG lu et modifié comme des recettes |
 | Slots | les slots de la brique en 3D et les degrés de liberté de leurs liaisons |
 | Liste des slots | les slots en liste : position, orientation, répétitions |
 | Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
@@ -53,8 +53,11 @@ Le mode Recette, expérimental, présente le même arbre autrement : chaque
 « chose » est une suite de lignes (**+** ajoute, **−** retire, **&** garde
 l'intersection), suivies des déplacements, rotations, mises à l'échelle et
 répétitions qui s'appliquent à tout ce qui précède. La racine, marquée d'une
-couronne, vient en dernier. Toucher une ligne choisit son étape, comme dans le
-mode Étapes.
+couronne, vient en dernier. Toucher une ligne la choisit, elle seule, et ouvre
+sous elle ses champs (paramètres, x y z, × n et pas) et ses gestes : changer
+le signe d'une ligne, la retirer, et, sous le titre d'une chose, ajouter à sa
+fin une primitive ou une autre chose (+ − &), un déplacement, une rotation,
+une mise à l'échelle ou une répétition. La chose garde son nom.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.

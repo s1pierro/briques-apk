@@ -327,18 +327,143 @@ pub fn supprimer(a: &mut Arbre, id: &str) -> Result<Option<String>, String> {
         }
     }
     a.etapes.retain(|e| !enlever.contains(&e.id));
-    // Les sous-étapes que plus rien n'utilise, et qui étaient utilisées avant
+    ramasser(a, &utilisees);
+    ordonner(a);
+    Ok(choisir.filter(|c| a.etape(c).is_some()))
+}
+
+/// Les étapes qu'au moins une autre utilise.
+fn utilisees(a: &Arbre) -> HashSet<String> {
+    a.etapes.iter().flat_map(|e| e.renvois.iter().map(|(_, r)| r.clone())).collect()
+}
+
+/// Retire les sous-étapes que plus rien n'utilise et qui étaient utilisées avant
+/// (`avant`) ; celles qui étaient déjà hors de l'arbre restent.
+fn ramasser(a: &mut Arbre, avant: &HashSet<String>) {
     let racine = a.racine.clone();
     loop {
-        let encore: HashSet<String> = a.etapes.iter().flat_map(|e| e.renvois.iter().map(|(_, r)| r.clone())).collect();
+        let encore = utilisees(a);
         let n = a.etapes.len();
-        a.etapes.retain(|e| e.id == racine || encore.contains(&e.id) || !utilisees.contains(&e.id));
+        a.etapes.retain(|e| e.id == racine || encore.contains(&e.id) || !avant.contains(&e.id));
         if a.etapes.len() == n {
             break;
         }
     }
+}
+
+/// Vrai si l'étape a un nom à elle, pas celui qu'une étape neuve reçoit.
+fn nommee(e: &Etape) -> bool {
+    !e.nom.is_empty() && e.nom != libelle(&e.genre)
+}
+
+/// L'opération `vers` prend la place de `de` en haut d'une recette (mode Recette) :
+/// elle prend aussi son nom, pour que la chose garde le sien (celui d'une
+/// primitive est le titre de sa chose, même s'il est celui de son genre) ; une
+/// opération `de` reprend le nom de son genre, une primitive garde le sien
+/// (c'est sa ligne).
+fn transmettre_nom(a: &mut Arbre, de: &str, vers: &str) {
+    let (Ok(i), Ok(j)) = (position(a, de), position(a, vers)) else { return };
+    let d = &a.etapes[i];
+    let titre = nommee(d) || (d.renvois.is_empty() && !d.nom.is_empty());
+    if !titre || nommee(&a.etapes[j]) {
+        return;
+    }
+    a.etapes[j].nom = a.etapes[i].nom.clone();
+    if !a.etapes[i].renvois.is_empty() {
+        a.etapes[i].nom = libelle(&a.etapes[i].genre).into();
+    }
+}
+
+/// Le mode Recette : ajoute une ligne à la fin de la chose `id`, en l'enveloppant
+/// dans l'opération `op` (union, subtract, intersect avec `autre` ; repeat). La
+/// chose garde son nom. Renvoie (l'opération, l'étape de la ligne neuve : la
+/// primitive neuve, la chose ajoutée, ou la répétition).
+pub fn ajouter_en_fin(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, graine: &mut u64) -> Result<(String, String), String> {
+    let choisir = combiner(a, id, op, autre, graine)?;
+    let oid = a
+        .etapes
+        .iter()
+        .find(|e| e.genre == op && e.renvois.first().is_some_and(|(k, r)| (k == "a" || k == "src") && r == id))
+        .map(|e| e.id.clone())
+        .ok_or("l'opération neuve est introuvable")?;
+    transmettre_nom(a, id, &oid);
+    // Une étape existante : la ligne neuve est la sienne, pas celle de l'opération
+    let choisir = match a.etape(&oid).and_then(|o| o.renvois.iter().find(|(k, _)| k == "b")) {
+        Some((_, b)) if choisir == oid => b.clone(),
+        _ => choisir,
+    };
+    Ok((oid, choisir))
+}
+
+/// Le mode Recette : prépare une transformation (0 déplacer, 1 tourner, 2 échelle)
+/// à la fin de la chose `id`. L'étape l'applique après ses autres transformations
+/// (déplacer, tourner, puis échelle) : si elle en a déjà une qui vient après,
+/// la chose est enveloppée dans une union d'un seul opérande, qui portera la
+/// nouvelle. Renvoie l'étape qui la porte.
+pub fn preparer_transformation(a: &mut Arbre, id: &str, genre: usize, graine: &mut u64) -> Result<String, String> {
+    let e = &a.etapes[position(a, id)?];
+    let apres = [e.rotation != [0.0; 3], e.echelle != [1.0; 3]];
+    if !apres.iter().enumerate().any(|(k, x)| *x && k + 1 > genre) {
+        return Ok(id.into());
+    }
+    let oid = nouvel_id(a, graine);
+    let mut o = neuve(oid.clone(), "union");
+    o.renvois.push(("a".into(), id.into()));
+    a.etapes.push(o);
+    rediriger(a, id, &oid, &oid);
+    transmettre_nom(a, id, &oid);
     ordonner(a);
-    Ok(choisir.filter(|c| a.etape(c).is_some()))
+    Ok(oid)
+}
+
+/// Le mode Recette : retire une ligne en repliant l'opération `id` sur son renvoi
+/// `garder` (« a » : retire l'opérande b ; « src » : retire la répétition). Ce qui
+/// renvoyait vers `id` renvoie vers ce qui reste ; une opération transformée reste,
+/// en union d'un seul opérande, pour garder sa transformation. Les sous-étapes que
+/// plus rien n'utilise disparaissent.
+pub fn replier(a: &mut Arbre, id: &str, garder: &str) -> Result<(), String> {
+    let i = position(a, id)?;
+    let reste = a.etapes[i].renvois.iter().find(|(k, _)| k == garder).map(|(_, r)| r.clone()).ok_or("rien à garder : la ligne ne se retire pas")?;
+    position(a, &reste)?;
+    let avant = utilisees(a);
+    let e = &mut a.etapes[i];
+    if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] {
+        e.genre = "union".into();
+        e.renvois = vec![("a".into(), reste)];
+        e.nombres.clear();
+    } else {
+        rediriger(a, id, &reste, id);
+        // Une chose qui se réduit à une autre opération lui laisse son nom
+        if a.etape(&reste).is_some_and(|r| !r.renvois.is_empty()) {
+            transmettre_nom(a, id, &reste);
+        }
+        a.etapes.retain(|e| e.id != id);
+    }
+    ramasser(a, &avant);
+    ordonner(a);
+    Ok(())
+}
+
+/// Une union d'un seul opérande qui ne transforme rien : elle ne sert à rien.
+pub fn enveloppe_vide(e: &Etape) -> bool {
+    e.genre == "union" && e.renvois.len() == 1 && e.renvois[0].0 == "a" && e.translation == [0.0; 3] && e.rotation == [0.0; 3] && e.echelle == [1.0; 3]
+}
+
+/// Le mode Recette : retire une transformation (0 déplacer, 1 tourner, 2 échelle)
+/// de l'étape `id` ; une union d'un seul opérande qui ne transforme plus rien
+/// est repliée.
+pub fn neutraliser(a: &mut Arbre, id: &str, genre: usize) -> Result<(), String> {
+    let i = position(a, id)?;
+    let e = &mut a.etapes[i];
+    match genre {
+        0 => e.translation = [0.0; 3],
+        1 => e.rotation = [0.0; 3],
+        _ => e.echelle = [1.0; 3],
+    }
+    if enveloppe_vide(e) {
+        replier(a, id, "a")?;
+    }
+    Ok(())
 }
 
 /// Duplique l'étape `id` et ses sous-étapes (ids neufs ; une sous-étape partagée

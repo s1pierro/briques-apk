@@ -952,6 +952,9 @@ pub struct App {
     vu: HashMap<CelluleId, (u64, Option<String>)>,
     /// Le menu de structure ouvert : la cellule, l'étape, le menu.
     structure: Option<(CelluleId, String, Menu)>,
+    /// La ligne choisie dans les cellules Recette, et le menu ouvert sous elle.
+    ligne_recette: Option<recette::LigneChoisie>,
+    menu_recette: Option<recette::MenuRecette>,
     /// Pour les ids des étapes neuves.
     graine: u64,
     /// La brique ou la construction (son id) dont la mise à la corbeille attend
@@ -1043,6 +1046,8 @@ impl App {
             avis_modeleur: None,
             vu: HashMap::new(),
             structure: None,
+            ligne_recette: None,
+            menu_recette: None,
             graine: maintenant_ms(),
             jeter: None,
             avis_catalogue: None,
@@ -3931,7 +3936,7 @@ impl App {
             }
             "meca" | "meca-choisir" | "meca-nouveau" | "meca-nom" | "meca-supprimer" | "meca-souder" | "meca-paire" | "meca-ddl" | "meca-enregistrer" | "meca-abandonner" => self.piloter_meca(m),
             "slots-ecran" | "enregistrer-assemblage" | "assembleur-choisir" | "assembleur-jonction" | "assembleur-regler" | "assembleur-retirer" | "assembleur-retourner" | "verrou" => self.piloter_assembleur(m),
-            "recette" => self.decrire_recette(),
+            "recette" => self.piloter_recette(m),
             "graphe" => (|| {
                 let f = match m.get(1) {
                     Some(x) => x.parse().map_err(|_| format!("« {x} » : un numéro de cellule"))?,
