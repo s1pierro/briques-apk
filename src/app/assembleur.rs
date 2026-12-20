@@ -1084,6 +1084,24 @@ impl App {
             v.brouillon = false;
             return Ok(format!("{nom} retirée : le verse est vide."));
         }
+        // Un assemblage pas encore enregistré qui retombe à une brique redevient un
+        // verse d'une brique (le catalogue peut de nouveau la changer) ; sa pose, sans
+        // jonction, n'a plus de sens. Une construction enregistrée le reste.
+        let seule = self.verses[vi].construction.as_ref().and_then(|k| k.instances.first()).map(|x| x.brique.clone());
+        if let Some(seule) = seule.filter(|b| reste == 1 && self.verses[vi].origine.is_none() && self.catalogue.as_ref().is_some_and(|c| c.briques().iter().any(|x| &x.id == b))) {
+            if let Some(d) = self.dossier.clone() {
+                Stock::new(d).effacer_brouillon(&id);
+            }
+            let v = &mut self.verses[vi];
+            v.construction = None;
+            v.brouillon = false;
+            v.brique = Some(seule);
+            let cellules: Vec<CelluleId> = self.cellules.iter().filter(|(_, x)| x.verse == vi).map(|(g, _)| *g).collect();
+            for g in cellules {
+                self.selection.remove(&g);
+            }
+            return Ok(format!("{nom} retirée : 1 brique reste, le verse redevient celui d'une brique."));
+        }
         self.ecrire_brouillon(vi)?;
         Ok(if reste > 1 { format!("{nom} retirée : {reste} briques restent.") } else { format!("{nom} retirée : 1 brique reste.") })
     }

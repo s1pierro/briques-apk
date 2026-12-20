@@ -120,6 +120,8 @@ pub enum Icon {
     Cadrer,
     /// Une corbeille : supprimer.
     Corbeille,
+    /// Lu du cache des rendus (dev-rust/icons/tdesign--folder-import.svg).
+    Cache,
     /// Retourner une brique sur sa jonction (dev-rust/icons/s1p--retourner.svg).
     Retourner,
     /// Le mode Graphe (dev-rust/icons/s1p--graphe.svg).
@@ -408,6 +410,7 @@ impl Cx<'_> {
                 }
             }
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
+            Icon::Cache => self.trace_svg(TDESIGN_DOSSIER_IMPORT, r, t, color),
             Icon::Modeleur => self.trace_svg(ICONOIR_CUBE_COUPE, r, t, color),
             Icon::Etapes => self.trace_svg(S1P_ETAPES, r, t, color),
             Icon::Slots => self.trace_svg(ICONOIR_BOITE_POINT, r, t, color),
@@ -899,6 +902,72 @@ impl Cx<'_> {
         b.y += 4.0 * self.dp;
     }
 
+    /// Une note dépliable : un chevron (› replié, ⌄ déplié), la ligne `tete` +
+    /// `reste` (`tete` en rouge s'il alerte), puis, dépliée, les `details`. Vrai au
+    /// toucher de la ligne.
+    pub fn note_depliable(&mut self, b: &mut Body, id: Id, ouvert: bool, tete: &str, reste: &str, alerte: bool, details: &[String]) -> bool {
+        let (px, c, k, dp) = (self.px(13.5), self.couleurs(), self.theme.texte, self.dp);
+        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let retrait = 26.0 * dp;
+        let y0 = b.y;
+        let lignes = self.text.wrap(&format!("{tete}{reste}"), px, b.w - retrait);
+        for (i, line) in lignes.iter().enumerate() {
+            let y = b.y + 9.0 * dp * k;
+            match line.strip_prefix(tete).filter(|_| i == 0 && alerte) {
+                Some(suite) => {
+                    self.label(b.x + retrait, y, tete, 13.5, rouge);
+                    let w = self.measure(tete, 13.5);
+                    self.label(b.x + retrait + w, y, suite, 13.5, c.pale);
+                }
+                None => self.label(b.x + retrait, y, line, 13.5, c.pale),
+            }
+            b.y += 19.0 * dp * k;
+        }
+        // Le chevron, au milieu de la première ligne
+        let (cx0, cy0, u) = (b.x + 15.0 * dp, y0 + 9.0 * dp * k, 3.5 * dp);
+        let (a, m, z) = if ouvert {
+            ([cx0 - u, cy0 - u / 2.0], [cx0, cy0 + u / 2.0], [cx0 + u, cy0 - u / 2.0])
+        } else {
+            ([cx0 - u / 2.0, cy0 - u], [cx0 + u / 2.0, cy0], [cx0 - u / 2.0, cy0 + u])
+        };
+        let trait_ = 1.6 * dp;
+        self.dl.line(a, m, trait_, c.pale);
+        self.dl.line(m, z, trait_, c.pale);
+        let zone = Rect::new(b.x, y0 - 4.0 * dp, b.w, b.y - y0 + 8.0 * dp);
+        let touche = self.ui.click(id, zone, Some(b.id));
+        if ouvert {
+            for d in details {
+                for line in self.text.wrap(d, px, b.w - retrait - 12.0 * dp) {
+                    self.label(b.x + retrait + 12.0 * dp, b.y + 9.0 * dp * k, &line, 13.5, c.pale);
+                    b.y += 19.0 * dp * k;
+                }
+            }
+        }
+        b.y += 4.0 * dp;
+        touche
+    }
+
+    /// Une note dont le premier terme, `tete`, est en rouge s'il alerte.
+    pub fn note_tete(&mut self, b: &mut Body, tete: &str, reste: &str, alerte: bool) {
+        let (px, c, k) = (self.px(13.5), self.couleurs(), self.theme.texte);
+        let rouge: Color = [0xD0, 0x3A, 0x3A, 255];
+        let retrait = 12.0 * self.dp;
+        let lignes = self.text.wrap(&format!("{tete}{reste}"), px, b.w - retrait);
+        for (i, line) in lignes.iter().enumerate() {
+            let y = b.y + 9.0 * self.dp * k;
+            match line.strip_prefix(tete).filter(|_| i == 0 && alerte) {
+                Some(suite) => {
+                    self.label(b.x + retrait, y, tete, 13.5, rouge);
+                    let w = self.measure(tete, 13.5);
+                    self.label(b.x + retrait + w, y, suite, 13.5, c.pale);
+                }
+                None => self.label(b.x + retrait, y, line, 13.5, c.pale),
+            }
+            b.y += 19.0 * self.dp * k;
+        }
+        b.y += 4.0 * self.dp;
+    }
+
     pub fn toggle(&mut self, b: &mut Body, id: Id, label: &str, value: &mut bool) {
         let r = Rect::new(b.x, b.y, b.w, (self.theme.ligne * self.dp).round());
         let c = self.couleurs();
@@ -1022,6 +1091,8 @@ const S1P_TOURNER: &str = "M20 12C20 16.42 16.42 20 12 20C7.58 20 4 16.42 4 12C4
 const S1P_ECHELLE: &str = "M3.5 20.5V14.5H9.5V20.5Z M3.5 10.5V3.5H20.5V20.5H13.5 M12 12L19 5 M14.5 5H19V9.5";
 const S1P_REPETER: &str = "M3 9.5H8V14.5H3Z M9.5 9.5H14.5V14.5H9.5Z M16 9.5H21V14.5H16Z";
 const S1P_RETOURNER: &str = "M12 3.5L18 9.5H6Z M12 20.5L6 14.5H18Z M3 12H5 M8 12H10 M14 12H16 M19 12H21";
+// Les commandes relatives de tdesign (h, v, l, m) rendues absolues.
+const TDESIGN_DOSSIER_IMPORT: &str = "M13 20L22 20L22 6L11 6L9 3.5L2 3.5L2 11.75 M6.042 21.502L9.502 18.002L6.042 14.502 M8.3 18.002L0.998 18.002";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

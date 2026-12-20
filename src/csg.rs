@@ -320,6 +320,14 @@ pub struct Avancement {
     pub total: usize,
     /// L'étape en cours (son nom, sinon son genre).
     pub etape: String,
+    /// Demandé par l'autre fil : l'évaluation s'arrête avant l'étape suivante (son
+    /// résultat est alors incomplet, à jeter).
+    pub arret: bool,
+}
+
+/// L'arrêt a été demandé.
+pub fn arrete(suivi: Option<&Suivi>) -> bool {
+    suivi.is_some_and(|s| s.lock().is_ok_and(|a| a.arret))
 }
 
 pub type Suivi = std::sync::Mutex<Avancement>;
@@ -382,6 +390,9 @@ impl Eval<'_> {
     fn calculer(&mut self, i: usize) -> Option<Volume> {
         if let Some(v) = self.faits.get(&i) {
             return v.clone();
+        }
+        if arrete(self.suivi) {
+            return None;
         }
         if self.suivi.is_some() {
             let arbre = self.arbre;
@@ -568,7 +579,7 @@ pub fn evaluer_suivi(a: &Arbre, suivi: Option<&Suivi>) -> Evaluation {
 /// Comme `evaluer_suivi`, à une finesse donnée (un niveau de détail).
 pub fn evaluer_finesse(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse) -> Evaluation {
     avancer(suivi, |x| {
-        *x = Avancement { phase: "étapes".into(), total: crate::structure::descendants(a, &a.racine).len(), ..Default::default() };
+        *x = Avancement { phase: "étapes".into(), total: crate::structure::descendants(a, &a.racine).len(), arret: x.arret, ..Default::default() };
     });
     let mut ev = Eval { arbre: a, faits: HashMap::new(), remarques: Vec::new(), suivi, finesse };
     let volume = match a.etapes.iter().position(|e| e.id == a.racine) {

@@ -178,3 +178,23 @@ pub fn decoder(s: &str) -> Option<crate::diagnostic::Diagnostic> {
         exemple,
     })
 }
+
+/// L'en-tête seul d'un `.obj` du cache, s'il porte cette empreinte : le nombre de
+/// triangles et le diagnostic.
+pub fn entete(chemin: &Path, empreinte: &str) -> Option<(usize, Option<crate::diagnostic::Diagnostic>)> {
+    use std::io::{BufRead, BufReader};
+    let f = std::fs::File::open(chemin).ok()?;
+    let (mut bonne, mut triangles, mut diagnostic) = (false, 0, None);
+    for l in BufReader::new(f).lines().map_while(Result::ok) {
+        if let Some(x) = l.strip_prefix("# empreinte ") {
+            bonne = x.trim() == empreinte;
+        } else if let Some(x) = l.strip_prefix("# triangles ") {
+            triangles = x.trim().parse().unwrap_or(0);
+        } else if let Some(x) = l.strip_prefix("# mesures ") {
+            diagnostic = decoder(x);
+        } else if !l.starts_with('#') {
+            break;
+        }
+    }
+    bonne.then_some((triangles, diagnostic))
+}

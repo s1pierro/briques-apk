@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.51.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.51.1/briques-0.51.1.apk)
+**Télécharger :** [briques-0.51.6.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.51.6/briques-0.51.6.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -60,7 +60,12 @@ Wavefront dans `Briques/rendus/<id>/lod0.obj` … `lod3.obj` (avec `brique.mtl`)
 calculés en fond : le niveau 0 tel que la recette, puis des primitives de moins
 en moins segmentées, sans jonctions chanfreinées aux niveaux 2 et 3. Chaque
 fichier porte l'empreinte de la recette (il est refait si elle change) et son
-diagnostic ; une brique dont le niveau 0 est à jour s'affiche sans calcul.
+diagnostic ; une brique dont le niveau 0 est à jour s'affiche sans calcul (une
+icône le signale dans le coin de la vue), et une copie de travail non modifiée
+s'affiche aussitôt pendant que son calcul complet se fait. Changer de brique
+interrompt le calcul en cours. Dans le panneau Briques, le diagnostic de chaque
+niveau se déplie d'un toucher ; « Diagnostic » est en rouge s'il relève une
+anomalie.
 
 Le mode Recette, expérimental, présente le même arbre autrement : chaque
 « chose » est une suite de lignes (**+** ajoute, **−** retire, **&** garde
