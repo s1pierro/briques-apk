@@ -359,11 +359,16 @@ impl Eval<'_> {
                 (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 => {
                     let segs = n("segs_chanfrein", 1.0).round().max(1.0) as usize;
                     match crate::chanfrein::unir(&a, &b, n("chanfrein", 0.0), segs) {
-                        Ok((v, 0)) => {
+                        Ok((v, 0, None)) => {
                             self.remarque(e, "chanfrein : aucune arête creuse entre a et b".into());
                             v
                         }
-                        Ok((v, _)) => v,
+                        Ok((v, _, ramene)) => {
+                            if let Some(x) = ramene {
+                                self.remarque(e, format!("chanfrein ramené à {} pour tenir sur les faces voisines", format!("{x:.3}").replace('.', ",")));
+                            }
+                            v
+                        }
                         Err(x) => {
                             self.remarque(e, format!("chanfrein sauté ({x})"));
                             self.operer(e, a, &b, Op::Union)

@@ -36,72 +36,164 @@ fn unit(a: V) -> Option<V> {
     (n > 1e-12 && n.is_finite()).then(|| mul(a, 1.0 / n))
 }
 
-/// Une arête creuse, dans le sens de son triangle de `a` : de `p` à `q`, et les
-/// directions qui s'en éloignent sur la face de `a` (`ua`) et sur celle de `b` (`ub`).
+/// Une arête creuse, dans le sens de son triangle de `a` : de `p` à `q`, la
+/// demi-arête de ce triangle (`ha`) et celle d'en face (`hb`), et les directions qui
+/// s'en éloignent sur la face de `a` (`ua`) et sur celle de `b` (`ub`).
 struct Arete {
     p: usize,
     q: usize,
+    ha: usize,
+    hb: usize,
     ua: V,
     ub: V,
 }
 
+/// Le résultat de l'union, lu une fois : positions, face d'origine de chaque
+/// triangle, normale de chaque face d'origine.
+struct Surface<'a> {
+    r: &'a Volume,
+    ps: Vec<V>,
+    faces: Vec<usize>,
+    normales: HashMap<usize, V>,
+}
+
+impl<'a> Surface<'a> {
+    fn lire(r: &'a Volume) -> Surface<'a> {
+        let ps: Vec<V> = r.ps.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let faces = booleens::faces_de(r);
+        // La normale de chaque face d'origine, pondérée par l'aire : plus sûre que
+        // celle d'un triangle effilé du découpage
+        let mut normales: HashMap<usize, V> = HashMap::new();
+        let mut s = Surface { r, ps, faces, normales: HashMap::new() };
+        for t in 0..s.faces.len() {
+            let Some([a, b, c]) = s.coins(t) else { continue };
+            let e = normales.entry(s.faces[t]).or_insert([0.0; 3]);
+            *e = add(*e, cross(sub(b, a), sub(c, a)));
+        }
+        s.normales = normales;
+        s
+    }
+
+    fn coins(&self, t: usize) -> Option<[V; 3]> {
+        let h = self.r.hs.get(3 * t..3 * t + 3)?;
+        let [i, j, k] = [h[0].tail, h[1].tail, h[2].tail];
+        (i < self.ps.len() && j < self.ps.len() && k < self.ps.len()).then(|| [self.ps[i], self.ps[j], self.ps[k]])
+    }
+
+    fn normale(&self, f: usize) -> Option<V> {
+        self.normales.get(&f).copied().and_then(unit)
+    }
+
+    /// La place, sur la surface, depuis le milieu de la demi-arête `h0` dans la
+    /// direction `w` (dans le plan de son triangle) : la marche passe d'un triangle à
+    /// l'autre tant que la surface continue sans pli de plus de 40° (les facettes d'un
+    /// cylindre, d'un arrondi), et s'arrête à la première vraie arête. Au plus `max`.
+    fn etendue(&self, h0: usize, w: V, max: f64) -> f64 {
+        let hs = &self.r.hs;
+        let (Some(&a), Some(&b)) = (self.ps.get(hs[h0].tail), self.ps.get(hs[h0].head)) else { return 0.0 };
+        let mut x = mul(add(a, b), 0.5);
+        let (mut w, mut entree, mut t, mut fait) = (w, h0, h0 / 3, 0.0);
+        for _ in 0..256 {
+            let Some(p) = self.coins(t) else { return fait };
+            let Some(n) = unit(cross(sub(p[1], p[0]), sub(p[2], p[0]))) else { return fait };
+            // La sortie : le bord (autre que l'entrée) que le rayon atteint le premier
+            let mut sortie: Option<(f64, usize)> = None;
+            for i in 0..3 {
+                if 3 * t + i == entree {
+                    continue;
+                }
+                let e = sub(p[(i + 1) % 3], p[i]);
+                let den = dot(cross(w, e), n);
+                if den.abs() < 1e-15 {
+                    continue;
+                }
+                let s = dot(cross(sub(p[i], x), e), n) / den;
+                let l = dot(cross(sub(p[i], x), w), n) / den;
+                if s > 1e-12 && (-1e-9..=1.0 + 1e-9).contains(&l) && sortie.is_none_or(|(s0, _)| s < s0) {
+                    sortie = Some((s, 3 * t + i));
+                }
+            }
+            let Some((s, h)) = sortie else { return fait };
+            if fait + s >= max {
+                return max;
+            }
+            fait += s;
+            x = add(x, mul(w, s));
+            let Some(u) = hs[h].pair().map(|x| x / 3) else { return fait };
+            if u >= self.faces.len() {
+                return fait;
+            }
+            if self.faces[u] != self.faces[t] {
+                match (self.normale(self.faces[t]), self.normale(self.faces[u])) {
+                    (Some(n1), Some(n2)) if dot(n1, n2) >= 0.766 => {}
+                    _ => return fait,
+                }
+            }
+            // La direction passe dans le plan du triangle voisin, tournée autour du bord
+            let Some(q) = self.coins(u) else { return fait };
+            let (Some(nu), Some(e)) = (unit(cross(sub(q[1], q[0]), sub(q[2], q[0]))), unit(sub(self.ps[hs[h].head], self.ps[hs[h].tail]))) else { return fait };
+            let Some(w2) = unit(add(mul(e, dot(w, e)), mul(cross(nu, e), dot(w, cross(n, e))))) else { return fait };
+            (w, entree, t) = (w2, hs[h].pair, u);
+        }
+        fait
+    }
+}
+
 /// `a` ∪ `b`, les arêtes creuses nées de l'union chanfreinées à la distance `d`
-/// (`segs` > 1 : arrondies). Rend aussi le nombre de cordons posés.
-pub fn unir(a: &Volume, b: &Volume, d: f64, segs: usize) -> Result<(Option<Volume>, usize), String> {
+/// (`segs` > 1 : arrondies). Rend aussi le nombre de cordons posés, et la plus petite
+/// distance à laquelle un cordon a dû être ramené pour tenir sur ses faces.
+pub fn unir(a: &Volume, b: &Volume, d: f64, segs: usize) -> Result<(Option<Volume>, usize, Option<f64>), String> {
     let b = booleens::renumeroter(b);
     let de_a: HashSet<usize> = booleens::faces_de(a).into_iter().collect();
     let de_b: HashSet<usize> = booleens::faces_de(&b).into_iter().collect();
-    let Some(mut r) = booleens::combiner(a, &b, Op::Union)? else { return Ok((None, 0)) };
-    let ps: Vec<V> = r.ps.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let aretes = aretes_creuses(&r, &ps, &de_a, &de_b);
-    let mut n = 0;
+    let Some(r0) = booleens::combiner(a, &b, Op::Union)? else { return Ok((None, 0, None)) };
+    let s = Surface::lire(&r0);
+    let aretes = aretes_creuses(&s, &de_a, &de_b);
+    let mut r = r0.clone();
+    let (mut n, mut ramene) = (0, None::<f64>);
     for (c, fermee) in chainer(&aretes) {
-        let Some(s) = cordon(&ps, &aretes, &c, fermee, d, segs.max(1)) else { continue };
-        let t = booleens::volume_f64(&s.sommets, &s.faces)?;
+        // Le cordon tient sur ses deux faces : ramené à 98 % de la plus courte place
+        let place = c.iter().map(|&i| s.etendue(aretes[i].ha, aretes[i].ua, d / 0.98).min(s.etendue(aretes[i].hb, aretes[i].ub, d / 0.98))).fold(f64::INFINITY, f64::min);
+        let dc = d.min(0.98 * place);
+        if dc < d {
+            ramene = Some(ramene.map_or(dc, |x| x.min(dc)));
+        }
+        if dc < 1e-4 {
+            continue;
+        }
+        let Some(t) = cordon(&s.ps, &aretes, &c, fermee, dc, segs.max(1)) else { continue };
+        let t = booleens::volume_f64(&t.sommets, &t.faces)?;
         if let Some(x) = booleens::combiner(&r, &t, Op::Union)? {
             r = x;
             n += 1;
         }
     }
-    Ok((Some(r), n))
+    Ok((Some(r), n, ramene))
 }
 
 /// Les arêtes entre une face de `a` et une face de `b` dont l'angle vide fait moins
 /// de 180° (à 10° près : les jonctions presque planes sont laissées).
-fn aretes_creuses(r: &Volume, ps: &[V], de_a: &HashSet<usize>, de_b: &HashSet<usize>) -> Vec<Arete> {
-    let faces = booleens::faces_de(r);
-    let coins = |t: usize| [r.hs[3 * t].tail, r.hs[3 * t + 1].tail, r.hs[3 * t + 2].tail];
-    // La normale de chaque face d'origine, pondérée par l'aire : plus sûre que celle
-    // d'un triangle effilé du découpage
-    let mut normales: HashMap<usize, V> = HashMap::new();
-    for t in 0..faces.len() {
-        let [i, j, k] = coins(t);
-        if i >= ps.len() || j >= ps.len() || k >= ps.len() {
-            continue;
-        }
-        let c = cross(sub(ps[j], ps[i]), sub(ps[k], ps[i]));
-        let e = normales.entry(faces[t]).or_insert([0.0; 3]);
-        *e = add(*e, c);
-    }
-    let normale = |f: usize| normales.get(&f).copied().and_then(unit);
+fn aretes_creuses(s: &Surface, de_a: &HashSet<usize>, de_b: &HashSet<usize>) -> Vec<Arete> {
+    let (r, ps) = (s.r, &s.ps);
     let mut l = Vec::new();
-    for t in 0..faces.len() {
-        if !de_a.contains(&faces[t]) {
+    for t in 0..s.faces.len() {
+        if !de_a.contains(&s.faces[t]) {
             continue;
         }
         for k in 0..3 {
             let h = &r.hs[3 * t + k];
-            let Some(u) = h.pair().map(|x| x / 3) else { continue };
-            if u >= faces.len() || !de_b.contains(&faces[u]) || h.tail >= ps.len() || h.head >= ps.len() {
+            let Some(hb) = h.pair() else { continue };
+            let u = hb / 3;
+            if u >= s.faces.len() || !de_b.contains(&s.faces[u]) || h.tail >= ps.len() || h.head >= ps.len() {
                 continue;
             }
-            let (Some(na), Some(nb), Some(e)) = (normale(faces[t]), normale(faces[u]), unit(sub(ps[h.head], ps[h.tail]))) else { continue };
+            let (Some(na), Some(nb), Some(e)) = (s.normale(s.faces[t]), s.normale(s.faces[u]), unit(sub(ps[h.head], ps[h.tail]))) else { continue };
             // Presque plane, ou saillante
             if dot(na, nb) > 0.985 || dot(cross(na, nb), e) >= 0.0 {
                 continue;
             }
             let (Some(ua), Some(ub)) = (unit(cross(na, e)), unit(cross(nb, mul(e, -1.0)))) else { continue };
-            l.push(Arete { p: h.tail, q: h.head, ua, ub });
+            l.push(Arete { p: h.tail, q: h.head, ha: 3 * t + k, hb, ua, ub });
         }
     }
     l

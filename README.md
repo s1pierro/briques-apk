@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.48.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.48/briques-0.48.apk)
+**Télécharger :** [briques-0.48.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.48.1/briques-0.48.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -46,7 +46,8 @@ Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
 chanfreinés ou arrondis, cône, cube arrondi), opérations (union, soustraction, intersection), répétitions, chacune
 avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
 les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
-droit, ou congé arrondi avec plusieurs segments. Le mode Étapes permet de
+droit, ou congé arrondi avec plusieurs segments ; un chanfrein trop grand est
+ramené à ce que les faces voisines permettent. Le mode Étapes permet de
 tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
 entre étapes, changement d'opération ou de racine. Le diagnostic signale les
 arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
