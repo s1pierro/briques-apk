@@ -173,7 +173,9 @@ fn disposer(n: usize, aretes: &[(usize, usize)]) -> Vec<[f32; 2]> {
 
 /// La disposition `p` (dans [-1, 1]²) à l'écran, dans `zone` moins ses `marges` :
 /// tournée pour que son grand axe suive le grand côté de la zone, puis agrandie
-/// (sans déformer) jusqu'à la remplir, et zoomée de `z` autour du centre.
+/// jusqu'à la remplir, chaque axe au plus trois fois plus que l'autre (un graphe
+/// presque rond garde ainsi toute la largeur d'une zone basse), et zoomée de `z`
+/// autour du centre.
 fn cadrer(p: &[[f32; 2]], zone: Rect, marges: [f32; 2], z: f32) -> Vec<[f32; 2]> {
     let n = p.len().max(1) as f32;
     let m = [p.iter().map(|q| q[0]).sum::<f32>() / n, p.iter().map(|q| q[1]).sum::<f32>() / n];
@@ -201,10 +203,60 @@ fn cadrer(p: &[[f32; 2]], zone: Rect, marges: [f32; 2], z: f32) -> Vec<[f32; 2]>
     }
     let libre = [(zone.w - 2.0 * marges[0]).max(1.0), (zone.h - 2.0 * marges[1]).max(1.0)];
     // L'échelle que permet chaque côté (un côté sans étendue ne limite pas)
-    let e = (0..2).filter(|&k| hi[k] - lo[k] > 1e-3).map(|k| libre[k] / (hi[k] - lo[k])).fold(f32::MAX, f32::min);
-    let e = if e == f32::MAX { 0.0 } else { e } * z;
+    let permis: Vec<f32> = (0..2).map(|k| if hi[k] - lo[k] > 1e-3 { libre[k] / (hi[k] - lo[k]) } else { f32::MAX }).collect();
+    let m = permis[0].min(permis[1]);
+    let m = if m == f32::MAX { 0.0 } else { m };
+    let e = [permis[0].min(3.0 * m) * z, permis[1].min(3.0 * m) * z];
     let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    t.iter().map(|q| [zone.cx() + (q[0] - centre[0]) * e, zone.y + zone.h / 2.0 + (q[1] - centre[1]) * e]).collect()
+    t.iter().map(|q| [zone.cx() + (q[0] - centre[0]) * e[0], zone.y + zone.h / 2.0 + (q[1] - centre[1]) * e[1]]).collect()
+}
+
+/// Écarte les pavés (centres `p`, tailles `tailles`) qui se touchent, d'au moins
+/// `jeu` : chaque paire qui se chevauche est séparée à parts égales selon l'axe où
+/// le déplacement compte le moins rapporté à la place (`demi`) : dans une zone
+/// basse, les pavés s'écartent en largeur. D'abord dans le rectangle de centre `centre`
+/// et de demi-côtés `demi` ; si la place y manque, ensuite sans limite (le
+/// glisser de la cellule fait voir le reste).
+fn ecarter(p: &mut [[f32; 2]], tailles: &[[f32; 2]], centre: [f32; 2], demi: [f32; 2], jeu: f32) {
+    let n = p.len();
+    for borne in [true, false] {
+        for _ in 0..200 {
+            let mut bouge = false;
+            for i in 0..n {
+                for j in i + 1..n {
+                    let (dx, dy) = (p[j][0] - p[i][0], p[j][1] - p[i][1]);
+                    let ox = (tailles[i][0] + tailles[j][0]) / 2.0 + jeu - dx.abs();
+                    let oy = (tailles[i][1] + tailles[j][1]) / 2.0 + jeu - dy.abs();
+                    if ox <= 0.0 || oy <= 0.0 {
+                        continue;
+                    }
+                    bouge = true;
+                    // Le sens : celui qui les sépare déjà, sinon l'ordre des rangs
+                    let sens = |d: f32| if d.abs() > 1e-3 { d.signum() } else { 1.0 };
+                    if ox / demi[0].max(1.0) <= oy / demi[1].max(1.0) {
+                        let s = sens(dx) * (ox / 2.0 + 0.01);
+                        p[i][0] -= s;
+                        p[j][0] += s;
+                    } else {
+                        let s = sens(dy) * (oy / 2.0 + 0.01);
+                        p[i][1] -= s;
+                        p[j][1] += s;
+                    }
+                }
+            }
+            if borne {
+                for (q, t) in p.iter_mut().zip(tailles) {
+                    for k in 0..2 {
+                        let h = (demi[k] - t[k] / 2.0 - jeu / 2.0).max(0.0);
+                        q[k] = q[k].clamp(centre[k] - h, centre[k] + h);
+                    }
+                }
+            }
+            if !bouge {
+                return;
+            }
+        }
+    }
 }
 
 fn racine(p: &mut [usize], mut i: usize) -> usize {
@@ -379,7 +431,13 @@ impl App {
         let bas = lignes.as_ref().map_or(0.0, |l| h * (l.len().min(6) as f32 + 1.0) + 16.0 * dp);
         let zone = Rect::new(c.x, c.y + 44.0 * dp, c.w, (c.h - 44.0 * dp - bas).max(40.0 * dp));
         let (dx, dy, z) = self.vues_graphe.get(&f).copied().unwrap_or((0.0, 0.0, 1.0));
-        let pos = cadrer(&g.positions, zone, [64.0 * dp, 26.0 * dp], z);
+        // La taille de chaque pavé : la plus large de ses deux lignes
+        let tailles: Vec<[f32; 2]> = g.classes.iter().enumerate().map(|(i, cl)| {
+            let w = (cx.measure(&briques(cl.len(), false), 11.5).max(cx.measure(&format!("{}", i + 1), 14.0)) + 16.0 * dp).max(40.0 * dp);
+            [w, 38.0 * dp]
+        }).collect();
+        let mut pos = cadrer(&g.positions, zone, [64.0 * dp, 26.0 * dp], z);
+        ecarter(&mut pos, &tailles, [zone.cx(), zone.y + zone.h / 2.0], [zone.w / 2.0 * z, zone.h / 2.0 * z], 10.0 * dp);
         let ou = |i: usize| [pos[i][0] + dx, pos[i][1] + dy];
         // Les liaisons, leurs genres à côté du trait
         let liee = self.liaison_choisie.get(&vi).filter(|(c, _)| Some(*c) == choisie).map(|(_, e)| *e);
@@ -411,7 +469,7 @@ impl App {
         for (i, cl) in g.classes.iter().enumerate() {
             let p = ou(i);
             let (numero, legende) = (format!("{}", i + 1), briques(cl.len(), false));
-            let w = (cx.measure(&legende, 11.5).max(cx.measure(&numero, 14.0)) + 16.0 * dp).max(40.0 * dp);
+            let w = tailles[i][0];
             let rect = Rect::new(p[0] - w / 2.0, p[1] - 19.0 * dp, w, 38.0 * dp);
             if choisie == Some(i) {
                 cx.dl.rrect(rect.inset(-3.0 * dp), 10.0 * dp, col.accent);
