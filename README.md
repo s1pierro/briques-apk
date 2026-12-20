@@ -1,16 +1,135 @@
 # Briques
 
-Application Android en Rust, tirée de [Templapp](https://github.com/s1pierro/templapp)
-(interface tactile, panneaux, clavier, accès aux fichiers, 3D en OpenGL ES, pilotage
-depuis Debian).
+Modeleur et assembleur de briques mécaniques en 3D pour Android, écrit en Rust.
+On y dessine des briques par géométrie de construction (CSG), on les munit de
+points d'accroche (slots), puis on les assemble selon des liaisons mécaniques ;
+une fois un assemblage verrouillé, Briques en calcule le graphe cinématique et
+permet de faire jouer ses articulations.
 
-Télécharger : [briques-0.41.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.41/briques-0.41.apk)
+**Télécharger :** [briques-0.41.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.41/briques-0.41.apk)
+(Android 8 ou plus récent ; toutes les versions sur la page
+[Releases](https://github.com/s1pierro/briques-apk/releases)).
 
-- Paquet : `fr.s1pierro.briques`
-- Réglages : `/sdcard/Briques/interface.txt`
-- Pilotage : `passerelle/briques-pilote` (jeton dans `/sdcard/Briques/pilote/jeton`)
+Au premier lancement, accorder l'accès à tous les fichiers : Briques range son
+catalogue dans `/sdcard/Briques`. Le catalogue part vide ; « Nouvelle brique »,
+dans le panneau Briques, crée un premier cube à retravailler.
 
-Construire : `bash build.sh` produit `dist/briques.apk`.
+## L'espace de travail
 
-Le tutoriel `docs/tutoriel.md` et la passerelle décrivent la chaîne de construction
-en prenant Templapp pour exemple ; ils valent tels quels pour Briques.
+L'écran est pavé de **cellules**, qu'on partage et redimensionne librement.
+Chaque cellule montre un **verse** (une brique seule, ou un assemblage de
+briques) et travaille dans un **mode** ; plusieurs cellules peuvent montrer le
+même verse, dans des modes différents, côte à côte. La barre d'état de chaque
+cellule donne le mode, le verse, et les commandes Partager / Fermer.
+
+| Mode | Rôle |
+|---|---|
+| Visualisation | voir une brique ou un assemblage, éclairage au choix (doux, standard, studio) |
+| Modeleur | la brique en 3D, l'étape CSG choisie à sa place, le reste en fantôme, axes gradués |
+| Étapes | l'arbre CSG : paramètres, transformations, structure, diagnostic |
+| Slots | les slots de la brique en 3D et les degrés de liberté de leurs liaisons |
+| Liste des slots | les slots en liste : position, orientation, répétitions |
+| Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
+| Graphe | le graphe des classes d'équivalence d'un assemblage verrouillé |
+
+Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
+(le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.
+L'agencement des cellules, leurs caméras et leurs réglages sont gardés d'une
+session à l'autre.
+
+## Modeler une brique
+
+Une brique est un arbre d'étapes CSG : primitives (cube, cylindre, cône, cube
+arrondi), opérations (union, soustraction, intersection), répétitions, chacune
+avec ses déplacements, rotations et mises à l'échelle. Le mode Étapes permet de
+tout modifier : paramètres, ajout, duplication et suppression d'étapes, renvois
+entre étapes, changement d'opération ou de racine. Le diagnostic signale les
+arêtes ouvertes, sommets confondus, faces superposées et parois sans épaisseur.
+
+Les modifications se font sur une copie de travail : *Enregistrer*,
+*Enregistrer une copie* ou *Abandonner*.
+
+## Slots et mécanique
+
+Un **slot** est un point d'accroche orienté, d'un certain **type** (tenon,
+creux, axe…). Il peut se répéter en ligne ou en grille. Une **liaison** dit
+quels couples de types peuvent s'accrocher et avec quels degrés de liberté :
+ceux de l'assemblage (crans pour régler une pièce posée) et ceux de la
+simulation (l'articulation elle-même : rotation, translation, ou aucun pour
+une liaison rigide). Tout cela s'édite dans le panneau Méca.
+
+## Assembler
+
+- **Poser** : glisser une brique d'une cellule Assembleur à une autre ; elle
+  s'accroche par le slot touché sur le slot visé, selon une liaison de la méca.
+- **Régler** : toucher une brique posée la sélectionne ; ses jonctions
+  apparaissent, et les degrés de liberté d'assemblage de la jonction choisie se
+  règlent par des cadrans en 3D et des réglettes.
+- **Retourner** une brique sur une jonction à deux sens, ou la **retirer**.
+- **Enregistrer** l'assemblage comme construction (sur elle-même ou comme
+  nouvelle construction), la renommer, la rouvrir depuis le panneau
+  Constructions.
+- **Verrouiller** une cellule (cadenas de sa barre d'état) : l'assemblage est
+  figé, et le glisser-déposer copie alors tout le bloc dans une autre cellule.
+
+## Le graphe des classes d'équivalence
+
+Au verrouillage, Briques regroupe les briques reliées par des liaisons rigides
+en **classes d'équivalence** ; les liaisons mobiles deviennent les arêtes d'un
+graphe, dessiné par le mode Graphe avec la **mobilité** de l'assemblage
+(formule de Grübler généralisée). Les jonctions coaxiales d'une même liaison
+sont regroupées.
+
+Dans la cellule verrouillée, toucher une brique choisit sa classe ; ses
+liaisons apparaissent, et leurs réglettes font tourner ou glisser la classe et
+tout ce qui en dépend autour de l'articulation. Une liaison prise dans une
+boucle fermée ne bouge pas encore : un système de pose est prévu.
+
+## Les données
+
+Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
+
+    espace.txt                        cellules, verses, caméras
+    briques/<id>.brique               une brique : arbre CSG et slots
+    meca/slots/<id>.slot              un type de slot
+    meca/liaisons/<id>.liaison        une liaison et ses degrés de liberté
+    constructions/<id>.construction   un assemblage, autonome
+    brouillons/                       les assemblages en cours
+    corbeille/                        ce qui a été supprimé, récupérable
+
+Une construction embarque la copie de ses briques et de la mécanique qu'elle
+utilise : elle se suffit à elle-même. Le format est décrit dans
+[docs/format-interne.md](docs/format-interne.md).
+
+## Construire
+
+Briques se construit **sur Android même**, dans Termux, sans ordinateur ni
+Android Studio :
+
+    bash build.sh            # produit dist/briques.apk
+    bash build.sh install    # puis ouvre l'installeur
+
+Le script vérifie les outils nécessaires (Rust, zipalign, apksigner, JDK…) et
+indique les paquets à installer. Le [tutoriel](docs/tutoriel.md) détaille toute
+la chaîne. Dépendances Rust : [fontdue](https://crates.io/crates/fontdue) pour
+le texte, [boolmesh](https://crates.io/crates/boolmesh) pour les opérations
+booléennes ; le rendu est en OpenGL ES, l'interface est faite maison.
+
+## Pilotage
+
+L'application peut être pilotée depuis Debian (proot) sur la même tablette :
+`passerelle/briques-pilote` envoie des commandes (état, capture d'écran,
+toucher, glisser, commandes propres à chaque mode). C'est ainsi qu'elle est
+testée pendant le développement. Voir [passerelle/LISEZMOI.md](passerelle/LISEZMOI.md).
+
+## Origine
+
+Briques est tirée de [Templapp](https://github.com/s1pierro/templapp), un
+modèle d'application Android en Rust. Ses notions (briques CSG, slots, méca,
+constructions) viennent de [rBang](https://github.com/s1pierro/briques),
+assembleur de briques en JavaScript ; depuis la 0.39, Briques en est
+indépendante et n'en garde que l'exemple de certains traitements.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md) — usage non commercial.
