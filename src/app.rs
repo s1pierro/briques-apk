@@ -53,7 +53,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 9] = [
@@ -139,6 +139,18 @@ const STRUCT: Id = id("structure-etape");
 const NOM_BRIQUE: Id = id("nom-brique");
 const COULEURS_BRIQUE: Id = id("pastilles-brique");
 const GESTES_CATALOGUE: Id = id("gestes-catalogue");
+const IMPORT: Id = id("import");
+
+/// Un geste de la rubrique d'import du panneau Briques.
+#[derive(Clone, Debug, PartialEq)]
+enum GesteImport {
+    /// Analyser ce fichier (le refermer s'il l'est déjà).
+    Fichier(String),
+    Echelle(f64),
+    Origine(crate::import::Origine),
+    /// Ajouter le maillage : à la copie de travail, ou dans une brique neuve.
+    Ajouter(bool),
+}
 const DEPLIER_DIAGNOSTIC: Id = id("deplier-diagnostic");
 const REPERE: Id = id("repere-orientation");
 const CHAMPS_AXES: Id = id("champs-axes");
@@ -429,6 +441,7 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
         "cylinder" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0), ("chanfrein_bas", 0.0), ("chanfrein_haut", 0.0), ("segs_chanfrein", 1.0)],
         "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
         "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.2), ("segs", 8.0)],
+        "transition" => &[("rx", 0.5), ("rz", 0.5), ("x", 1.0), ("z", 1.0), ("h_cylindre", 0.5), ("h_transition", 1.0), ("h_prisme", 0.5), ("segs", 24.0), ("segs_transition", 8.0)],
         "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0)],
         // Le chanfrein des arêtes creuses nées de l'union
         "union" => &[("chanfrein", 0.0), ("segs_chanfrein", 1.0)],
@@ -595,11 +608,25 @@ fn transformations(e: &Etape) -> String {
 
 /// Le résumé d'une étape à droite de sa ligne : les dimensions d'une primitive, le
 /// nombre et le pas d'une répétition, le genre d'une opération.
-fn resume_etape(e: &Etape) -> String {
+fn resume_etape(a: &Arbre, e: &Etape) -> String {
     let n = |k: &str, d: f64| fr(e.nombres.iter().find(|x| x.0 == k).map_or(d, |x| x.1));
     match e.genre.as_str() {
+        "maillage" => match a.maillage(&e.maillage) {
+            Some(m) => format!("{} · {} triangles", if m.source.is_empty() { "maillage" } else { &m.source }, m.triangles.len()),
+            None => format!("maillage {} absent", e.maillage),
+        },
         "cube" => format!("{} × {} × {}", n("x", 1.0), n("y", 1.0), n("z", 1.0)),
         "roundedBox" => format!("{} × {} × {} · arrondi {}", n("x", 2.0), n("y", 2.0), n("z", 2.0), n("r", 0.2)),
+        "transition" => format!(
+            "ellipse {} × {} → {} × {} · h {} + {} + {}",
+            n("rx", 0.5),
+            n("rz", 0.5),
+            n("x", 1.0),
+            n("z", 1.0),
+            n("h_cylindre", 0.5),
+            n("h_transition", 1.0),
+            n("h_prisme", 0.5)
+        ),
         "sphere" => format!("r {}", n("r", 0.5)),
         "cylinder" if n("chanfrein_bas", 0.0) != "0" || n("chanfrein_haut", 0.0) != "0" => {
             format!("r {} · h {} · chanfrein {} / {}", n("r", 0.5), n("h", 1.0), n("chanfrein_bas", 0.0), n("chanfrein_haut", 0.0))
@@ -622,10 +649,12 @@ fn genre_fr(g: &str) -> &str {
         "cylinder" => "cylindre",
         "cone" => "cône",
         "roundedBox" => "boîte arrondie",
+        "transition" => "transition",
         "union" => "union",
         "subtract" => "soustraction",
         "intersect" => "intersection",
         "repeat" => "répétition",
+        "maillage" => "maillage",
         _ => g,
     }
 }
@@ -1057,6 +1086,10 @@ pub struct App {
     detail: Option<String>,
     /// Ce que le stockage a à signaler (conversion, refus, verrou…).
     bilan_import: Option<String>,
+    /// Les fichiers OBJ de `Briques/import`, relus avec le catalogue.
+    import_fichiers: Vec<String>,
+    /// Le dernier fichier analysé, avec l'échelle et l'origine choisies.
+    import_analyse: Option<crate::import::Analyse>,
     /// Les lignes `source` du stockage ont été effacées (une fois par lancement).
     sources_oubliees: bool,
     /// Le numéro de la prochaine copie de travail du modeleur.
@@ -1130,6 +1163,9 @@ pub struct App {
     /// Les en-têtes des fichiers en cache déjà lus, par (id, niveau, empreinte) ;
     /// oubliés quand le calcul de fond en écrit un.
     lod_entetes: HashMap<(String, usize, String), Option<(usize, Option<diagnostic::Diagnostic>)>>,
+    /// L'empreinte de chaque brique enregistrée (sa clé de rendu) à chaque niveau :
+    /// la calculer réécrit toute la brique en texte, maillages compris.
+    empreintes: HashMap<(String, usize), String>,
     /// Les diagnostics dépliés du panneau Briques : (id de brique, niveau).
     deplies: HashSet<(String, usize)>,
     /// L'accès à tous les fichiers est accordé, et la racine du stockage partagé.
@@ -1173,6 +1209,8 @@ impl App {
             rendus: HashMap::new(),
             detail: None,
             bilan_import: None,
+            import_fichiers: Vec::new(),
+            import_analyse: None,
             sources_oubliees: false,
             prochaine_edition: 1,
             saisie: None,
@@ -1209,6 +1247,7 @@ impl App {
             lod_tache: None,
             lod_vus: HashSet::new(),
             lod_entetes: HashMap::new(),
+            empreintes: HashMap::new(),
             deplies: HashSet::new(),
             acces: false,
             racine: None,
@@ -1270,7 +1309,10 @@ impl App {
     /// Relit le stockage de Briques : briques, méca, constructions. Les rendus restent :
     /// leur clé porte la date de la brique.
     pub fn relire(&mut self) {
+        // Des fichiers changés à la main gardent leur date : les empreintes se refont
+        self.empreintes.clear();
         if let Some(d) = &self.dossier {
+            self.import_fichiers = crate::import::fichiers(d);
             let st = Stock::new(d);
             // Une fois : les lignes `source` des fichiers d'avant la 0.39 s'effacent
             if !self.sources_oubliees {
@@ -1550,14 +1592,20 @@ impl App {
     /// Crée une brique (un cube 1 × 1 × 1), l'enregistre, et l'ouvre dans la
     /// cellule active, passée en mode Étapes si elle était en Visualisation.
     fn nouvelle_brique(&mut self) -> Result<String, String> {
-        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
-        let ms = maintenant_ms();
         let mut graine = self.graine;
         let a = structure::depart(&mut graine);
         self.graine = graine;
+        self.creer_brique("Nouvelle brique", a)
+    }
+
+    /// Crée une brique de cet arbre, l'enregistre, et l'ouvre dans la cellule
+    /// active (voir `nouvelle_brique`).
+    fn creer_brique(&mut self, nom: &str, a: Arbre) -> Result<String, String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let ms = maintenant_ms();
         let br = Brique {
             id: format!("br-{}", base36(ms)),
-            nom: "Nouvelle brique".into(),
+            nom: nom.into(),
             famille: String::new(),
             sous_famille: String::new(),
             couleur: [0xB4, 0xB4, 0xB4, 255],
@@ -1578,6 +1626,93 @@ impl App {
             self.surface.changer_mode(f, MODE_ETAPES);
         }
         Ok(format!("Créée : {} ({}), {}", br.nom, br.id, chemin.display()))
+    }
+
+    /// Analyse un fichier OBJ de `Briques/import` avec cette échelle et cette
+    /// origine ; l'analyse reste pour l'ajout.
+    fn analyser_import(&mut self, fichier: &str, echelle: f64, origine: crate::import::Origine) -> Result<String, String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let a = crate::import::analyser(&dossier, fichier, echelle, origine);
+        let msg = match &a.refus {
+            Some(r) => format!("{fichier} refusé : {r}"),
+            None => format!("{fichier} (× {}, origine {}) : {}", fr(echelle), origine.nom(), a.lignes.join(" ; ")),
+        };
+        self.import_analyse = Some(a);
+        Ok(msg)
+    }
+
+    /// La rubrique d'import du panneau Briques : les fichiers OBJ de
+    /// `Briques/import`, le rapport du fichier choisi, son échelle, son origine et
+    /// l'ajout.
+    fn panneau_import(&self, cx: &mut Cx, b: &mut Body) -> Option<GesteImport> {
+        use crate::import::{Origine, ECHELLES};
+        let mut g = None;
+        let choix = |t: String, oui: bool| if oui { format!("[{t}]") } else { t };
+        cx.section(b, "IMPORTER UN MAILLAGE");
+        let a = self.import_analyse.as_ref();
+        let noms: Vec<String> = self.import_fichiers.iter().map(|f| choix(f.clone(), a.is_some_and(|a| &a.fichier == f))).collect();
+        if let Some(i) = cx.liens(b, sub_id(IMPORT, 0), &noms.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            g = Some(GesteImport::Fichier(self.import_fichiers[i].clone()));
+        }
+        let Some(a) = a else {
+            cx.note(b, "Touche un fichier OBJ pour l'analyser.");
+            return g;
+        };
+        for l in &a.lignes {
+            cx.note(b, l);
+        }
+        if let Some(r) = &a.refus {
+            cx.note(b, &format!("Refusé : {r}"));
+            return g;
+        }
+        cx.note(b, "Échelle (un OBJ est souvent en millimètres) :");
+        let e: Vec<String> = ECHELLES.iter().map(|x| choix(format!("× {}", fr(*x)), *x == a.echelle)).collect();
+        if let Some(i) = cx.liens(b, sub_id(IMPORT, 1), &e.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            g = Some(GesteImport::Echelle(ECHELLES[i]));
+        }
+        cx.note(b, "Origine :");
+        let o: Vec<String> = Origine::TOUTES.iter().map(|x| choix(x.nom().into(), *x == a.origine)).collect();
+        if let Some(i) = cx.liens(b, sub_id(IMPORT, 2), &o.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            g = Some(GesteImport::Origine(Origine::TOUTES[i]));
+        }
+        if let Some(i) = cx.liens(b, sub_id(IMPORT, 3), &["Ajouter à la brique", "Nouvelle brique"]) {
+            g = Some(GesteImport::Ajouter(i == 1));
+        }
+        g
+    }
+
+    /// Exporte le niveau `n` (en cache) de la brique `id` en OBJ dans le dossier
+    /// d'import, où il s'analyse et s'ajoute comme tout fichier.
+    fn exporter_lod(&mut self, id: &str, n: usize) -> Result<String, String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let b = self.brique_par_id(id).cloned().ok_or("brique introuvable")?;
+        let f = crate::import::exporter(&dossier, &b, n)?;
+        self.import_fichiers = crate::import::fichiers(&dossier);
+        Ok(format!("Exporté : Briques/import/{f}, dans la rubrique d'import (échelle × 1, origine telle quelle pour le garder en place)."))
+    }
+
+    /// Le maillage analysé : ajouté à la copie de travail du verse de la cellule
+    /// active (uni à sa racine), ou dans une brique neuve.
+    fn importer_maillage(&mut self, nouvelle: bool) -> Result<String, String> {
+        let a = self.import_analyse.clone().ok_or("aucun fichier analysé")?;
+        let Some(mut m) = a.maillage.clone() else {
+            return Err(format!("{} est refusé : {}", a.fichier, a.refus.unwrap_or_default()));
+        };
+        m.id = format!("ma-{}", base36(maintenant_ms()));
+        let (nom, n) = (a.nom(), m.triangles.len());
+        if nouvelle {
+            let mut graine = self.graine;
+            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new() };
+            structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
+            self.graine = graine;
+            return self.creer_brique(&nom, arbre);
+        }
+        let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+        if self.verses.get(vi).and_then(|v| v.edition.as_ref()).is_none() {
+            return Err("la cellule active n'a pas de copie de travail : ouvre une brique en mode Étapes ou Modeleur, ou choisis « Nouvelle brique »".into());
+        }
+        self.structurer(vi, |arbre, s| structure::ajouter_maillage(arbre, m, &nom, s).map(Some))?;
+        Ok(format!("Maillage « {nom} » ({n} triangles) ajouté à la copie de travail, uni à la racine."))
     }
 
     /// Met une brique à la corbeille ; les verses qui la montraient se vident.
@@ -1996,7 +2131,7 @@ impl App {
                 enfants: g.enfants,
                 role: g.role.clone(),
                 nom: if et.nom.is_empty() { et.id.clone() } else { et.nom.clone() },
-                resume: resume_etape(et),
+                resume: resume_etape(a, et),
                 defaut,
                 choisie: est,
                 details,
@@ -2905,8 +3040,8 @@ impl App {
 
     /// L'en-tête du niveau `n` de la brique en cache, s'il est à jour (lu une fois).
     fn entete_lod(&mut self, b: &Brique, n: usize) -> Option<(usize, Option<diagnostic::Diagnostic>)> {
+        let empreinte = self.empreintes.entry((cle(b), n)).or_insert_with(|| crate::lod::empreinte(b, n)).clone();
         let dossier = self.dossier.as_ref()?;
-        let empreinte = crate::lod::empreinte(b, n);
         let chemin = crate::lod::chemin(dossier, &b.id, n);
         self.lod_entetes.entry((b.id.clone(), n, empreinte.clone())).or_insert_with(|| crate::lod::entete(&chemin, &empreinte)).clone()
     }
@@ -3635,6 +3770,11 @@ impl App {
         let mut geste_meca: Option<GesteMeca> = None;
         let mut enregistrer_assemblage: Option<(usize, bool)> = None;
         let mut nouvelle: Option<Saisie> = None;
+        let mut geste_import: Option<GesteImport> = None;
+        // Le choix d'une brique attend que le catalogue soit remis en place : la
+        // mettre dans le verse demande sa définition
+        let mut choix_brique: Option<Option<String>> = None;
+        let mut exporter_lod: Option<(String, usize)> = None;
         match p {
             Panneau::Briques => {
                 if self.bilan_import.is_some() || !c.refus.is_empty() {
@@ -3651,11 +3791,14 @@ impl App {
                 if let Some(x) = &self.avis_catalogue {
                     cx.note(&mut b, x);
                 }
+                if !self.import_fichiers.is_empty() {
+                    geste_import = self.panneau_import(cx, &mut b);
+                }
                 for (i, br) in c.briques().iter().enumerate() {
                     let choisie = self.brique_choisie() == Some(&br.id);
                     let info = format!("{} slots", br.slots.iter().map(|s| s.compte()).sum::<usize>());
                     if cx.row_info(&mut b, sub_id(LIGNES, i), &br.nom, Some(br.couleur), &info, choisie) {
-                        self.choisir(if choisie { None } else { Some(br.id.clone()) });
+                        choix_brique = Some(if choisie { None } else { Some(br.id.clone()) });
                     }
                     if !choisie {
                         continue;
@@ -3735,6 +3878,16 @@ impl App {
                                 if !self.deplies.remove(&k) {
                                     self.deplies.insert(k);
                                 }
+                            }
+                        }
+                        // Les niveaux en cache, diagnostiqués sans anomalie, s'exportent en
+                        // OBJ, vers la rubrique d'import
+                        let prets: Vec<usize> = (0..csg::NIVEAUX).filter(|n| matches!(self.entete_lod(br, *n), Some((_, Some(d))) if d.anomalies() == 0)).collect();
+                        if !prets.is_empty() {
+                            cx.note(&mut b, "Exporter en OBJ (vers Briques/import) :");
+                            let l: Vec<String> = prets.iter().map(|n| format!("niveau {n}")).collect();
+                            if let Some(j) = cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 2), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                                exporter_lod = Some((br.id.clone(), prets[j]));
                             }
                         }
                     }
@@ -3833,6 +3986,12 @@ impl App {
         }
         cx.body_end(b, &mut self.scrolls);
         self.catalogue = Some(c);
+        if let Some(b) = choix_brique {
+            self.choisir(b);
+        }
+        if let Some((id, n)) = exporter_lod {
+            self.avis_catalogue = Some(self.exporter_lod(&id, n).unwrap_or_else(|e| format!("Export : {e}")));
+        }
         if creer {
             self.avis_catalogue = Some(self.nouvelle_brique().unwrap_or_else(|e| e));
         }
@@ -3866,6 +4025,28 @@ impl App {
             // Relire à la demande : les fichiers ont pu être modifiés à la main
             self.rendus.clear();
             self.relire();
+        }
+        if let Some(g) = geste_import {
+            let a = self.import_analyse.as_ref();
+            let (echelle, origine) = a.map_or((1.0, crate::import::Origine::TelleQuelle), |a| (a.echelle, a.origine));
+            let fichier = a.map(|a| a.fichier.clone()).unwrap_or_default();
+            let analyse = !matches!(g, GesteImport::Ajouter(_));
+            let r = match g {
+                GesteImport::Fichier(f) if f == fichier => {
+                    self.import_analyse = None;
+                    Ok(String::new())
+                }
+                GesteImport::Fichier(f) => self.analyser_import(&f, echelle, origine),
+                GesteImport::Echelle(e) => self.analyser_import(&fichier, e, origine),
+                GesteImport::Origine(o) => self.analyser_import(&fichier, echelle, o),
+                GesteImport::Ajouter(nouvelle) => self.importer_maillage(nouvelle),
+            };
+            self.avis_catalogue = match r {
+                // Le rapport d'une analyse est dans la rubrique
+                Ok(_) if analyse => None,
+                Ok(m) => Some(m),
+                Err(e) => Some(format!("Import : {e}")),
+            };
         }
         if let Some(i) = importer {
             if let Err(e) = self.ouvrir(i) {
@@ -4126,7 +4307,7 @@ impl App {
                     let choisie = if e.choisie.as_ref() == Some(&et.id) { " *" } else { "" };
                     let place = if g.hors { "hors de l'arbre".to_string() } else { format!("niveau {}", g.niveau) };
                     let role = if g.role.is_empty() { String::new() } else { format!("{} ", g.role) };
-                    r += &format!("{} {role}{} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, resume_etape(et));
+                    r += &format!("{} {role}{} {}{choisie} ({}, {place}) : {d}\n", n + 1, et.id, et.nom, resume_etape(a, et));
                     if let Some((lo, hi)) = info.and_then(|x| x.boite) {
                         r += &format!("    boîte {}\n", texte_boite(lo, hi));
                     }
@@ -4191,17 +4372,18 @@ impl App {
                 };
                 let g = match m[0].as_str() {
                     "combiner" => {
-                        let o = op(m.get(1).ok_or("combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|n]")?)?;
+                        let o = op(m.get(1).ok_or("combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n]")?)?;
                         if o == "repeat" {
                             Geste::Repeter
                         } else {
-                            let x = m.get(2).ok_or("l'autre opérande : cube, cylindre, cone, sphere, boite ou un numéro d'étape")?;
+                            let x = m.get(2).ok_or("l'autre opérande : cube, cylindre, cone, sphere, boite, transition ou un numéro d'étape")?;
                             let autre = match x.as_str() {
                                 "cube" => Autre::Primitive("cube".into()),
                                 "cylindre" => Autre::Primitive("cylinder".into()),
                                 "cone" => Autre::Primitive("cone".into()),
                                 "sphere" => Autre::Primitive("sphere".into()),
                                 "boite" => Autre::Primitive("roundedBox".into()),
+                                "transition" => Autre::Primitive("transition".into()),
                                 n => Autre::Etape(numero(n)?),
                             };
                             Geste::Combiner(o, autre)
@@ -4223,6 +4405,36 @@ impl App {
                 Ok(format!("{} étapes ({hors} hors de l'arbre), racine {}, étape choisie {choisie}, révision {}", a.etapes.len(), a.racine, e.revision))
             })(),
             "nouvelle-brique" => self.nouvelle_brique(),
+            "exporter" => (|| {
+                let aide = "exporter <brique> <niveau>";
+                let n: usize = m.last().and_then(|x| x.parse().ok()).filter(|n| *n < csg::NIVEAUX).ok_or(aide)?;
+                let quoi = m[1..m.len() - 1].join(" ");
+                let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
+                let id = c.briques().iter().find(|b| b.nom.eq_ignore_ascii_case(&quoi) || b.id == quoi).map(|b| b.id.clone()).ok_or(format!("brique introuvable : {quoi}"))?;
+                self.exporter_lod(&id, n)
+            })(),
+            "importer" => (|| {
+                let aide = "importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle]";
+                match m.get(1).map(|x| x.as_str()) {
+                    None => {
+                        self.relire();
+                        Ok(format!("{} fichier(s) dans import : {}", self.import_fichiers.len(), self.import_fichiers.join(", ")))
+                    }
+                    Some("ajouter") => self.importer_maillage(false),
+                    Some("nouvelle") => self.importer_maillage(true),
+                    Some(f) => {
+                        let e = match m.get(2) {
+                            Some(x) => x.replace(',', ".").parse::<f64>().ok().filter(|x| *x > 0.0).ok_or(aide)?,
+                            None => 1.0,
+                        };
+                        let o = match m.get(3) {
+                            Some(x) => crate::import::Origine::lire(x).ok_or(aide)?,
+                            None => crate::import::Origine::TelleQuelle,
+                        };
+                        self.analyser_import(f, e, o)
+                    }
+                }
+            })(),
             "axes" => (|| {
                 match m.get(1).map(|x| x.as_str()) {
                     Some("oui") | Some("non") => {

@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.53.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.53/briques-0.53.apk)
+**Télécharger :** [briques-0.55.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.55.1/briques-0.55.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -48,7 +48,8 @@ session à l'autre.
 ## Modeler une brique
 
 Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
-chanfreinés ou arrondis, cône, cube arrondi), opérations (union, soustraction, intersection), répétitions, chacune
+chanfreinés ou arrondis, cône, cube arrondi, transition d'une ellipse à un
+rectangle, maillage importé), opérations (union, soustraction, intersection), répétitions, chacune
 avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
 les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
 droit, ou congé arrondi avec plusieurs segments, posé sur les faces (même
@@ -137,6 +138,20 @@ boucle fermée ne bouge pas encore : un système de pose est prévu.
 
 ![Trois cellules : un assemblage verrouillé, une classe tournée de 45° sur son pivot, et le graphe de ses classes](docs/captures/graphe.png)
 
+**Transition.** Une ellipse (`rx`, `rz`) devient un rectangle (`x` × `z`) le
+long de Y : une longueur d'ellipse pure, la transition (sections mêlées selon
+une courbe en S, sans pli aux jonctions), une longueur de rectangle pur. Pour un
+conduit, comme le transfert d'échappement d'un cylindre.
+
+**Maillages importés.** Un fichier OBJ déposé dans `Briques/import` apparaît
+dans le panneau Briques : il est lu, ses sommets soudés, puis diagnostiqué ; un
+maillage ouvert, non-variété, à faces doublées ou mal orienté est refusé. Mis à
+l'échelle (un OBJ est souvent en millimètres) et placé (origine telle quelle,
+centre, base), il s'ajoute à la copie de travail, uni à sa racine, ou devient
+une brique neuve. Il est gardé dans le fichier de la brique, qui reste autonome.
+Un niveau de détail en cache, sans anomalie, s'exporte en OBJ vers ce dossier :
+une brique devient ainsi une primitive figée, plus légère, d'une autre.
+
 ## Les données
 
 Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
@@ -147,6 +162,7 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
     meca/liaisons/<id>.liaison        une liaison et ses degrés de liberté
     constructions/<id>.construction   un assemblage, autonome
     brouillons/                       les constructions en cours de modification
+    import/                           les fichiers OBJ à importer, les niveaux exportés
     corbeille/                        ce qui a été supprimé, récupérable
 
 Une construction embarque la copie de ses briques et de la mécanique qu'elle

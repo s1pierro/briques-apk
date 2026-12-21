@@ -252,18 +252,38 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
         if !e.visible {
             s.mettre("visible", oui_non(e.visible));
         }
+        if !e.maillage.is_empty() {
+            s.mettre("maillage", &e.maillage);
+        }
         out.push(s);
+    }
+    // Les maillages que des étapes montrent, dans l'esprit d'un OBJ (indices
+    // comptés depuis 1)
+    if let Some(a) = &b.csg {
+        for m in a.maillages.iter().filter(|m| a.etapes.iter().any(|e| e.maillage == m.id)) {
+            let mut s = chemin("maillage", &m.id);
+            // Pas `source` : ce mot désignait l'origine rBang, effacée au lancement
+            s.mettre("fichier", &m.source);
+            for p in &m.sommets {
+                s.mettre("v", vecteur64(p));
+            }
+            for t in &m.triangles {
+                s.mettre("f", format!("{} {} {}", t[0] + 1, t[1] + 1, t[2] + 1));
+            }
+            out.push(s);
+        }
     }
 }
 
 /// Les clés d'une étape qui ne sont pas des paramètres.
-const CLES_ETAPE: [&str; 6] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible"];
+const CLES_ETAPE: [&str; 7] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible", "maillage"];
 
 /// Relit une brique : `tete` porte ses clés, ses slots et étapes sont les sections
 /// qui suivent `debut`.
 fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -> Brique {
     let mut slots = Vec::new();
     let mut etapes = Vec::new();
+    let mut maillages = Vec::new();
     for s in sections.iter().filter(|s| s.sous(debut, 2)) {
         let id = s.chemin[debut.len() + 1].clone();
         match s.chemin[debut.len()].as_str() {
@@ -301,7 +321,24 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     rotation: lire_vecteur64(s.get("tourner"), [0.0; 3]),
                     echelle: lire_vecteur64(s.get("echelle"), [1.0; 3]),
                     visible: s.get("visible") != Some("non"),
+                    maillage: s.texte("maillage"),
                 });
+            }
+            "maillage" => {
+                let sommets: Vec<[f64; 3]> = s.toutes("v").map(|v| lire_vecteur64(Some(v), [0.0; 3])).collect();
+                let n = sommets.len() as u32;
+                let triangles = s
+                    .toutes("f")
+                    .filter_map(|f| {
+                        let i: Vec<u32> = f.split_whitespace().filter_map(|x| x.parse::<u32>().ok()).collect();
+                        match i[..] {
+                            [a, b, c] if (1..=n).contains(&a) && (1..=n).contains(&b) && (1..=n).contains(&c) => Some([a - 1, b - 1, c - 1]),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                let source = s.get("fichier").or(s.get("source")).unwrap_or("").to_string();
+                maillages.push(std::sync::Arc::new(crate::modele::Maillage { id, source, sommets, triangles }));
             }
             _ => {}
         }
@@ -314,7 +351,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,
-        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes }),
+        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
     }
@@ -590,16 +627,33 @@ impl Stock {
     /// 0.39 : tout ce que le stockage contient est à Briques. Rend le nombre de
     /// fichiers réécrits.
     pub fn oublier_sources(&self) -> usize {
+        // Une seule fois : la marque dit que c'est fait
+        let marque = self.racine.join(".sources-oubliees");
+        if marque.exists() {
+            return 0;
+        }
         let mut n = 0;
         let corbeille = self.racine.join("corbeille");
         for d in [self.dossier_briques(), self.dossier_slots(), self.dossier_liaisons(), self.dossier_constructions(), self.dossier_brouillons(), corbeille] {
             let Ok(entrees) = std::fs::read_dir(&d) else { continue };
             for p in entrees.filter_map(|e| e.ok()).map(|e| e.path()) {
                 let Ok(t) = std::fs::read_to_string(&p) else { continue };
-                if !t.lines().any(|l| l.starts_with("source = ") || l == "source =") {
+                // Les sections d'un maillage gardent leur `source` (son fichier OBJ,
+                // en 0.54 et 0.55)
+                let mut maillage = false;
+                let garder: Vec<bool> = t
+                    .lines()
+                    .map(|l| {
+                        if l.starts_with('[') {
+                            maillage = l.contains("maillage");
+                        }
+                        maillage || !(l.starts_with("source = ") || l == "source =")
+                    })
+                    .collect();
+                if garder.iter().all(|g| *g) {
                     continue;
                 }
-                let mut sans: String = t.lines().filter(|l| !(l.starts_with("source = ") || *l == "source =")).map(|l| format!("{l}\n")).collect();
+                let mut sans: String = t.lines().zip(&garder).filter(|(_, g)| **g).map(|(l, _)| format!("{l}\n")).collect();
                 if !t.ends_with('\n') {
                     sans.pop();
                 }
@@ -608,6 +662,7 @@ impl Stock {
                 }
             }
         }
+        let _ = std::fs::write(&marque, "Les lignes source d'avant la 0.39 sont effacées.\n");
         n
     }
 

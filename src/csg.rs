@@ -93,6 +93,89 @@ fn orienter(mut f: Solide) -> Solide {
     f
 }
 
+/// La transition d'une ellipse (rayons `rx`, `rz`) à un rectangle (`x` × `z`) le
+/// long de Y, centrée : `hc` d'ellipse pure en bas, `ht` de transition (`sections`
+/// sections, le mélange suivant 3t² − 2t³ : parois parallèles à l'axe aux deux
+/// jonctions, sans pli), `hp` de rectangle pur en haut. Chaque point de l'ellipse
+/// va au point du rectangle dans la même direction ; les coins du rectangle sont
+/// des sommets.
+#[allow(clippy::too_many_arguments)]
+pub fn transition(rx: f64, rz: f64, x: f64, z: f64, hc: f64, ht: f64, hp: f64, cotes: usize, sections: usize) -> Solide {
+    let (a, b) = (x / 2.0, z / 2.0);
+    // Les directions : `cotes` régulières, plus les quatre coins
+    let n = cotes.max(4);
+    let mut angles: Vec<f64> = (0..n).map(|i| (i as f64 / n as f64) * std::f64::consts::TAU).collect();
+    let c = b.atan2(a);
+    for k in [c, std::f64::consts::PI - c, std::f64::consts::PI + c, std::f64::consts::TAU - c] {
+        angles.retain(|t| (t - k).abs() > 1e-9);
+        angles.push(k);
+    }
+    angles.sort_by(|p, q| p.total_cmp(q));
+    let dirs: Vec<(f64, f64, f64, f64)> = angles
+        .iter()
+        .map(|t| {
+            let (co, si) = (t.cos(), t.sin());
+            let ellipse = 1.0 / ((co / rx).powi(2) + (si / rz).powi(2)).sqrt();
+            let rect = (if co.abs() > 1e-12 { a / co.abs() } else { f64::INFINITY }).min(if si.abs() > 1e-12 { b / si.abs() } else { f64::INFINITY });
+            (co, si, ellipse, rect)
+        })
+        .collect();
+    // Les anneaux : (y, mélange)
+    let total = hc + ht + hp;
+    let y0 = -total / 2.0;
+    let mut anneaux: Vec<(f64, f64)> = vec![(y0, 0.0)];
+    if hc > 0.0 {
+        anneaux.push((y0 + hc, 0.0));
+    }
+    let k = sections.max(1);
+    for i in 1..=k {
+        let t = i as f64 / k as f64;
+        anneaux.push((y0 + hc + ht * t, t * t * (3.0 - 2.0 * t)));
+    }
+    if hp > 0.0 {
+        anneaux.push((y0 + total, 1.0));
+    }
+    let m = dirs.len();
+    let mut sommets = Vec::with_capacity(anneaux.len() * m + 2);
+    for (y, s) in &anneaux {
+        for (co, si, e, r) in &dirs {
+            let rho = (1.0 - s) * e + s * r;
+            sommets.push([rho * co, *y, rho * si]);
+        }
+    }
+    let p = |anneau: usize, i: usize| (anneau * m + i % m) as u32;
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for j in 0..anneaux.len() - 1 {
+        let plan = anneaux[j].1 == anneaux[j + 1].1;
+        for i in 0..m {
+            let (a0, a1, b0, b1) = (p(j, i), p(j, i + 1), p(j + 1, i), p(j + 1, i + 1));
+            if plan {
+                faces.push(vec![a0, b0, b1, a1]);
+            } else {
+                faces.push(vec![a0, b0, b1]);
+                faces.push(vec![a0, b1, a1]);
+            }
+        }
+    }
+    // Les fonds, en éventail depuis leur centre (le rectangle a des sommets alignés)
+    let bas = sommets.len() as u32;
+    sommets.push([0.0, y0, 0.0]);
+    let haut = sommets.len() as u32;
+    sommets.push([0.0, y0 + total, 0.0]);
+    let der = anneaux.len() - 1;
+    for i in 0..m {
+        faces.push(vec![bas, p(0, i), p(0, i + 1)]);
+        faces.push(vec![haut, p(der, i + 1), p(der, i)]);
+    }
+    let mut f = Solide { sommets, faces };
+    if f.volume() < 0.0 {
+        for x in &mut f.faces {
+            x.reverse();
+        }
+    }
+    f
+}
+
 /// Un pavé centré (`Manifold.cube(…, true)`).
 pub fn pave(x: f64, y: f64, z: f64) -> Solide {
     let sommets = (0..8).map(|i| [if i & 1 == 0 { -x / 2.0 } else { x / 2.0 }, if i & 2 == 0 { -y / 2.0 } else { y / 2.0 }, if i & 4 == 0 { -z / 2.0 } else { z / 2.0 }]).collect();
@@ -446,6 +529,28 @@ impl Eval<'_> {
                 self.primitive(e, f)
             }
             "cone" => self.primitive(e, cylindre(n("r", 0.5), 0.0, n("h", 1.0), cotes(24.0))),
+            "transition" => {
+                let (rx, rz, x, z) = (n("rx", 0.5), n("rz", 0.5), n("x", 1.0), n("z", 1.0));
+                let (hc, mut ht, hp) = (n("h_cylindre", 0.5).max(0.0), n("h_transition", 1.0), n("h_prisme", 0.5).max(0.0));
+                if [rx, rz, x, z].iter().any(|v| *v <= 0.0) {
+                    self.remarque(e, "rayons et côtés doivent être positifs".into());
+                    None
+                } else {
+                    if ht <= 0.0 {
+                        ht = 0.001;
+                        self.remarque(e, "transition ramenée à 0,001 : il faut une longueur pour passer de l'ellipse au rectangle".into());
+                    }
+                    let sections = fi.reduire(n("segs_transition", 8.0).round().max(1.0) as usize, 2);
+                    self.primitive(e, transition(rx, rz, x, z, hc, ht, hp, cotes(24.0), sections))
+                }
+            }
+            "maillage" => match arbre.maillage(&e.maillage) {
+                Some(m) => self.primitive(e, Solide { sommets: m.sommets.clone(), faces: m.triangles.iter().map(|t| t.to_vec()).collect() }),
+                None => {
+                    self.remarque(e, format!("maillage {} absent de la brique", e.maillage));
+                    None
+                }
+            },
             "roundedBox" => {
                 let (x, y, z) = (n("x", 2.0), n("y", 2.0), n("z", 2.0));
                 let r = n("r", 0.2).min(x / 2.0 - 0.001).min(y / 2.0 - 0.001).min(z / 2.0 - 0.001);
@@ -706,6 +811,7 @@ mod tests {
             rotation: [0.0; 3],
             echelle: [1.0; 3],
             visible: true,
+            maillage: String::new(),
         }
     }
 
@@ -726,6 +832,7 @@ mod tests {
                 etape("c", "union", &[], &[("a", "a"), ("b", "absente")]),
                 etape("d", "subtract", &[], &[("a", "c"), ("b", "b")]),
             ],
+            maillages: Vec::new(),
         };
         let (v, r) = mesure(&a);
         assert!((v - (1.0 - std::f64::consts::PI * 0.0625)).abs() < 0.01, "{v}");
@@ -737,7 +844,7 @@ mod tests {
         let mut cube = etape("a", "cube", &[("x", 1.0), ("y", 1.0), ("z", 1.0)], &[]);
         cube.translation = [10.0, 0.0, 0.0];
         cube.echelle = [-1.0, 1.0, 1.0];
-        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])] };
+        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])], maillages: Vec::new() };
         let e = evaluer(&a);
         assert!(e.remarques.is_empty(), "{:?}", e.remarques);
         let f = booleens::forme(e.volume.as_ref().unwrap());
@@ -751,7 +858,7 @@ mod tests {
         // Un pavé long en X, tourné de 90° autour de Z, devient long en Y
         let mut p = etape("a", "cube", &[("x", 4.0), ("y", 1.0), ("z", 1.0)], &[]);
         p.rotation = [0.0, 0.0, 90.0];
-        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p] });
+        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p], maillages: Vec::new() });
         let (lo, hi) = booleens::forme(e.volume.as_ref().unwrap()).boite().unwrap();
         assert!((hi[1] - lo[1] - 4.0).abs() < 1e-5 && (hi[0] - lo[0] - 1.0).abs() < 1e-5);
     }

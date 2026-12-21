@@ -6,14 +6,15 @@
 //! vers une étape plus haut : après chaque changement, [`ordonner`] remet chaque
 //! étape après celles qu'elle utilise.
 
-use crate::modele::{Arbre, Etape};
+use crate::modele::{Arbre, Etape, Maillage};
+use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 
 /// Les opérations booléennes.
 pub const BOOLEENS: [&str; 3] = ["union", "subtract", "intersect"];
 
 /// Les primitives, dans l'ordre de l'interface.
-pub const PRIMITIVES: [&str; 5] = ["cube", "cylinder", "cone", "sphere", "roundedBox"];
+pub const PRIMITIVES: [&str; 6] = ["cube", "cylinder", "cone", "sphere", "roundedBox", "transition"];
 
 /// Le nom que le Modeler de rBang donne à une étape neuve.
 pub fn libelle(genre: &str) -> &'static str {
@@ -23,10 +24,12 @@ pub fn libelle(genre: &str) -> &'static str {
         "cylinder" => "Cylindre",
         "cone" => "Cône",
         "roundedBox" => "Cube arrondi",
+        "transition" => "Transition",
         "union" => "Union",
         "subtract" => "Soustraire",
         "intersect" => "Intersection",
         "repeat" => "Répétition",
+        "maillage" => "Maillage",
         _ => "Étape",
     }
 }
@@ -39,6 +42,7 @@ fn defauts(genre: &str) -> Vec<(String, f64)> {
         "cylinder" => &[("r", 0.5), ("h", 2.0), ("segs", 24.0)],
         "cone" => &[("r", 0.8), ("h", 2.0), ("segs", 24.0)],
         "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.3), ("segs", 8.0)],
+        "transition" => &[("rx", 0.5), ("rz", 0.5), ("x", 1.0), ("z", 1.0), ("h_cylindre", 0.5), ("h_transition", 1.0), ("h_prisme", 0.5), ("segs", 24.0), ("segs_transition", 8.0)],
         "repeat" => &[("n", 3.0), ("dx", 2.0), ("dy", 0.0), ("dz", 0.0)],
         _ => &[],
     };
@@ -47,7 +51,7 @@ fn defauts(genre: &str) -> Vec<(String, f64)> {
 
 /// L'arbre d'une brique neuve : un cube 1 × 1 × 1.
 pub fn depart(graine: &mut u64) -> Arbre {
-    let mut a = Arbre { racine: String::new(), etapes: Vec::new() };
+    let mut a = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new() };
     let id = nouvel_id(&a, graine);
     let mut c = neuve(id.clone(), "cube");
     c.nombres = vec![("x".into(), 1.0), ("y".into(), 1.0), ("z".into(), 1.0)];
@@ -88,7 +92,33 @@ fn neuve(id: String, genre: &str) -> Etape {
         rotation: [0.0; 3],
         echelle: [1.0; 3],
         visible: true,
+        maillage: String::new(),
     }
+}
+
+/// Ajoute à l'arbre un maillage importé et l'étape qui le montre, unie à la
+/// racine (qu'elle devient si l'arbre est vide). Rend l'id de l'étape.
+pub fn ajouter_maillage(a: &mut Arbre, m: Maillage, nom: &str, graine: &mut u64) -> Result<String, String> {
+    if a.maillage(&m.id).is_some() {
+        return Err(format!("maillage {} déjà dans la brique", m.id));
+    }
+    let eid = nouvel_id(a, graine);
+    let mut e = neuve(eid.clone(), "maillage");
+    e.nom = nom.into();
+    e.maillage = m.id.clone();
+    a.maillages.push(Arc::new(m));
+    a.etapes.push(e);
+    if a.etape(&a.racine).is_none() {
+        a.racine = eid.clone();
+    } else {
+        let uid = nouvel_id(a, graine);
+        let mut u = neuve(uid.clone(), "union");
+        u.renvois.push(("a".into(), a.racine.clone()));
+        u.renvois.push(("b".into(), eid.clone()));
+        a.etapes.push(u);
+        a.racine = uid;
+    }
+    Ok(eid)
 }
 
 fn position(a: &Arbre, id: &str) -> Result<usize, String> {

@@ -83,6 +83,26 @@ Les paramètres d'une étape sont ses clés libres : un nombre est un paramètre
 tourner (degrés), mettre à l'échelle. Une brique sans `racine` n'a pas de
 géométrie : elle est importée (ses slots servent) mais pas dessinée.
 
+Une étape `genre = maillage` montre un maillage importé, gardé dans la brique
+et désigné par `maillage = <id>` ; seuls les maillages qu'une étape montre sont
+écrits. Indices de faces comptés depuis 1, comme dans un OBJ ; le maillage est
+fermé et orienté vers l'extérieur (vérifié à l'import) :
+
+    [etape step-vd3qs5n]
+    genre = maillage
+    nom = essai-prisme
+    maillage = ma-mxwekbsp
+
+    [maillage ma-mxwekbsp]
+    fichier = essai-prisme.obj
+    v = 0.8 0 0
+    …
+    f = 1 2 3
+    …
+
+Une étape `genre = transition` : `rx`, `rz`, `x`, `z`, `h_cylindre`,
+`h_transition`, `h_prisme`, `segs`, `segs_transition`.
+
 Non repris de rBang : les maillages OBJ (geoLow/Medium/High) et segConfig,
 Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.
 

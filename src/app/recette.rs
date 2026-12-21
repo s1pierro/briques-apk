@@ -393,7 +393,7 @@ fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
     match l {
         Ligne::Primitive { etape, .. } => {
             let e = &a.etapes[*etape];
-            (nom(e), resume_etape(e))
+            (nom(e), resume_etape(a, e))
         }
         Ligne::Chose { chose, .. } => {
             let e = &a.etapes[choses[*chose].etape];
@@ -404,7 +404,7 @@ fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
             let v = (0..3).map(|k| format!("{} {}{deg}", ["x", "y", "z"][k], fr(valeurs[k]))).collect::<Vec<_>>().join(" · ");
             (["transl.", "rot.", "éch."][*genre].to_string(), v)
         }
-        Ligne::Repetition { etape } => ("répéter".to_string(), resume_etape(&a.etapes[*etape])),
+        Ligne::Repetition { etape } => ("répéter".to_string(), resume_etape(a, &a.etapes[*etape])),
     }
 }
 

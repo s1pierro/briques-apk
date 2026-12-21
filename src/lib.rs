@@ -28,6 +28,7 @@ pub mod csg;
 pub mod diagnostic;
 pub mod draw;
 pub mod gles;
+pub mod import;
 pub mod glyphes;
 pub mod lod;
 pub mod math;

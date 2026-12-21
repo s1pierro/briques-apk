@@ -7,6 +7,7 @@
 
 use crate::draw::Color;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Une étape d'un arbre CSG : une primitive, une opération booléenne ou une répétition.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,10 +29,24 @@ pub struct Etape {
     pub rotation: [f64; 3],
     pub echelle: [f64; 3],
     pub visible: bool,
+    /// Pour une étape `maillage` : l'id du maillage de l'arbre qu'elle montre.
+    pub maillage: String,
 }
 
-/// Les genres d'étape que rBang sait évaluer (`csg-utils.js`).
-pub const GENRES: [&str; 9] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "union", "subtract", "intersect", "repeat"];
+/// Les genres d'étape : ceux de rBang (`csg-utils.js`), et `maillage`, un maillage
+/// importé (fichier OBJ) gardé dans la brique.
+pub const GENRES: [&str; 11] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "transition", "union", "subtract", "intersect", "repeat", "maillage"];
+
+/// Un maillage importé, fermé et bien orienté (vérifié à l'import, `import`) :
+/// une primitive figée, la même à tous les niveaux de détail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Maillage {
+    pub id: String,
+    /// Le nom du fichier d'où il vient.
+    pub source: String,
+    pub sommets: Vec<[f64; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+}
 
 impl Etape {
     pub fn nombre(&self, cle: &str) -> Option<f64> {
@@ -44,11 +59,17 @@ impl Etape {
 pub struct Arbre {
     pub racine: String,
     pub etapes: Vec<Etape>,
+    /// Les maillages importés que des étapes `maillage` montrent.
+    pub maillages: Vec<Arc<Maillage>>,
 }
 
 impl Arbre {
     pub fn etape(&self, id: &str) -> Option<&Etape> {
         self.etapes.iter().find(|e| e.id == id)
+    }
+
+    pub fn maillage(&self, id: &str) -> Option<&Maillage> {
+        self.maillages.iter().find(|m| m.id == id).map(|m| m.as_ref())
     }
 
     /// Les défauts de l'arbre : racine absente, renvoi vers une étape absente, genre
@@ -66,6 +87,9 @@ impl Arbre {
                 if self.etape(v).is_none() {
                     d.push(format!("{} : {k} renvoie à {v}, absente", e.nom));
                 }
+            }
+            if e.genre == "maillage" && self.maillage(&e.maillage).is_none() {
+                d.push(format!("{} : maillage {} absent", e.nom, e.maillage));
             }
         }
         d
