@@ -95,6 +95,8 @@ impl Theme {
 pub enum Icon {
     List,
     Sliders,
+    /// Le panneau Aspects (dev-rust/icons/tabler--palette.svg).
+    Palette,
     Help,
     Close,
     /// Trois points : le menu d'une fenêtre.
@@ -416,6 +418,7 @@ impl Cx<'_> {
             Icon::Slots => self.trace_svg(ICONOIR_BOITE_POINT, r, t, color),
             Icon::ListeSlots => self.trace_svg(S1P_LISTE_SLOTS, r, t, color),
             Icon::Brique => self.trace_svg(S1P_BRIQUE, r, t, color),
+            Icon::Palette => self.trace_svg(TABLER_PALETTE, r, t, color),
             Icon::Meca => self.trace_svg(S1P_MECA, r, t, color),
             Icon::Constructions => self.trace_svg(S1P_CONSTRUCTIONS, r, t, color),
             Icon::Assembleur => self.trace_svg(S1P_ASSEMBLEUR, r, t, color),
@@ -1093,6 +1096,8 @@ const S1P_REPETER: &str = "M3 9.5H8V14.5H3Z M9.5 9.5H14.5V14.5H9.5Z M16 9.5H21V1
 const S1P_RETOURNER: &str = "M12 3.5L18 9.5H6Z M12 20.5L6 14.5H18Z M3 12H5 M8 12H10 M14 12H16 M19 12H21";
 // Les commandes relatives de tdesign (h, v, l, m) rendues absolues.
 const TDESIGN_DOSSIER_IMPORT: &str = "M13 20L22 20L22 6L11 6L9 3.5L2 3.5L2 11.75 M6.042 21.502L9.502 18.002L6.042 14.502 M8.3 18.002L0.998 18.002";
+/// dev-rust/icons/tabler--palette.svg, ses arcs changés en segments.
+const TABLER_PALETTE: &str = "M12 21 L10.244 20.827 L8.556 20.315 L7 19.483 L5.636 18.364 L4.517 17 L3.685 15.444 L3.173 13.756 L3 12 L3.173 10.244 L3.685 8.556 L4.517 7 L5.636 5.636 L7 4.517 L8.556 3.685 L10.244 3.173 L12 3 C16.97 3 21 6.582 21 11 C21 12.06 20.526 13.078 19.682 13.828 C18.838 14.578 17.693 15 16.5 15 L14 15 L13.141 15.178 L12.442 15.707 L12.035 16.484 L12.001 17.361 L12.344 18.168 L13 18.75 L13.349 19.287 L13.4 19.925 L13.14 20.51 L12.632 20.9 L12 21 M9.5 10.5 L9.207 11.207 L8.5 11.5 L7.793 11.207 L7.5 10.5 L7.793 9.793 L8.5 9.5 L9.207 9.793 L9.5 10.5 M13.5 7.5 L13.207 8.207 L12.5 8.5 L11.793 8.207 L11.5 7.5 L11.793 6.793 L12.5 6.5 L13.207 6.793 L13.5 7.5 M17.5 10.5 L17.207 11.207 L16.5 11.5 L15.793 11.207 L15.5 10.5 L15.793 9.793 L16.5 9.5 L17.207 9.793 L17.5 10.5";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

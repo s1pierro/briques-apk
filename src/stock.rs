@@ -2,7 +2,7 @@
 //! un fichier par objet. Ici le lecteur et l'écrivain communs, puis les quatre
 //! genres : brique, type de slot, liaison, construction.
 
-use crate::modele::{Arbre, Brique, Construction, Ddl, Etape, Instance, Liaison, Meca, Repetition, Slot, TypeSlot};
+use crate::modele::{Arbre, Aspect, Brique, Construction, Ddl, Etape, Instance, Liaison, Meca, Repetition, Slot, TypeSlot};
 use std::path::{Path, PathBuf};
 
 /// La version du format que ce lecteur comprend et que cet écrivain produit.
@@ -13,6 +13,7 @@ pub const EXT_BRIQUE: &str = "brique";
 pub const EXT_SLOT: &str = "slot";
 pub const EXT_LIAISON: &str = "liaison";
 pub const EXT_CONSTRUCTION: &str = "construction";
+pub const EXT_ASPECT: &str = "aspect";
 
 // ── Syntaxe commune ─────────────────────────────────────────────────────────
 
@@ -183,7 +184,7 @@ fn lire_optionnel(s: Option<&str>) -> Option<f32> {
     s.and_then(|x| x.parse().ok())
 }
 
-fn couleur(c: [u8; 4]) -> String {
+pub fn couleur(c: [u8; 4]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
 
@@ -207,6 +208,9 @@ fn cles_brique(b: &Brique, s: &mut Section) {
     s.mettre("modifiee", &b.modifiee);
     if !b.origine.is_empty() {
         s.mettre("origine", &b.origine);
+    }
+    if !b.aspect.is_empty() {
+        s.mettre("aspect", &b.aspect);
     }
     if let Some(a) = &b.csg {
         s.mettre("racine", &a.racine);
@@ -255,6 +259,9 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
         if !e.maillage.is_empty() {
             s.mettre("maillage", &e.maillage);
         }
+        if !e.aspect.is_empty() {
+            s.mettre("aspect", &e.aspect);
+        }
         out.push(s);
     }
     // Les maillages que des étapes montrent, dans l'esprit d'un OBJ (indices
@@ -276,7 +283,7 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
 }
 
 /// Les clés d'une étape qui ne sont pas des paramètres.
-const CLES_ETAPE: [&str; 7] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible", "maillage"];
+const CLES_ETAPE: [&str; 8] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible", "maillage", "aspect"];
 
 /// Relit une brique : `tete` porte ses clés, ses slots et étapes sont les sections
 /// qui suivent `debut`.
@@ -322,6 +329,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     echelle: lire_vecteur64(s.get("echelle"), [1.0; 3]),
                     visible: s.get("visible") != Some("non"),
                     maillage: s.texte("maillage"),
+                    aspect: s.texte("aspect"),
                 });
             }
             "maillage" => {
@@ -354,6 +362,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
+        aspect: tete.texte("aspect"),
     }
 }
 
@@ -370,6 +379,36 @@ pub fn lire_brique(texte: &str) -> Result<Brique, String> {
     d.verifier(EXT_BRIQUE)?;
     let id = d.tete().get("id").filter(|x| !x.is_empty()).ok_or("brique sans id")?;
     Ok(brique_de(id, d.tete(), &d.sections, &[]))
+}
+
+// ── Aspect ──────────────────────────────────────────────────────────────────
+
+pub fn ecrire_aspect(a: &Aspect) -> String {
+    let mut d = Document::new(EXT_ASPECT);
+    let s = &mut d.sections[0];
+    s.mettre("id", &a.id);
+    s.mettre("nom", &a.nom);
+    s.mettre("couleur", couleur(a.couleur));
+    s.mettre("brillance", format!("{}", a.brillance));
+    ecrire(&d)
+}
+
+pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
+    let d = lire(texte)?;
+    d.verifier(EXT_ASPECT)?;
+    let t = d.tete();
+    let id = t.get("id").filter(|x| !x.is_empty()).ok_or("aspect sans id")?;
+    Ok(Aspect { id: id.into(), nom: t.texte("nom"), couleur: crate::modele::couleur(&t.texte("couleur")), brillance: t.get("brillance").and_then(|x| x.parse().ok()).unwrap_or(0.3_f64).clamp(0.0, 1.0) })
+}
+
+/// Les aspects de départ, écrits quand le dossier n'existe pas encore : la fonte
+/// brute, l'usinage et la peinture d'un cylindre de moteur.
+fn aspects_de_depart() -> Vec<Aspect> {
+    vec![
+        Aspect { id: "as-brut".into(), nom: "brut de fonte".into(), couleur: [0x5e, 0x60, 0x63, 255], brillance: 0.1 },
+        Aspect { id: "as-usine".into(), nom: "usiné".into(), couleur: [0xc9, 0xcd, 0xd1, 255], brillance: 0.85 },
+        Aspect { id: "as-peint".into(), nom: "peint".into(), couleur: [0x1f, 0x3c, 0xb4, 255], brillance: 0.45 },
+    ]
 }
 
 // ── Type de slot ────────────────────────────────────────────────────────────
@@ -664,6 +703,30 @@ impl Stock {
         }
         let _ = std::fs::write(&marque, "Les lignes source d'avant la 0.39 sont effacées.\n");
         n
+    }
+
+    pub fn dossier_aspects(&self) -> PathBuf {
+        self.racine.join("aspects")
+    }
+
+    pub fn enregistrer_aspect(&self, a: &Aspect) -> Result<PathBuf, String> {
+        enregistrer(&self.dossier_aspects(), &a.id, EXT_ASPECT, &ecrire_aspect(a))
+    }
+
+    /// Met le fichier de l'aspect `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_aspect(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_aspects(), &self.racine.join("corbeille"), id, EXT_ASPECT)
+    }
+
+    /// Les aspects ; le dossier et les aspects de départ sont créés s'il manque.
+    pub fn aspects(&self) -> Lus<Aspect> {
+        let d = self.dossier_aspects();
+        if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+            for a in aspects_de_depart() {
+                let _ = enregistrer(&d, &a.id, EXT_ASPECT, &ecrire_aspect(&a));
+            }
+        }
+        lire_dossier(&d, EXT_ASPECT, lire_aspect)
     }
 
     pub fn briques(&self) -> Lus<Brique> {

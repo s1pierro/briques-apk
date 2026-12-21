@@ -98,7 +98,10 @@ out vec4 o_color;
 void main() {
   vec3 base = mix(u_color, v_tint, u_mix);
   vec3 n = normalize(v_normal);
-  vec2 e = min(v_uv, 1.0 - v_uv);
+  // La brillance d'un aspect arrive dans l'uv (x au-delà de 1,5) ; sinon -1
+  float brill = v_uv.x > 1.5 ? clamp(v_uv.x - 2.0, 0.0, 1.0) : -1.0;
+  vec2 uv = brill >= 0.0 ? vec2(0.5) : v_uv;
+  vec2 e = min(uv, 1.0 - uv);
   float bord = mix(0.72, 1.0, smoothstep(0.0, 0.035, min(e.x, e.y)));
   float dir = max(dot(n, normalize(vec3(0.4, 0.8, 0.5))), 0.0);
   vec3 c;
@@ -118,7 +121,9 @@ void main() {
     // Sans dépasser le blanc : ambiance et lumière plafonnent à 0,95 ; le reflet,
     // étroit, ne couvre plus toute une face plane tournée vers l'œil
     float ambiance = mix(0.20, 0.35, 0.5 + 0.5 * n.y);
-    float reflet = pow(max(dot(n, normalize(l + v)), 0.0), 140.0) * 0.35;
+    float reflet = brill < 0.0
+      ? pow(max(dot(n, normalize(l + v)), 0.0), 140.0) * 0.35
+      : pow(max(dot(n, normalize(l + v)), 0.0), mix(8.0, 160.0, brill)) * mix(0.03, 0.55, brill);
     float lisere = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.25;
     c = base * (ambiance + 0.60 * diffuse) + vec3(reflet + lisere);
   }

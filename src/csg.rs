@@ -351,6 +351,8 @@ pub struct Evaluation {
 
 struct Eval<'a> {
     arbre: &'a Arbre,
+    /// Les aspects de l'arbre (`modele::aspects_de`).
+    aspects: Vec<String>,
     faits: HashMap<usize, Option<Volume>>,
     remarques: Vec<String>,
     suivi: Option<&'a Suivi>,
@@ -429,7 +431,9 @@ impl Eval<'_> {
     }
 
     fn primitive(&mut self, e: &Etape, f: Solide) -> Option<Volume> {
-        match booleens::volume_f64(&f.sommets, &f.faces) {
+        // L'aspect de la chose : son rang dans les aspects de l'arbre, plus 1
+        let aspect = if e.aspect.is_empty() { 0 } else { self.aspects.iter().position(|a| *a == e.aspect).map_or(0, |k| k as u16 + 1) };
+        match booleens::volume_f64_en(&f.sommets, &f.faces, aspect) {
             Ok(v) => Some(v),
             Err(x) => {
                 self.remarque(e, format!("{} non construit ({x})", e.genre));
@@ -556,11 +560,13 @@ impl Eval<'_> {
                 let r = n("r", 0.2).min(x / 2.0 - 0.001).min(y / 2.0 - 0.001).min(z / 2.0 - 0.001);
                 self.primitive(e, pave_arrondi(x, y, z, r, arrondi(8.0)))
             }
-            "union" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+            "union" => match assortir(self.renvoi(i, "a"), self.renvoi(i, "b")) {
                 (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 && fi.jonctions => {
                     let segs = (n("segs_chanfrein", 1.0).round().max(1.0) as usize).min(fi.max_jonction);
                     match crate::chanfrein::unir(&a, &b, n("chanfrein", 0.0), segs) {
                         Ok((v, bilan)) => {
+                            // Les congés et chanfreins de jonction : l'aspect de a
+                            let v = v.map(|v| booleens::sans_neutre(&v, booleens::aspect_principal(&a)));
                             if bilan.cordons == 0 && bilan.courts == 0 && bilan.ramene.is_none() {
                                 self.remarque(e, "chanfrein : aucune arête creuse entre a et b".into());
                             }
@@ -580,12 +586,12 @@ impl Eval<'_> {
                 (Some(a), None) | (None, Some(a)) => a,
                 (None, None) => None,
             },
-            "subtract" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+            "subtract" => match outiller(self.renvoi(i, "a"), self.renvoi(i, "b")) {
                 (Some(Some(a)), Some(Some(b))) => self.operer(e, a, &b, Op::Difference),
                 (Some(a), _) => a,
                 (None, _) => None,
             },
-            "intersect" => match (self.renvoi(i, "a"), self.renvoi(i, "b")) {
+            "intersect" => match assortir(self.renvoi(i, "a"), self.renvoi(i, "b")) {
                 (Some(Some(a)), Some(Some(b))) => match booleens::combiner(&a, &b, Op::Intersection) {
                     Ok(v) => v,
                     Err(x) => {
@@ -646,6 +652,31 @@ impl Eval<'_> {
     }
 }
 
+/// Union et intersection : les faces neutres de chaque opérande prennent l'aspect
+/// principal de l'autre (une chose sans aspect prend celui de la chose à laquelle
+/// elle s'unit).
+fn assortir(a: Option<Option<Volume>>, b: Option<Option<Volume>>) -> (Option<Option<Volume>>, Option<Option<Volume>>) {
+    match (a, b) {
+        (Some(Some(a)), Some(Some(b))) => {
+            let (pa, pb) = (booleens::aspect_principal(&a), booleens::aspect_principal(&b));
+            (Some(Some(booleens::sans_neutre(&a, pb))), Some(Some(booleens::sans_neutre(&b, pa))))
+        }
+        x => x,
+    }
+}
+
+/// Soustraction : un outil qui a un aspect l'imprime sur les parois qu'il creuse ;
+/// ses faces neutres prennent l'aspect principal de la pièce.
+fn outiller(a: Option<Option<Volume>>, b: Option<Option<Volume>>) -> (Option<Option<Volume>>, Option<Option<Volume>>) {
+    match (a, b) {
+        (Some(Some(a)), Some(Some(b))) => {
+            let pa = booleens::aspect_principal(&a);
+            (Some(Some(a)), Some(Some(booleens::sans_neutre(&b, pa))))
+        }
+        x => x,
+    }
+}
+
 /// Le volume `v` transformé par une étape : déplacer, puis tourner (degrés : X, puis
 /// Y, puis Z), puis mettre à l'échelle. `Ok(None)` : une échelle nulle l'aplatit.
 pub fn placer(e: &Etape, v: &Volume) -> Result<Option<Volume>, String> {
@@ -686,7 +717,7 @@ pub fn evaluer_finesse(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse) -> Ev
     avancer(suivi, |x| {
         *x = Avancement { phase: "étapes".into(), total: crate::structure::descendants(a, &a.racine).len(), arret: x.arret, ..Default::default() };
     });
-    let mut ev = Eval { arbre: a, faits: HashMap::new(), remarques: Vec::new(), suivi, finesse };
+    let mut ev = Eval { arbre: a, aspects: crate::modele::aspects_de(a), faits: HashMap::new(), remarques: Vec::new(), suivi, finesse };
     let volume = match a.etapes.iter().position(|e| e.id == a.racine) {
         Some(i) => ev.calculer(i),
         None => {
@@ -711,26 +742,63 @@ pub struct Maillage {
     /// Le point du repère de la brique (l'origine CSG) qui a été mis au centre :
     /// cette origine est en `-decalage` dans le maillage.
     pub decalage: [f32; 3],
+    /// L'aspect de chaque triangle (0 : neutre), pour le reteindre sans refaire
+    /// la forme ; vide hors d'un rendu de brique.
+    pub aspects: Vec<u16>,
+}
+
+impl Maillage {
+    /// Le même maillage teint d'une autre palette : seules les teintes et la
+    /// brillance des sommets changent.
+    pub fn reteint(&self, palette: &Palette) -> Maillage {
+        let mut m = self.clone();
+        for (k, t) in m.sommets.chunks_exact_mut(33).enumerate() {
+            let (couleur, brillance) = palette.teinte(self.aspects.get(k).copied().unwrap_or(0));
+            let uv = brillance.map_or([0.5, 0.5], |b| [2.0 + b.clamp(0.0, 1.0), 0.5]);
+            for s in t.chunks_exact_mut(11) {
+                s[6..9].copy_from_slice(&couleur);
+                s[9..11].copy_from_slice(&uv);
+            }
+        }
+        m
+    }
 }
 
 /// Les triangles du volume, à facettes, teints de `couleur`, recentrés sur
 /// le centre de leur boîte.
-pub fn maillage(v: &Volume, couleur: [f32; 3]) -> Maillage {
-    maillage_centre(v, couleur, None)
+/// Les teintes d'un rendu, par aspect : 0 (neutre) la couleur de la brique, puis
+/// les aspects de l'arbre (`modele::aspects_de`) ; chacun avec sa brillance (aucune
+/// : l'éclairage ordinaire).
+#[derive(Clone, Debug, Default)]
+pub struct Palette {
+    pub teintes: Vec<([f32; 3], Option<f32>)>,
+}
+
+impl Palette {
+    pub fn teinte(&self, a: u16) -> ([f32; 3], Option<f32>) {
+        self.teintes.get(a as usize).or(self.teintes.first()).copied().unwrap_or(([0.7; 3], None))
+    }
+}
+
+pub fn maillage(v: &Volume, palette: &Palette) -> Maillage {
+    maillage_centre(v, palette, None)
 }
 
 /// Comme `maillage`, recentré sur `centre` s'il est donné (le centre de la brique
 /// entière, pour une étape du modeleur montrée à sa place) au lieu du sien.
-pub fn maillage_centre(v: &Volume, couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
-    let (ps, tris) = booleens::triangles(v);
-    maillage_de(&ps, &tris, couleur, centre)
+pub fn maillage_centre(v: &Volume, palette: &Palette, centre: Option<[f32; 3]>) -> Maillage {
+    let (ps, tris, aspects) = booleens::triangles_aspects(v);
+    maillage_de(&ps, &tris, &aspects, palette, centre)
 }
 
 /// Comme `maillage_centre`, depuis des sommets et des triangles (un rendu relu du
 /// cache).
-pub fn maillage_de(ps: &[[f64; 3]], tris: &[[usize; 3]], couleur: [f32; 3], centre: Option<[f32; 3]>) -> Maillage {
-    let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3] };
-    for t in tris {
+pub fn maillage_de(ps: &[[f64; 3]], tris: &[[usize; 3]], aspects: &[u16], palette: &Palette, centre: Option<[f32; 3]>) -> Maillage {
+    let mut m = Maillage { sommets: Vec::with_capacity(tris.len() * 33), triangles: tris.len(), min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3], aspects: (0..tris.len()).map(|k| aspects.get(k).copied().unwrap_or(0)).collect() };
+    for (k, t) in tris.iter().enumerate() {
+        let (couleur, brillance) = palette.teinte(aspects.get(k).copied().unwrap_or(0));
+        // La brillance passe par l'uv (au-delà de 1,5 : le shader la lit)
+        let uv = brillance.map_or([0.5, 0.5], |b| [2.0 + b.clamp(0.0, 1.0), 0.5]);
         let [a, b, c] = t.map(|i| ps[i]);
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -746,7 +814,7 @@ pub fn maillage_de(ps: &[[f64; 3]], tris: &[[usize; 3]], couleur: [f32; 3], cent
             m.sommets.extend_from_slice(&p);
             m.sommets.extend_from_slice(&n);
             m.sommets.extend_from_slice(&couleur);
-            m.sommets.extend_from_slice(&[0.5, 0.5]);
+            m.sommets.extend_from_slice(&uv);
         }
     }
     if tris.is_empty() {
@@ -812,6 +880,7 @@ mod tests {
             echelle: [1.0; 3],
             visible: true,
             maillage: String::new(),
+            aspect: String::new(),
         }
     }
 

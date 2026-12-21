@@ -16,6 +16,7 @@ est dans le fichier. Le catalogue est le contenu des dossiers.
       meca/slots/<id>.slot           st-hvq44gj.slot
       meca/liaisons/<id>.liaison     li-qdbuh7g.liaison
       constructions/<id>.construction
+      aspects/<id>.aspect            as-usine.aspect
 
 ## Syntaxe commune
 
@@ -102,6 +103,26 @@ fermé et orienté vers l'extérieur (vérifié à l'import) :
 
 Une étape `genre = transition` : `rx`, `rz`, `x`, `z`, `h_cylindre`,
 `h_transition`, `h_prisme`, `segs`, `segs_transition`.
+
+Une primitive (ou un maillage) peut porter `aspect = <id>`, et la brique aussi,
+dans son en-tête ; l'aspect de la brique couvre alors toute sa surface.
+
+## Aspect
+
+    format = briques-aspect 1
+    id = as-usine
+    nom = usiné
+    couleur = #c9cdd1
+    brillance = 0.85
+
+La brillance va de 0 (mat) à 1 (poli). Les faces naissent avec l'aspect de leur
+chose, ou neutres (la couleur de la brique). À l'union et à l'intersection, les
+faces neutres d'une opérande prennent l'aspect qui couvre la plus grande surface
+de l'autre ; à la soustraction, un outil sans aspect prend celui de la pièce,
+un outil qui en a un l'imprime ; les congés et chanfreins de jonction prennent
+celui de la première opérande. Les niveaux de détail en cache groupent leurs
+faces par aspect (`usemtl <id>`, `brique` pour les neutres), décrits dans
+`brique.mtl`.
 
 Non repris de rBang : les maillages OBJ (geoLow/Medium/High) et segConfig,
 Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.

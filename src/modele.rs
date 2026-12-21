@@ -31,6 +31,30 @@ pub struct Etape {
     pub visible: bool,
     /// Pour une étape `maillage` : l'id du maillage de l'arbre qu'elle montre.
     pub maillage: String,
+    /// L'aspect de ses faces (vide : neutre), pour une primitive.
+    pub aspect: String,
+}
+
+/// L'aspect d'une face : sa couleur et sa brillance (0 : mat, 1 : poli). Une chose
+/// en porte un ; une soustraction imprime celui de l'outil (voir `csg`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Aspect {
+    pub id: String,
+    pub nom: String,
+    pub couleur: Color,
+    pub brillance: f64,
+}
+
+/// Les aspects d'un arbre, dans l'ordre de ses étapes : l'aspect `i` du moteur
+/// (le canal `matiere` des faces) est le `i - 1`-ième ; 0 est neutre.
+pub fn aspects_de(a: &Arbre) -> Vec<String> {
+    let mut l: Vec<String> = Vec::new();
+    for e in &a.etapes {
+        if !e.aspect.is_empty() && !l.contains(&e.aspect) {
+            l.push(e.aspect.clone());
+        }
+    }
+    l
 }
 
 /// Les genres d'étape : ceux de rBang (`csg-utils.js`), et `maillage`, un maillage
@@ -186,6 +210,8 @@ pub struct Brique {
     /// Pour une copie faite dans le modeleur : l'id de la brique copiée (vide
     /// sinon).
     pub origine: String,
+    /// L'aspect de toute la brique (vide : celui de la composition de ses choses).
+    pub aspect: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +285,16 @@ pub struct Construction {
 }
 
 /// `#rrggbb` en couleur ; gris si illisible.
+/// Une couleur `#rrggbb` (le dièse est facultatif) ; rien si elle est mal écrite.
+pub fn couleur_stricte(s: &str) -> Option<Color> {
+    let h = s.trim().trim_start_matches('#');
+    let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
+    match (h.len(), c(0), c(2), c(4)) {
+        (6, Some(r), Some(g), Some(b)) => Some([r, g, b, 255]),
+        _ => None,
+    }
+}
+
 pub fn couleur(s: &str) -> Color {
     let h = s.trim_start_matches('#');
     let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
@@ -280,6 +316,8 @@ pub struct Catalogue {
     /// lecture (nom, motif).
     pub constructions: Vec<Construction>,
     pub refus: Vec<(String, String)>,
+    /// Les aspects de faces (`Briques/aspects`).
+    pub aspects: Vec<Aspect>,
 }
 
 impl Catalogue {
@@ -295,10 +333,17 @@ impl Catalogue {
         c.meca = Some(Meca { types: types.objets, liaisons: liaisons.objets });
         let constructions = st.constructions();
         c.constructions = constructions.objets;
+        let aspects = st.aspects();
+        c.aspects = aspects.objets;
+        c.refus.extend(aspects.refus.into_iter().map(|(f, e)| (format!("aspects/{f}"), e)));
         for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
             c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
         }
         c
+    }
+
+    pub fn aspect(&self, id: &str) -> Option<&Aspect> {
+        self.aspects.iter().find(|a| a.id == id)
     }
 
     /// Une brique par son id : dans le catalogue, mises de côté comprises.

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// À changer quand le calcul change de résultat : tous les caches deviennent
 /// périmés.
-const VERSION_CALCUL: u32 = 1;
+const VERSION_CALCUL: u32 = 2;
 
 /// L'empreinte de la géométrie d'une brique à un niveau : ce qui ne change pas la
 /// forme (nom, famille, slots, date) n'y entre pas.
@@ -57,10 +57,16 @@ pub fn valide(chemin: &Path, empreinte: &str) -> bool {
 
 /// Écrit le volume en Wavefront (et la couleur dans `brique.mtl`), par un fichier
 /// temporaire renommé : un `.obj` lu est toujours entier.
-pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, couleur: [u8; 4], diagnostic: Option<&crate::diagnostic::Diagnostic>, remarques: &[String]) -> Result<(), String> {
+/// Les faces sont groupées par aspect (`usemtl <id>`, `brique` pour les neutres) ;
+/// `noms` sont les aspects de l'arbre, `palette` leurs teintes (pour `brique.mtl`).
+pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, noms: &[String], palette: &crate::csg::Palette, diagnostic: Option<&crate::diagnostic::Diagnostic>, remarques: &[String]) -> Result<(), String> {
     let dir = chemin.parent().ok_or("chemin sans dossier")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (ps, tris) = booleens::triangles(v);
+    let (ps, tris, aspects) = booleens::triangles_aspects(v);
+    // Les triangles rangés par aspect
+    let mut ordre: Vec<usize> = (0..tris.len()).collect();
+    ordre.sort_by_key(|&k| aspects[k]);
+    let nom = |a: u16| if a == 0 { "brique".to_string() } else { noms.get(a as usize - 1).cloned().unwrap_or_else(|| "brique".into()) };
     let mut s = String::with_capacity(64 * (ps.len() + 2 * tris.len()) + 512);
     let _ = writeln!(s, "# Briques : rendu en cache, recalculé si la recette change");
     let _ = writeln!(s, "# empreinte {empreinte}");
@@ -72,30 +78,36 @@ pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, couleur: [u8; 4], diag
     for r in remarques {
         let _ = writeln!(s, "# remarque {}", r.replace('\n', " "));
     }
-    let _ = writeln!(s, "mtllib brique.mtl\nusemtl brique");
+    let _ = writeln!(s, "mtllib brique.mtl");
     for p in &ps {
         let _ = writeln!(s, "v {} {} {}", p[0], p[1], p[2]);
     }
-    for t in &tris {
-        let [a, b, c] = t.map(|i| ps[i]);
+    for &k in &ordre {
+        let [a, b, c] = tris[k].map(|i| ps[i]);
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
         let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-30);
         let _ = writeln!(s, "vn {:.6} {:.6} {:.6}", n[0] / l, n[1] / l, n[2] / l);
     }
-    for (k, t) in tris.iter().enumerate() {
-        let _ = writeln!(s, "f {}//{} {}//{} {}//{}", t[0] + 1, k + 1, t[1] + 1, k + 1, t[2] + 1, k + 1);
+    let mut groupe = None;
+    for (j, &k) in ordre.iter().enumerate() {
+        if groupe != Some(aspects[k]) {
+            groupe = Some(aspects[k]);
+            let _ = writeln!(s, "usemtl {}", nom(aspects[k]));
+        }
+        let t = tris[k];
+        let _ = writeln!(s, "f {}//{} {}//{} {}//{}", t[0] + 1, j + 1, t[1] + 1, j + 1, t[2] + 1, j + 1);
     }
     let tmp = chemin.with_extension("obj.tmp");
     std::fs::write(&tmp, s).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, chemin).map_err(|e| format!("{}: {e}", chemin.display()))?;
-    let mtl = format!(
-        "# Briques : la couleur de la brique\nnewmtl brique\nKd {:.4} {:.4} {:.4}\nKa 0 0 0\nKs 0 0 0\nd 1\nillum 1\n",
-        couleur[0] as f32 / 255.0,
-        couleur[1] as f32 / 255.0,
-        couleur[2] as f32 / 255.0
-    );
+    let mut mtl = String::from("# Briques : la couleur de la brique, puis ses aspects\n");
+    for a in 0..=noms.len() as u16 {
+        let (c, b) = palette.teinte(a);
+        let ks = b.unwrap_or(0.0);
+        let _ = write!(mtl, "newmtl {}\nKd {:.4} {:.4} {:.4}\nKa 0 0 0\nKs {ks:.3} {ks:.3} {ks:.3}\nd 1\nillum {}\n", nom(a), c[0], c[1], c[2], if b.is_some() { 2 } else { 1 });
+    }
     std::fs::write(dir.join("brique.mtl"), mtl).map_err(|e| format!("brique.mtl: {e}"))?;
     Ok(())
 }
@@ -104,6 +116,8 @@ pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, couleur: [u8; 4], diag
 pub struct Lu {
     pub sommets: Vec<[f64; 3]>,
     pub triangles: Vec<[usize; 3]>,
+    /// L'aspect de chaque triangle (son groupe `usemtl` ; vide : neutre).
+    pub aspects: Vec<String>,
     pub diagnostic: Option<crate::diagnostic::Diagnostic>,
     pub remarques: Vec<String>,
 }
@@ -111,8 +125,9 @@ pub struct Lu {
 /// Relit un `.obj` écrit par `ecrire`, s'il porte cette empreinte.
 pub fn lire(chemin: &Path, empreinte: &str) -> Option<Lu> {
     let texte = std::fs::read_to_string(chemin).ok()?;
-    let mut lu = Lu { sommets: Vec::new(), triangles: Vec::new(), diagnostic: None, remarques: Vec::new() };
+    let mut lu = Lu { sommets: Vec::new(), triangles: Vec::new(), aspects: Vec::new(), diagnostic: None, remarques: Vec::new() };
     let mut bonne = false;
+    let mut groupe = String::new();
     for l in texte.lines() {
         if let Some(x) = l.strip_prefix("# empreinte ") {
             bonne = x.trim() == empreinte;
@@ -121,6 +136,8 @@ pub fn lire(chemin: &Path, empreinte: &str) -> Option<Lu> {
             }
         } else if let Some(x) = l.strip_prefix("# mesures ") {
             lu.diagnostic = decoder(x);
+        } else if let Some(x) = l.strip_prefix("usemtl ") {
+            groupe = if x.trim() == "brique" { String::new() } else { x.trim().to_string() };
         } else if let Some(x) = l.strip_prefix("# remarque ") {
             lu.remarques.push(x.to_string());
         } else if let Some(x) = l.strip_prefix("v ") {
@@ -135,6 +152,7 @@ pub fn lire(chemin: &Path, empreinte: &str) -> Option<Lu> {
                 return None;
             }
             lu.triangles.push([c[0] - 1, c[1] - 1, c[2] - 1]);
+            lu.aspects.push(groupe.clone());
         }
     }
     bonne.then_some(lu)

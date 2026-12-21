@@ -487,6 +487,12 @@ pub fn volume(f: &Forme) -> Result<Volume, String> {
 /// dans le sens direct vu de dehors). Les primitives passent par là, sans arrondi en
 /// f32 : des faces qui doivent être coplanaires le restent exactement.
 pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, String> {
+    volume_f64_en(sommets, faces, 0)
+}
+
+/// Comme `volume_f64`, toutes les faces portant l'aspect `aspect` (0 : neutre).
+pub fn volume_f64_en(sommets: &[[f64; 3]], faces: &[Vec<u32>], aspect: u16) -> Result<Volume, String> {
+    let matiere = aspect as f64;
     if faces.is_empty() {
         return Err(NON_FERME.into());
     }
@@ -500,7 +506,7 @@ pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, St
         n += 1;
         for k in 1..p.len().saturating_sub(1) {
             for i in [p[0], p[k], p[k + 1]] {
-                coins.push(Coin { face: id, matiere: 0.0 });
+                coins.push(Coin { face: id, matiere });
                 idx.push(*local.entry(i).or_insert_with(|| {
                     pos.extend_from_slice(&sommets[i as usize]);
                     pos.len() / 3 - 1
@@ -510,6 +516,46 @@ pub fn volume_f64(sommets: &[[f64; 3]], faces: &[Vec<u32>]) -> Result<Volume, St
     }
     FACES.store(n, std::sync::atomic::Ordering::Relaxed);
     std::panic::catch_unwind(|| Manifold::new_with_values(&pos, &idx, &coins)).unwrap_or_else(|_| Err(NON_FERME.into())).map_err(|_| NON_FERME.to_string())
+}
+
+/// L'aspect de chaque triangle d'un volume (0 : neutre), porté par le canal
+/// `matiere` de ses coins.
+pub fn aspects(v: &Volume) -> Vec<u16> {
+    (0..v.hs.len() / 3).map(|t| v.vals.get(3 * t).map_or(0, |c| (c.matiere + 0.5).floor().clamp(0.0, u16::MAX as f64) as u16)).collect()
+}
+
+/// L'aspect qui couvre la plus grande surface du volume, hors neutre (0 s'il n'y
+/// en a pas).
+pub fn aspect_principal(v: &Volume) -> u16 {
+    let ps = &v.ps;
+    let mut aires: HashMap<u16, f64> = HashMap::new();
+    for (t, a) in aspects(v).into_iter().enumerate() {
+        if a == 0 {
+            continue;
+        }
+        let h = &v.hs[3 * t..3 * t + 3];
+        if h.iter().any(|x| x.tail >= ps.len()) {
+            continue;
+        }
+        let [p, q, r] = [h[0].tail, h[1].tail, h[2].tail].map(|i| [ps[i].x, ps[i].y, ps[i].z]);
+        let (u, w) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        *aires.entry(a).or_insert(0.0) += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() / 2.0;
+    }
+    aires.into_iter().max_by(|x, y| x.1.total_cmp(&y.1).then(y.0.cmp(&x.0))).map_or(0, |x| x.0)
+}
+
+/// Le volume dont les faces neutres prennent l'aspect `aspect` (le même s'il n'a
+/// rien de neutre, ou si `aspect` est neutre).
+pub fn sans_neutre(v: &Volume, aspect: u16) -> Volume {
+    if aspect == 0 || !v.vals.iter().any(|c| c.matiere < 0.5) {
+        return v.clone();
+    }
+    let mut r = v.clone();
+    for c in r.vals.iter_mut().filter(|c| c.matiere < 0.5) {
+        c.matiere = aspect as f64;
+    }
+    r
 }
 
 /// Le numéro de face d'origine de chaque triangle d'un volume.
@@ -562,6 +608,21 @@ pub fn triangles(v: &Volume) -> (Vec<[f64; 3]>, Vec<[usize; 3]>) {
         }
     }
     (ps, t)
+}
+
+/// Comme `triangles`, avec l'aspect de chaque triangle.
+pub fn triangles_aspects(v: &Volume) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<u16>) {
+    let ps: Vec<[f64; 3]> = v.ps.iter().map(|p| [p.x, p.y, p.z]).collect();
+    let tous = aspects(v);
+    let (mut t, mut a) = (Vec::with_capacity(v.hs.len() / 3), Vec::with_capacity(v.hs.len() / 3));
+    for k in 0..v.hs.len() / 3 {
+        let h = &v.hs[3 * k..3 * k + 3];
+        if h.iter().all(|x| x.tail < ps.len()) {
+            t.push([h[0].tail, h[1].tail, h[2].tail]);
+            a.push(tous.get(k).copied().unwrap_or(0));
+        }
+    }
+    (ps, t, a)
 }
 
 /// Le volume transformé point par point par `f`. `miroir` : la transformation retourne

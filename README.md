@@ -152,6 +152,14 @@ une brique neuve. Il est gardé dans le fichier de la brique, qui reste autonome
 Un niveau de détail en cache, sans anomalie, s'exporte en OBJ vers ce dossier :
 une brique devient ainsi une primitive figée, plus légère, d'une autre.
 
+**Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
+peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
+outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union donne
+aux faces sans aspect celui de la chose à laquelle elles s'unissent ; l'aspect de
+la brique, s'il est posé, couvre tout. Ils se choisissent dans les modes Étapes
+et Recette ; le panneau Aspects (la palette, dans la barre du bas) les crée, les
+règle et les supprime, et les rendus se reteignent aussitôt.
+
 ## Les données
 
 Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
@@ -161,6 +169,7 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
     meca/slots/<id>.slot              un type de slot
     meca/liaisons/<id>.liaison        une liaison et ses degrés de liberté
     constructions/<id>.construction   un assemblage, autonome
+    aspects/<id>.aspect               un aspect de faces : couleur, brillance
     brouillons/                       les constructions en cours de modification
     import/                           les fichiers OBJ à importer, les niveaux exportés
     corbeille/                        ce qui a été supprimé, récupérable

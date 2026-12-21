@@ -67,7 +67,7 @@ struct M(Maillage);
 
 impl M {
     fn new() -> M {
-        M(Maillage { sommets: Vec::new(), triangles: 0, min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3] })
+        M(Maillage { sommets: Vec::new(), triangles: 0, min: [f32::MAX; 3], max: [f32::MIN; 3], decalage: [0.0; 3], aspects: Vec::new() })
     }
 
     fn sommet(&mut self, p: V, n: V, c: V) {

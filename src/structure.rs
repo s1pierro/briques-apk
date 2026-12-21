@@ -93,6 +93,7 @@ fn neuve(id: String, genre: &str) -> Etape {
         echelle: [1.0; 3],
         visible: true,
         maillage: String::new(),
+        aspect: String::new(),
     }
 }
 

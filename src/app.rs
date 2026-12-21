@@ -48,12 +48,14 @@ pub enum Panneau {
     Briques,
     Meca,
     Constructions,
+    /// La bibliothèque des aspects de faces : créer, modifier, supprimer.
+    Aspects,
     /// Les réglages de l'interface : apparence, clavier, fichiers.
     Interface,
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-couleur <#rrggbb>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer (panneau Aspects), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 9] = [
@@ -109,10 +111,11 @@ fn cle_mode(m: u32) -> String {
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 /// Les trois panneaux du catalogue partagent le côté du début : un seul à la fois.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 4] = [
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 5] = [
     (Panneau::Briques, Side::Start, Icon::Brique, "Briques"),
     (Panneau::Meca, Side::Start, Icon::Meca, "Méca"),
     (Panneau::Constructions, Side::Start, Icon::Constructions, "Constructions"),
+    (Panneau::Aspects, Side::End, Icon::Palette, "Aspects"),
     (Panneau::Interface, Side::End, Icon::Sliders, "Interface"),
 ];
 
@@ -130,6 +133,8 @@ const VERROU: Id = id("verrou");
 const CHAMPS_CONSTRUCTION: Id = id("champs-construction");
 const ECLAIRAGE: Id = id("eclairage");
 const RELIRE: Id = id("relire-catalogue");
+const PANNEAU_ASPECTS: Id = id("panneau-aspects");
+const CHAMPS_ASPECT: Id = id("champs-aspect");
 const LIGNES: Id = id("lignes-catalogue");
 const ETAPES: Id = id("etapes");
 const LIGNES_ETAPES: Id = id("lignes-etapes");
@@ -140,6 +145,8 @@ const NOM_BRIQUE: Id = id("nom-brique");
 const COULEURS_BRIQUE: Id = id("pastilles-brique");
 const GESTES_CATALOGUE: Id = id("gestes-catalogue");
 const IMPORT: Id = id("import");
+const ASPECT_BRIQUE: Id = id("aspect-brique");
+const ASPECT_ETAPE: Id = id("aspect-etape");
 
 /// Un geste de la rubrique d'import du panneau Briques.
 #[derive(Clone, Debug, PartialEq)]
@@ -376,6 +383,9 @@ enum Champ {
     /// Un degré de liberté de la liaison choisie (assemblage ? ; son rang ; 0 à 2 :
     /// l'axe, 3 min, 4 max, 5 pas, 6 amortissement).
     Ddl(bool, usize, usize),
+    /// Un réglage de l'aspect choisi du panneau Aspects (0 : nom, 1 : couleur,
+    /// 2 : brillance) ; l'étape de la saisie : son id.
+    Aspect(usize),
 }
 
 /// Un geste de l'édition des slots, appliqué après le dessin.
@@ -470,7 +480,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -513,7 +523,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) => {}
     }
     Ok(())
 }
@@ -817,7 +827,7 @@ struct Cellule {
 }
 
 /// Le rendu d'une brique, calculé à part : son maillage, ou pourquoi il manque.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Rendu {
     pub maillage: Option<Arc<Maillage>>,
     pub remarques: Vec<String>,
@@ -850,7 +860,6 @@ struct TacheLod {
 struct Cache {
     chemin: PathBuf,
     empreinte: String,
-    couleur: [u8; 4],
     /// Seulement pour une brique du catalogue : celle qu'embarque une construction
     /// peut différer sous le même id.
     ecrire: bool,
@@ -876,7 +885,7 @@ impl Rendu {
 }
 
 /// Ce que le modeleur sait d'une étape calculée.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct InfoEtape {
     pub id: String,
     pub diagnostic: Diagnostic,
@@ -915,7 +924,7 @@ impl InfoEtape {
 /// Le rendu de la brique entière est publié deux fois : dès le maillage prêt
 /// (`diagnostics_en_cours`), puis complet ; `annule` arrête les diagnostics devenus
 /// inutiles, sans rien publier.
-fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>, suivi: Arc<csg::Suivi>, annule: Arc<std::sync::atomic::AtomicBool>, cache: Option<Cache>) -> Arc<Mutex<Option<Rendu>>> {
+fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<String>, suivi: Arc<csg::Suivi>, annule: Arc<std::sync::atomic::AtomicBool>, cache: Option<Cache>) -> Arc<Mutex<Option<Rendu>>> {
     let res = Arc::new(Mutex::new(None));
     let r = res.clone();
     std::thread::spawn(move || {
@@ -927,7 +936,9 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
         let mut montre = false;
         if let Some((c, lu)) = cache.as_ref().and_then(|c| Some((c, crate::lod::lire(&c.chemin, &c.empreinte)?))) {
             let complet = c.suffit && lu.diagnostic.as_ref().is_some_and(|d| d.anomalies() == 0);
-            let maillage = Some(Arc::new(csg::maillage_de(&lu.sommets, &lu.triangles, couleur, None))).filter(|m| m.triangles > 0);
+            let noms = crate::modele::aspects_de(&arbre);
+            let aspects: Vec<u16> = lu.aspects.iter().map(|a| noms.iter().position(|x| x == a).map_or(0, |k| k as u16 + 1)).collect();
+            let maillage = Some(Arc::new(csg::maillage_de(&lu.sommets, &lu.triangles, &aspects, &palette, None))).filter(|m| m.triangles > 0);
             if let Ok(mut x) = r.lock() {
                 *x = Some(Rendu { maillage, remarques: lu.remarques, diagnostic: lu.diagnostic, duree: t0.elapsed().as_secs_f32(), depuis_cache: true, diagnostics_en_cours: !complet, ..Default::default() });
             }
@@ -954,11 +965,11 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
                     // Hors de l'arbre : calculée seule
                     None => csg::evaluer(&Arbre { racine: id.clone(), ..arbre.clone() }).volume,
                 };
-                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, couleur, centre))).filter(|m| m.triangles > 0);
+                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, &palette, centre))).filter(|m| m.triangles > 0);
                 let diag = vol.as_ref().map(diagnostic::diagnostiquer);
                 return Some(Rendu { maillage, remarques: e.remarques, diagnostic: diag, ..Default::default() });
             }
-            let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, couleur))).filter(|m| m.triangles > 0);
+            let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, &palette))).filter(|m| m.triangles > 0);
             // Montrer tout de suite (si le cache ne l'a pas déjà fait) ; les
             // diagnostics suivent
             if !montre {
@@ -1019,7 +1030,7 @@ fn calculer(arbre: Arbre, couleur: [f32; 3], toutes: bool, etape: Option<String>
             }
             // Le niveau 0 mis en cache (une brique enregistrée du catalogue)
             if let (Some(c), Some(v)) = (cache.as_ref().filter(|c| c.ecrire && !arrete()), e.volume.as_ref()) {
-                if let Err(x) = crate::lod::ecrire(&c.chemin, &c.empreinte, v, c.couleur, diag.as_ref(), &e.remarques) {
+                if let Err(x) = crate::lod::ecrire(&c.chemin, &c.empreinte, v, &crate::modele::aspects_de(&arbre), &palette, diag.as_ref(), &e.remarques) {
                     crate::android::log(&format!("cache des rendus : {x}"));
                 }
             }
@@ -1113,6 +1124,11 @@ pub struct App {
     /// La brique ou la construction (son id) dont la mise à la corbeille attend
     /// confirmation.
     jeter: Option<String>,
+    /// L'aspect choisi du panneau Aspects, son avis, et sa suppression demandée
+    /// (en attente de confirmation).
+    aspect_choisi: Option<String>,
+    avis_aspects: Option<String>,
+    jeter_aspect: bool,
     /// Le résultat du dernier geste des panneaux Briques et Constructions (création,
     /// corbeille).
     avis_catalogue: Option<String>,
@@ -1150,6 +1166,10 @@ pub struct App {
     abandon_meca: bool,
     paire: Option<Option<String>>,
     calcul: Option<(String, Arc<Mutex<Option<Rendu>>>)>,
+    /// Le compte des changements d'aspects, et sa valeur au lancement du calcul :
+    /// un rendu lancé avant un changement est reteint à son arrivée.
+    teintes: u64,
+    teintes_du_calcul: u64,
     /// Le début du calcul en cours et son avancement, pour la barre de
     /// l'application.
     debut_calcul: Option<std::time::Instant>,
@@ -1222,6 +1242,9 @@ impl App {
             menu_recette: None,
             graine: maintenant_ms(),
             jeter: None,
+            aspect_choisi: None,
+            avis_aspects: None,
+            jeter_aspect: false,
             avis_catalogue: None,
             gizmo: GIZMO,
             choix_type: false,
@@ -1241,6 +1264,8 @@ impl App {
             abandon_meca: false,
             paire: None,
             calcul: None,
+            teintes: 0,
+            teintes_du_calcul: 0,
             debut_calcul: None,
             avancement: None,
             annule: None,
@@ -1389,6 +1414,9 @@ impl App {
     fn modifier(&mut self, vi: usize, etape: &str, champ: &Champ, texte: &str) -> Result<(), String> {
         if let Champ::NomMeca | Champ::Ddl(..) = champ {
             return self.modifier_meca(etape, champ, texte);
+        }
+        if let Champ::Aspect(j) = champ {
+            return self.modifier_aspect(etape, *j, texte);
         }
         if *champ == Champ::NomConstruction {
             let m = self.renommer_construction(etape, texte)?;
@@ -1565,6 +1593,25 @@ impl App {
     }
 
     /// Change la couleur de la brique de la copie de travail du verse `vi`.
+    /// L'aspect d'une étape (une chose) de la copie de travail du verse `vi`, ou
+    /// de toute la brique (`etape` vide) ; `aspect` vide : aucun.
+    fn changer_aspect(&mut self, vi: usize, etape: Option<&str>, aspect: &str) -> Result<(), String> {
+        if !aspect.is_empty() && self.catalogue.as_ref().and_then(|c| c.aspect(aspect)).is_none() {
+            return Err(format!("aspect inconnu : {aspect}"));
+        }
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        let place = match etape {
+            Some(id) => &mut e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?.etapes.iter_mut().find(|x| x.id == id).ok_or("étape introuvable")?.aspect,
+            None => &mut e.brique.aspect,
+        };
+        if place.as_str() != aspect {
+            *place = aspect.into();
+            e.revision += 1;
+            self.abandon = None;
+        }
+        Ok(())
+    }
+
     fn colorer(&mut self, vi: usize, c: Color) -> Result<(), String> {
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         if e.brique.couleur != c {
@@ -1614,6 +1661,7 @@ impl App {
             csg: Some(a),
             modifiee: stock::date_iso(ms),
             origine: String::new(),
+            aspect: String::new(),
         };
         let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
         self.relire();
@@ -1838,6 +1886,8 @@ impl App {
             Err(x) => {
                 if let Champ::NomMeca | Champ::Ddl(..) = s.champ {
                     self.avis_meca = Some(x);
+                } else if let Champ::Aspect(_) = s.champ {
+                    self.avis_aspects = Some(x);
                 } else if s.champ == Champ::NomConstruction {
                     self.avis_catalogue = Some(x);
                 } else if s.champ == Champ::NomAssemblage {
@@ -2034,6 +2084,13 @@ impl App {
         let mut nouvelle: Option<Saisie> = None;
         // Le nom et la couleur de la brique
         let mut couleur: Option<Color> = None;
+        // Un aspect choisi : (étape, sinon la brique ; aspect, vide pour aucun)
+        let mut aspect_choisi: Option<(Option<String>, String)> = None;
+        let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
+        // Les liens « aucun · brut de fonte · … », celui en place entre crochets
+        let liens_aspects = |actuel: &str| -> Vec<String> {
+            std::iter::once(("".to_string(), "aucun".to_string())).chain(aspects.iter().cloned()).map(|(id, nom)| if id == actuel { format!("[{nom}]") } else { nom }).collect()
+        };
         {
             let (dp, pale) = (cx.dp, cx.couleurs().pale);
             let h = (cx.commande() * 0.8).round();
@@ -2057,6 +2114,13 @@ impl App {
             let i = palette.iter().position(|c| *c == e.brique.couleur);
             if let Some(k) = cx.pastilles(&mut b, sub_id(COULEURS_BRIQUE, f as usize), &palette, i) {
                 couleur = Some(palette[k]);
+            }
+            if !aspects.is_empty() {
+                cx.note(&mut b, "Aspect de toute la brique (remplace celui de ses choses) :");
+                let l = liens_aspects(&e.brique.aspect);
+                if let Some(k) = cx.liens(&mut b, sub_id(ASPECT_BRIQUE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    aspect_choisi = Some((None, if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
+                }
             }
         }
         let infos: HashMap<&str, &InfoEtape> = rendu.map(|r| r.par_etape.iter().map(|x| (x.id.as_str(), x)).collect()).unwrap_or_default();
@@ -2182,6 +2246,14 @@ impl App {
                     }
                 }
                 b.y += h + ecart;
+            }
+            // L'aspect d'une chose (une primitive)
+            if !aspects.is_empty() && (structure::PRIMITIVES.contains(&et.genre.as_str()) || et.genre == "maillage") {
+                cx.note(&mut b, "Aspect (une soustraction imprime celui de son outil) :");
+                let l = liens_aspects(&et.aspect);
+                if let Some(k) = cx.liens(&mut b, sub_id(ASPECT_ETAPE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    aspect_choisi = Some((Some(et.id.clone()), if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
+                }
             }
             b.y += 8.0 * dp;
             bloc = Some((y_ligne, b.y));
@@ -2337,6 +2409,11 @@ impl App {
         }
         if let Some(c) = couleur {
             if let Err(x) = self.colorer(vi, c) {
+                self.avis_modeleur = Some(x);
+            }
+        }
+        if let Some((etape, aspect)) = aspect_choisi {
+            if let Err(x) = self.changer_aspect(vi, etape.as_deref(), &aspect) {
                 self.avis_modeleur = Some(x);
             }
         }
@@ -2882,11 +2959,52 @@ impl App {
     /// Ce qu'il faut calculer pour une clé de rendu : l'arbre (pour une étape du
     /// modeleur, l'arbre évalué à partir d'elle), la couleur, et s'il faut
     /// diagnostiquer chaque étape.
-    fn a_calculer(&self, c: &str) -> Option<(Arbre, [u8; 4], bool, Option<String>)> {
-        if let Some((e, etape)) = self.edition_de(c) {
-            return Some((e.brique.csg.clone()?, e.brique.couleur, etape.is_none(), etape));
+    /// Les teintes du rendu de clé `c` (comme pour son calcul).
+    fn palette_cle(&self, c: &str) -> Option<csg::Palette> {
+        if let Some((e, _)) = self.edition_de(c) {
+            return Some(self.palette_rendu(&e.brique));
         }
-        self.definition(c).and_then(|b| Some((b.csg.clone()?, b.couleur, false, None)))
+        self.definition(c).map(|b| self.palette_rendu(b))
+    }
+
+    /// Reteint tous les rendus après un changement d'aspects : la forme ne change
+    /// pas, rien n'est recalculé.
+    fn reteindre(&mut self) {
+        self.teintes += 1;
+        let cles: Vec<String> = self.rendus.keys().cloned().collect();
+        for k in cles {
+            let Some(p) = self.palette_cle(&k) else { continue };
+            if let Some(r) = self.rendus.get_mut(&k) {
+                if let Some(m) = &r.maillage {
+                    let mut n = (**r).clone();
+                    n.maillage = Some(Arc::new(m.reteint(&p)));
+                    *r = Arc::new(n);
+                }
+            }
+        }
+    }
+
+    fn a_calculer(&self, c: &str) -> Option<(Arbre, csg::Palette, bool, Option<String>)> {
+        if let Some((e, etape)) = self.edition_de(c) {
+            return Some((e.brique.csg.clone()?, self.palette_rendu(&e.brique), etape.is_none(), etape));
+        }
+        self.definition(c).and_then(|b| Some((b.csg.clone()?, self.palette_rendu(b), false, None)))
+    }
+
+    /// Les teintes d'un rendu de la brique `b` : sa couleur pour les faces neutres,
+    /// puis celles des aspects de son arbre ; son propre aspect, s'il en a un,
+    /// couvre tout.
+    fn palette_rendu(&self, b: &Brique) -> csg::Palette {
+        let teinte = |a: &crate::modele::Aspect| (std::array::from_fn(|i| a.couleur[i] as f32 / 255.0), Some(a.brillance as f32));
+        let neutre: [f32; 3] = std::array::from_fn(|i| b.couleur[i] as f32 / 255.0);
+        let aspect = |id: &str| self.catalogue.as_ref().and_then(|c| c.aspect(id)).map(teinte);
+        let noms = b.csg.as_ref().map(crate::modele::aspects_de).unwrap_or_default();
+        if let Some(t) = (!b.aspect.is_empty()).then(|| aspect(&b.aspect)).flatten() {
+            return csg::Palette { teintes: vec![t; noms.len() + 1] };
+        }
+        let mut teintes = vec![(neutre, None)];
+        teintes.extend(noms.iter().map(|id| aspect(id).unwrap_or((neutre, None))));
+        csg::Palette { teintes }
     }
 
     /// La brique d'une clé de rendu : dans le catalogue, sinon parmi celles
@@ -3035,7 +3153,7 @@ impl App {
         };
         let empreinte = crate::lod::empreinte(b, 0);
         let ecrire = self.catalogue.as_ref().is_some_and(|k| k.briques().iter().any(|x| x.id == b.id && x.csg.is_some() && crate::lod::empreinte(x, 0) == empreinte));
-        Some(Cache { chemin: crate::lod::chemin(dossier, &b.id, 0), empreinte, couleur: b.couleur, ecrire, suffit })
+        Some(Cache { chemin: crate::lod::chemin(dossier, &b.id, 0), empreinte, ecrire, suffit })
     }
 
     /// L'en-tête du niveau `n` de la brique en cache, s'il est à jour (lu une fois).
@@ -3095,6 +3213,7 @@ impl App {
         let fini = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let suivi = Arc::new(csg::Suivi::default());
         let nom = if b.nom.is_empty() { b.id.clone() } else { b.nom.clone() };
+        let palette = self.palette_rendu(&b);
         self.lod_tache = Some(TacheLod { quoi: format!("{nom} · niveau {n}"), fini: fini.clone(), suivi: suivi.clone(), cle: (cle(&b), n) });
         std::thread::spawn(move || {
             let _ = std::panic::catch_unwind(|| {
@@ -3108,7 +3227,7 @@ impl App {
                     if csg::arrete(Some(&suivi)) {
                         return;
                     }
-                    if let Err(x) = crate::lod::ecrire(&chemin, &empreinte, v, b.couleur, Some(&d), &e.remarques) {
+                    if let Err(x) = crate::lod::ecrire(&chemin, &empreinte, v, &crate::modele::aspects_de(arbre), &palette, Some(&d), &e.remarques) {
                         crate::android::log(&format!("cache des rendus : {x}"));
                     }
                 }
@@ -3170,6 +3289,12 @@ impl App {
                     let suite = suite.to_string();
                     self.rendus.retain(|k, _| cle_edition(k).map_or(true, |(u, r, s)| u != uid || s != suite || r >= rev));
                 }
+                let mut rendu = rendu;
+                if self.teintes != self.teintes_du_calcul {
+                    if let (Some(m), Some(p)) = (&rendu.maillage, self.palette_cle(&id)) {
+                        rendu.maillage = Some(Arc::new(m.reteint(&p)));
+                    }
+                }
                 self.rendus.insert(id, Arc::new(rendu));
             }
         }
@@ -3192,7 +3317,7 @@ impl App {
             // Un rendu resté sans ses diagnostics (interrompus) : le reprendre en entier
             choix = voulues.iter().filter(|c| self.rendus.get(*c).is_some_and(|r| r.diagnostics_en_cours)).find_map(|c| self.a_calculer(c).map(|x| (c.clone(), x)));
         }
-        let Some((id, (arbre, couleur, toutes, etape))) = choix else {
+        let Some((id, (arbre, palette, toutes, etape))) = choix else {
             if courant.is_none() {
                 self.suivre_lod(&voulues);
             }
@@ -3215,11 +3340,11 @@ impl App {
             csg::avancer(Some(&t.suivi), |a| a.arret = true);
             self.lod_vus.remove(&t.cle);
         }
-        let couleur = couleur.map(|c| c as f32 / 255.0);
         let suivi = Arc::new(csg::Suivi::default());
         let annule = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cache = self.cache_de(&id);
-        self.calcul = Some((id, calculer(arbre, [couleur[0], couleur[1], couleur[2]], toutes, etape, suivi.clone(), annule.clone(), cache)));
+        self.calcul = Some((id, calculer(arbre, palette, toutes, etape, suivi.clone(), annule.clone(), cache)));
+        self.teintes_du_calcul = self.teintes;
         self.debut_calcul = Some(std::time::Instant::now());
         self.avancement = Some(suivi);
         self.annule = Some(annule);
@@ -3742,6 +3867,7 @@ impl App {
     fn contenu_panneau(&mut self, cx: &mut Cx, p: Panneau, onglets: Rect, corps: Rect) {
         match p {
             Panneau::Interface => self.interface(cx, onglets, corps),
+            Panneau::Aspects => self.panneau_aspects(cx, onglets, corps),
             _ => {
                 let titre = PANNEAUX.iter().find(|e| e.0 == p).map_or("", |e| e.3);
                 let texte = cx.couleurs().texte;
@@ -3919,7 +4045,7 @@ impl App {
                 relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
                 geste_meca = self.contenu_meca(cx, &mut b, &c, &mut nouvelle);
             }
-            Panneau::Constructions | Panneau::Interface => {
+            Panneau::Constructions | Panneau::Interface | Panneau::Aspects => {
                 // L'assemblage en cours du verse de la cellule active
                 let actif = self.cellules.get(&self.active).map(|c| c.verse);
                 // (un assemblage libre de plusieurs briques, ou la modification d'une
@@ -4057,6 +4183,168 @@ impl App {
 
     /// Le panneau Interface : l'apparence et le clavier, appliqués dès l'image suivante
     /// et enregistrés dans le fichier des réglages ; l'état de l'accès aux fichiers.
+    /// Les briques du catalogue qui utilisent l'aspect `id` (leur nom).
+    fn usages_aspect(&self, id: &str) -> Vec<String> {
+        let Some(c) = self.catalogue.as_ref() else { return Vec::new() };
+        c.briques.iter().filter(|b| b.aspect == id || b.csg.as_ref().is_some_and(|a| a.etapes.iter().any(|e| e.aspect == id))).map(|b| b.nom.clone()).collect()
+    }
+
+    /// Enregistre l'aspect `a` et le met dans le catalogue ; les rendus se refont
+    /// avec ses teintes (le cache des niveaux de détail ne garde que son id).
+    fn garder_aspect(&mut self, a: crate::modele::Aspect) -> Result<(), String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        Stock::new(dossier).enregistrer_aspect(&a)?;
+        let c = self.catalogue.as_mut().ok_or("catalogue non lu")?;
+        match c.aspects.iter_mut().find(|x| x.id == a.id) {
+            Some(x) => *x = a,
+            None => c.aspects.push(a),
+        }
+        self.reteindre();
+        Ok(())
+    }
+
+    /// Un nouvel aspect, gris et satiné, choisi aussitôt ; renvoie son id.
+    fn nouvel_aspect(&mut self) -> Result<String, String> {
+        let id = format!("as-{}", base36(maintenant_ms()));
+        let n = self.catalogue.as_ref().map_or(0, |c| c.aspects.len()) + 1;
+        self.garder_aspect(crate::modele::Aspect { id: id.clone(), nom: format!("aspect {n}"), couleur: [0x9a, 0x9a, 0x9a, 255], brillance: 0.3 })?;
+        self.aspect_choisi = Some(id.clone());
+        self.jeter_aspect = false;
+        Ok(id)
+    }
+
+    /// Change un réglage de l'aspect `id` (0 : nom, 1 : couleur `#rrggbb`, 2 :
+    /// brillance de 0 à 1).
+    fn modifier_aspect(&mut self, id: &str, j: usize, texte: &str) -> Result<(), String> {
+        let mut a = self.catalogue.as_ref().and_then(|c| c.aspect(id)).cloned().ok_or(format!("aspect inconnu : {id}"))?;
+        let t = texte.trim();
+        match j {
+            0 if t.is_empty() => return Err("un aspect a besoin d'un nom".into()),
+            0 => a.nom = t.into(),
+            1 => a.couleur = crate::modele::couleur_stricte(t).ok_or(format!("« {t} » : une couleur s'écrit #rrggbb"))?,
+            _ => {
+                let x: f64 = t.replace(',', ".").parse().map_err(|_| format!("« {t} » n'est pas un nombre"))?;
+                if !(0.0..=1.0).contains(&x) {
+                    return Err("la brillance va de 0 (mat) à 1 (poli)".into());
+                }
+                a.brillance = x;
+            }
+        }
+        self.garder_aspect(a)
+    }
+
+    /// Met l'aspect `id` à la corbeille ; les faces qui le portaient deviennent
+    /// neutres (la couleur de leur brique).
+    fn supprimer_aspect(&mut self, id: &str) -> Result<String, String> {
+        let nom = self.catalogue.as_ref().and_then(|c| c.aspect(id)).map(|a| a.nom.clone()).ok_or(format!("aspect inconnu : {id}"))?;
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let dest = Stock::new(dossier).jeter_aspect(id)?;
+        if let Some(c) = self.catalogue.as_mut() {
+            c.aspects.retain(|a| a.id != id);
+        }
+        if self.aspect_choisi.as_deref() == Some(id) {
+            self.aspect_choisi = None;
+        }
+        self.jeter_aspect = false;
+        self.reteindre();
+        Ok(format!("« {nom} » mis à la corbeille ({})", dest.display()))
+    }
+
+    /// Le panneau Aspects : la liste des aspects, et les réglages de celui choisi.
+    fn panneau_aspects(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
+        let texte = cx.couleurs().texte;
+        cx.text_at(onglets.x, onglets.cy(), "Aspects", 15.0, texte);
+        let mut b = cx.body(PANNEAU_ASPECTS, corps, &self.scrolls);
+        let aspects: Vec<crate::modele::Aspect> = self.catalogue.as_ref().map(|c| c.aspects.clone()).unwrap_or_default();
+        let nouveau = cx.section_lien(&mut b, sub_id(PANNEAU_ASPECTS, 1), "ASPECTS", "Nouveau");
+        if let Some(x) = &self.avis_aspects {
+            cx.note(&mut b, x);
+        }
+        if aspects.is_empty() {
+            cx.note(&mut b, "Aucun aspect : « Nouveau » en crée un.");
+        }
+        let mut choix: Option<Option<String>> = None;
+        let mut nouvelle: Option<Saisie> = None;
+        // (réglage, valeur) choisi d'un toucher : 1 couleur, 2 brillance
+        let mut reglage: Option<(usize, String)> = None;
+        let mut jeter: Option<bool> = None;
+        for (i, a) in aspects.iter().enumerate() {
+            let est = self.aspect_choisi.as_deref() == Some(a.id.as_str());
+            let usages = self.usages_aspect(&a.id);
+            let info = format!("{} · {}", fr(a.brillance), match usages.len() {
+                0 => "inutilisé".to_string(),
+                1 => "1 brique".to_string(),
+                n => format!("{n} briques"),
+            });
+            if cx.row_info(&mut b, sub_id(PANNEAU_ASPECTS, 100 + i), &a.nom, Some(a.couleur), &info, est) {
+                choix = Some(if est { None } else { Some(a.id.clone()) });
+            }
+            if !est {
+                continue;
+            }
+            let valeurs = [a.nom.clone(), stock::couleur(a.couleur), fr(a.brillance)];
+            for (j, (libelle, v)) in ["nom", "couleur", "brillance"].into_iter().zip(valeurs).enumerate() {
+                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| sub_id(CHAMPS_ASPECT, j * 4 + k), libelle, vec![(Champ::Aspect(j), v)], 0, &a.id);
+            }
+            let palette = self.palette(a.couleur);
+            let k = palette.iter().position(|c| *c == a.couleur);
+            if let Some(k) = cx.pastilles(&mut b, sub_id(PANNEAU_ASPECTS, 2), &palette, k) {
+                reglage = Some((1, stock::couleur(palette[k])));
+            }
+            let niveaux = [("mat", 0.0), ("satiné", 0.3), ("brillant", 0.6), ("poli", 0.9)];
+            let l: Vec<String> = niveaux.iter().map(|(n, x)| if (a.brillance - x).abs() < 1e-9 { format!("[{n}]") } else { n.to_string() }).collect();
+            if let Some(k) = cx.liens(&mut b, sub_id(PANNEAU_ASPECTS, 3), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                reglage = Some((2, niveaux[k].1.to_string()));
+            }
+            cx.note(&mut b, &match usages.len() {
+                0 => "Aucune brique du catalogue ne l'utilise.".to_string(),
+                n if n <= 4 => format!("Utilisé par : {}.", usages.join(", ")),
+                n => format!("Utilisé par {n} briques, dont {}.", usages[..3].join(", ")),
+            });
+            if self.jeter_aspect {
+                cx.note(&mut b, &if usages.is_empty() { "Mettre cet aspect à la corbeille ?".to_string() } else { format!("Les faces qui le portent dans {} brique{} deviendront neutres (couleur de la brique), jusqu'à ce qu'il revienne de la corbeille.", usages.len(), if usages.len() > 1 { "s" } else { "" }) });
+                match cx.liens(&mut b, sub_id(PANNEAU_ASPECTS, 4), &["Confirmer la suppression", "Fermer"]) {
+                    Some(0) => jeter = Some(true),
+                    Some(_) => jeter = Some(false),
+                    None => {}
+                }
+            } else if cx.liens(&mut b, sub_id(PANNEAU_ASPECTS, 5), &["Supprimer l'aspect"]).is_some() {
+                self.jeter_aspect = true;
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+        if nouveau {
+            match self.nouvel_aspect() {
+                Ok(_) => self.avis_aspects = None,
+                Err(x) => self.avis_aspects = Some(x),
+            }
+        }
+        if let Some(c) = choix {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.aspect_choisi = c;
+            self.jeter_aspect = false;
+            self.avis_aspects = None;
+        }
+        if let (Some((j, v)), Some(id)) = (reglage, self.aspect_choisi.clone()) {
+            self.avis_aspects = self.modifier_aspect(&id, j, &v).err();
+        }
+        match (jeter, self.aspect_choisi.clone()) {
+            (Some(true), Some(id)) => self.avis_aspects = Some(self.supprimer_aspect(&id).unwrap_or_else(|x| x)),
+            (Some(false), _) => self.jeter_aspect = false,
+            _ => {}
+        }
+        // Un autre champ prend le focus : le précédent est validé d'abord
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.avis_aspects = None;
+            self.saisie = Some(n);
+        }
+    }
+
     fn interface(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         cx.clip(Some(onglets));
         self.onglet_interface = cx.tabs(id("onglets-interface"), onglets.x, onglets.y, &["Apparence", "Clavier", "Système"], self.onglet_interface);
@@ -4405,6 +4693,48 @@ impl App {
                 Ok(format!("{} étapes ({hors} hors de l'arbre), racine {}, étape choisie {choisie}, révision {}", a.etapes.len(), a.racine, e.revision))
             })(),
             "nouvelle-brique" => self.nouvelle_brique(),
+            "aspect-nouveau" => self.nouvel_aspect().map(|id| format!("aspect {id} créé et choisi")),
+            "aspect-choisir" => (|| {
+                let q = m.get(1..).map(|x| x.join(" ")).unwrap_or_default();
+                if q == "aucun" {
+                    self.aspect_choisi = None;
+                    return Ok("aucun aspect choisi".into());
+                }
+                let a = self.catalogue.as_ref().and_then(|c| c.aspects.iter().find(|a| a.id == q || a.nom.eq_ignore_ascii_case(&q))).ok_or(format!("aspect inconnu : {q}"))?;
+                let id = a.id.clone();
+                self.aspect_choisi = Some(id.clone());
+                self.jeter_aspect = false;
+                Ok(format!("aspect {id} choisi"))
+            })(),
+            "aspect-nom" | "aspect-couleur" | "aspect-brillance" => (|| {
+                let id = self.aspect_choisi.clone().ok_or("aucun aspect choisi (aspect-choisir)")?;
+                let j = ["aspect-nom", "aspect-couleur", "aspect-brillance"].iter().position(|x| *x == m[0]).unwrap_or(0);
+                self.modifier_aspect(&id, j, &m.get(1..).map(|x| x.join(" ")).unwrap_or_default())?;
+                let a = self.catalogue.as_ref().and_then(|c| c.aspect(&id)).ok_or("aspect perdu")?;
+                Ok(format!("{} « {} » {} brillance {}", a.id, a.nom, stock::couleur(a.couleur), a.brillance))
+            })(),
+            "aspect-supprimer" => (|| {
+                let id = self.aspect_choisi.clone().ok_or("aucun aspect choisi (aspect-choisir)")?;
+                self.supprimer_aspect(&id)
+            })(),
+            "aspects" => Ok(self.catalogue.as_ref().map_or("catalogue non lu".into(), |c| c.aspects.iter().map(|a| format!("{} « {} » brillance {}", a.id, a.nom, a.brillance)).collect::<Vec<_>>().join("\n"))),
+            "aspect" => (|| {
+                let aide = "aspect <brique|etape> <id|nom|aucun> (copie de travail de la cellule active ; etape : l'étape choisie)";
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let quoi = m.get(2..).map(|x| x.join(" ")).unwrap_or_default();
+                let aspect = match quoi.as_str() {
+                    "" => return Err(aide.into()),
+                    "aucun" => String::new(),
+                    q => self.catalogue.as_ref().and_then(|c| c.aspects.iter().find(|a| a.id == q || a.nom.eq_ignore_ascii_case(q))).map(|a| a.id.clone()).ok_or(format!("aspect inconnu : {q}"))?,
+                };
+                let etape = match m.get(1).map(|x| x.as_str()) {
+                    Some("brique") => None,
+                    Some("etape") => Some(self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.choisie.clone()).ok_or("aucune étape choisie")?),
+                    _ => return Err(aide.into()),
+                };
+                self.changer_aspect(vi, etape.as_deref(), &aspect)?;
+                Ok(format!("aspect {} : {}", etape.as_deref().unwrap_or("de la brique"), if aspect.is_empty() { "aucun" } else { &aspect }))
+            })(),
             "exporter" => (|| {
                 let aide = "exporter <brique> <niveau>";
                 let n: usize = m.last().and_then(|x| x.parse().ok()).filter(|n| *n < csg::NIVEAUX).ok_or(aide)?;
@@ -4828,7 +5158,7 @@ fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier
     if !dessus {
         cx.text_at(x0, y + h / 2.0, libelle, 13.5, pale);
     }
-    let texte = champs.iter().any(|c| matches!(c.0, Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage));
+    let texte = champs.iter().any(|c| matches!(c.0, Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Aspect(0 | 1)));
     let w = if texte { larg(xl) } else if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
     for (j, (ch, valeur)) in champs.into_iter().enumerate() {
         let c = cle(j);
