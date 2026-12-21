@@ -156,9 +156,25 @@ une brique devient ainsi une primitive figée, plus légère, d'une autre.
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
 outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union donne
 aux faces sans aspect celui de la chose à laquelle elles s'unissent ; l'aspect de
-la brique, s'il est posé, couvre tout. Ils se choisissent dans les modes Étapes
-et Recette ; le panneau Aspects (la palette, dans la barre du bas) les crée, les
-règle et les supprime, et les rendus se reteignent aussitôt.
+la brique, s'il est posé, couvre ses faces restées neutres. Une brique ne porte
+plus de couleur : elle référence un aspect de la bibliothèque. Ils se
+choisissent dans les modes Étapes et Recette ; le panneau Aspects (la palette,
+dans la barre du bas) les crée, les règle en teinte, saturation et luminosité,
+et les supprime, et les rendus se reteignent aussitôt.
+
+## Procédures
+
+Une procédure est un script [Rhai](https://rhai.rs) rangé sur le disque, qui
+fabrique une pièce à partir de paramètres : une vis, un écrou, une rondelle,
+une tige filetée (la visserie ISO, portée de MeshCraft, est fournie). Son
+en-tête déclare ses paramètres (nombre, entier, choix), et le script écrit ses
+cotes en millimètres ; une échelle en base 10 les convertit en unités (×0,01 par
+défaut : un goujon de 6 mm sort avec un rayon de 0,03).
+
+Le mode **Procédures** en donne la liste et, pour la choisie, ses paramètres
+d'essai, son échelle, son diagnostic (triangles, volume, boîte, ou l'erreur et
+sa ligne) et son script ; le mode **Aperçu** montre sa pièce en 3D, recalculée
+en fond à chaque changement.
 
 ## Les données
 
@@ -170,6 +186,8 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
     meca/liaisons/<id>.liaison        une liaison et ses degrés de liberté
     constructions/<id>.construction   un assemblage, autonome
     aspects/<id>.aspect               un aspect de faces : couleur, brillance
+    palette.txt                       les couleurs de sélection rapide du panneau Aspects
+    procedures/<id>.procedure         une procédure : script Rhai et ses paramètres
     brouillons/                       les constructions en cours de modification
     import/                           les fichiers OBJ à importer, les niveaux exportés
     corbeille/                        ce qui a été supprimé, récupérable
@@ -190,7 +208,7 @@ Le script vérifie les outils nécessaires (Rust, zipalign, apksigner, JDK…) e
 indique les paquets à installer. Le [tutoriel](docs/tutoriel.md) détaille toute
 la chaîne. Dépendances Rust : [fontdue](https://crates.io/crates/fontdue) pour
 le texte, [boolmesh](https://crates.io/crates/boolmesh) pour les opérations
-booléennes ; le rendu est en OpenGL ES, l'interface est faite maison.
+booléennes, [rhai](https://crates.io/crates/rhai) pour les procédures ; le rendu est en OpenGL ES, l'interface est faite maison.
 
 ## Pilotage
 

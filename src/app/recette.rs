@@ -679,7 +679,7 @@ impl App {
         let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
         let mut aspect_brique = None;
         if !aspects.is_empty() {
-            cx.note(&mut b, "Aspect de toute la brique (remplace celui de ses choses) :");
+            cx.note(&mut b, "Aspect de la brique (ses faces sans aspect propre) :");
             aspect_brique = liens_aspects(cx, &mut b, sub_id(ACTIONS_RECETTE, 1000 + f as usize), &aspects, &e.brique.aspect);
         }
         if let Some(x) = &self.avis_modeleur {

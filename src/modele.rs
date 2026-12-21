@@ -282,9 +282,10 @@ pub struct Construction {
     pub briques: Vec<Brique>,
     pub types: Vec<TypeSlot>,
     pub liaisons: Vec<Liaison>,
+    /// Les aspects qu'utilisent ses briques embarquées.
+    pub aspects: Vec<Aspect>,
 }
 
-/// `#rrggbb` en couleur ; gris si illisible.
 /// Une couleur `#rrggbb` (le dièse est facultatif) ; rien si elle est mal écrite.
 pub fn couleur_stricte(s: &str) -> Option<Color> {
     let h = s.trim().trim_start_matches('#');
@@ -295,6 +296,87 @@ pub fn couleur_stricte(s: &str) -> Option<Color> {
     }
 }
 
+/// La teinte (0 à 360°), la saturation et la luminosité (0 à 1) d'une couleur.
+pub fn tsl(c: Color) -> [f32; 3] {
+    let [r, g, b] = [c[0], c[1], c[2]].map(|x| x as f32 / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return [0.0, 0.0, l];
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-6);
+    let h = if max == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    [h, s.min(1.0), l]
+}
+
+/// La couleur d'une teinte (0 à 360°), d'une saturation et d'une luminosité (0 à 1).
+pub fn de_tsl([h, s, l]: [f32; 3]) -> Color {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h.rem_euclid(360.0) / 60.0;
+    let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let q = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    [q(r), q(g), q(b), 255]
+}
+
+/// Le nom courant d'une couleur : rouge, gris, brun…
+pub fn nom_couleur(c: Color) -> &'static str {
+    let [h, s, l] = tsl(c);
+    if l < 0.12 {
+        "noir"
+    } else if l > 0.92 {
+        "blanc"
+    } else if s < 0.15 {
+        "gris"
+    } else if (15.0..45.0).contains(&h) && l < 0.45 {
+        "brun"
+    } else if !(15.0..345.0).contains(&h) {
+        "rouge"
+    } else if h < 45.0 {
+        "orange"
+    } else if h < 70.0 {
+        "jaune"
+    } else if h < 165.0 {
+        "vert"
+    } else if h < 190.0 {
+        "cyan"
+    } else if h < 255.0 {
+        "bleu"
+    } else if h < 290.0 {
+        "violet"
+    } else {
+        "rose"
+    }
+}
+
+/// L'aspect satiné tiré d'une couleur de brique d'avant la 0.58 : son id dit sa
+/// couleur (`as-9e0000`), il se refait donc à l'identique où il manque.
+pub fn aspect_de_couleur(c: Color) -> Aspect {
+    let hex = format!("{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+    Aspect { id: format!("as-{hex}"), nom: format!("{} {hex}", nom_couleur(c)), couleur: c, brillance: 0.3 }
+}
+
+/// La couleur d'un id d'aspect tiré d'une couleur (`as-9e0000`).
+pub fn couleur_d_aspect(id: &str) -> Option<Color> {
+    id.strip_prefix("as-").filter(|h| h.len() == 6).and_then(couleur_stricte)
+}
+
+/// `#rrggbb` en couleur ; gris si illisible.
 pub fn couleur(s: &str) -> Color {
     let h = s.trim_start_matches('#');
     let c = |i: usize| h.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok());
@@ -316,8 +398,12 @@ pub struct Catalogue {
     /// lecture (nom, motif).
     pub constructions: Vec<Construction>,
     pub refus: Vec<(String, String)>,
-    /// Les aspects de faces (`Briques/aspects`).
+    /// Les aspects de faces (`Briques/aspects`), et les couleurs proposées pour
+    /// les régler (`Briques/palette.txt`).
     pub aspects: Vec<Aspect>,
+    pub palette: Vec<Color>,
+    /// Les procédures (`Briques/procedures`).
+    pub procedures: Vec<crate::procedure::Procedure>,
 }
 
 impl Catalogue {
@@ -335,6 +421,8 @@ impl Catalogue {
         c.constructions = constructions.objets;
         let aspects = st.aspects();
         c.aspects = aspects.objets;
+        c.palette = st.palette(&c.aspects);
+        c.procedures = st.procedures();
         c.refus.extend(aspects.refus.into_iter().map(|(f, e)| (format!("aspects/{f}"), e)));
         for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
             c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));

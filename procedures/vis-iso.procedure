@@ -1,0 +1,131 @@
+//! nom = Vis ISO
+//! description = Vis métrique ISO (filet à 60°, pas gros, à droite), tête hexagonale (ISO 4017), cylindrique à six pans creux (ISO 4762) ou fraisée (ISO 10642).
+//! description = Cotes en mm, axe Y : la face d'appui de la tête en y = 0, la tige descend jusqu'à y = −longueur (la tête fraisée comprise).
+//! description = Tirée de MeshCraft (moteur/visserie.js), méthode par anneaux.
+//! echelle = 0.01
+//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24 = M6
+//! param tete : choix hexagonale|cylindrique|fraisee = hexagonale
+//! param longueur : nombre 1..300 = 20 -- en mm, sous la tête
+//! param filetage : choix total|partiel = total
+//! param segments : entier 6..96 = 24 -- sommets par tour (multiple de 6)
+//! param rangs : entier 2..32 = 8 -- anneaux par pas
+fn cotes(t) {
+    switch t {
+        "M2" => #{d: 2.0, p: 0.4, s: 4.0, k: 1.4, m: 1.6, dkC: 3.8, kC: 2.0, sC: 1.5, dkF: 4.4, sF: 1.3, d1: 2.2, d2: 5.0, h: 0.3},
+        "M2,5" => #{d: 2.5, p: 0.45, s: 5.0, k: 1.7, m: 2.0, dkC: 4.5, kC: 2.5, sC: 2.0, dkF: 5.5, sF: 1.5, d1: 2.7, d2: 6.0, h: 0.5},
+        "M3" => #{d: 3.0, p: 0.5, s: 5.5, k: 2.0, m: 2.4, dkC: 5.5, kC: 3.0, sC: 2.5, dkF: 6.72, sF: 2.0, d1: 3.2, d2: 7.0, h: 0.5},
+        "M4" => #{d: 4.0, p: 0.7, s: 7.0, k: 2.8, m: 3.2, dkC: 7.0, kC: 4.0, sC: 3.0, dkF: 8.96, sF: 2.5, d1: 4.3, d2: 9.0, h: 0.8},
+        "M5" => #{d: 5.0, p: 0.8, s: 8.0, k: 3.5, m: 4.7, dkC: 8.5, kC: 5.0, sC: 4.0, dkF: 11.2, sF: 3.0, d1: 5.3, d2: 10.0, h: 1.0},
+        "M6" => #{d: 6.0, p: 1.0, s: 10.0, k: 4.0, m: 5.2, dkC: 10.0, kC: 6.0, sC: 5.0, dkF: 13.44, sF: 4.0, d1: 6.4, d2: 12.0, h: 1.6},
+        "M8" => #{d: 8.0, p: 1.25, s: 13.0, k: 5.3, m: 6.8, dkC: 13.0, kC: 8.0, sC: 6.0, dkF: 17.92, sF: 5.0, d1: 8.4, d2: 16.0, h: 1.6},
+        "M10" => #{d: 10.0, p: 1.5, s: 16.0, k: 6.4, m: 8.4, dkC: 16.0, kC: 10.0, sC: 8.0, dkF: 22.4, sF: 6.0, d1: 10.5, d2: 20.0, h: 2.0},
+        "M12" => #{d: 12.0, p: 1.75, s: 18.0, k: 7.5, m: 10.8, dkC: 18.0, kC: 12.0, sC: 10.0, dkF: 26.88, sF: 8.0, d1: 13.0, d2: 24.0, h: 2.5},
+        "M16" => #{d: 16.0, p: 2.0, s: 24.0, k: 10.0, m: 14.8, dkC: 24.0, kC: 16.0, sC: 14.0, dkF: 33.6, sF: 10.0, d1: 17.0, d2: 30.0, h: 3.0},
+        "M20" => #{d: 20.0, p: 2.5, s: 30.0, k: 12.5, m: 18.0, dkC: 30.0, kC: 20.0, sC: 17.0, dkF: 40.32, sF: 12.0, d1: 21.0, d2: 37.0, h: 3.0},
+        "M24" => #{d: 24.0, p: 3.0, s: 36.0, k: 15.0, m: 21.5, dkC: 36.0, kC: 24.0, sC: 19.0, dkF: 48.0, sF: 14.0, d1: 25.0, d2: 44.0, h: 4.0},
+        _ => { throw "taille inconnue : " + t; }
+    }
+}
+
+// Le filet ISO d'une taille : diamètre, pas, profondeur 5H/8, sommet p/8, gorge p/4
+fn filet_iso(T) {
+    let p = T.p;
+    #{d: T.d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0, som: p / 8.0, gor: p / 4.0}
+}
+
+// Rayon de la surface filetée à la phase u ∈ [0, p) : sommet plat, flanc, gorge
+// plate, flanc
+fn profil(u, F) {
+    let p = F.p; let c = F.som; let g = F.gor; let h = F.prof; let rmaj = F.d / 2.0;
+    let f = (p - c - g) / 2.0;
+    if u < c { return rmaj; }
+    if u < c + f { return rmaj - h * (u - c) / f; }
+    if u < c + f + g { return rmaj - h; }
+    rmaj - h + h * (u - c - f - g) / f
+}
+
+// Anneau fileté à la hauteur y (hélice à droite) : n rayons, bornés à `haut` (vis,
+// chanfrein) ou à `bas` (écrou, chanfrein du taraudage) ; -1 : sans borne
+fn anneau_filete(y, F, n, haut, bas) {
+    let p = F.p;
+    let l = [];
+    for k in 0..n {
+        let u = (y + p * k.to_float() / n.to_float()) % p;
+        if u < 0.0 { u += p; }
+        let r = profil(u, F);
+        if haut >= 0.0 && r > haut { r = haut; }
+        if bas >= 0.0 && r < bas { r = bas; }
+        l.push(r);
+    }
+    l
+}
+
+// Hauteurs régulières de y0 à y1 (comprises), au plus `dy` l'une de l'autre
+fn hauteurs(y0, y1, dy) {
+    let n = ceiling(abs(y1 - y0) / dy - 1e-9).to_int();
+    if n < 1 { n = 1; }
+    let l = [];
+    for j in 0..=n { l.push(y0 + (y1 - y0) * j.to_float() / n.to_float()); }
+    l
+}
+
+// Sommets par tour : un multiple de 6, pour tomber sur les angles des pans
+fn tour(segments) {
+    let n = (segments / 6) * 6;
+    if n < 6 { 6 } else { n }
+}
+
+let T = cotes(taille);
+let F = filet_iso(T);
+let n = tour(segments);
+let p = F.p;
+let R = F.d / 2.0;
+let rf = R - F.prof;
+let kF = (T.dkF - T.d) / 2.0;
+let utile = if tete == "fraisee" { longueur - kF } else { longueur };
+if utile <= 0.0 { throw "plus courte que sa tête fraisée"; }
+let filetee = if filetage == "partiel" { min(utile, 2.0 * T.d + 6.0) } else { utile };
+let lisse = utile - filetee;
+let haut = if tete == "fraisee" { -kF } else { 0.0 };
+let L = -haut + lisse + filetee;
+let fin = -L + filetee;
+
+// Le filet, chanfreiné à 45° en bout depuis le fond du filet, puis la partie lisse
+let l = [#{y: -L, axe: true}];
+for y in hauteurs(-L, fin, p / rangs.to_float()) {
+    l.push(#{y: y, r: anneau_filete(y, F, n, rf + (y + L), -1.0)});
+}
+if fin < haut - 1e-9 {
+    let y = min(fin + p / rangs.to_float(), haut);
+    l.push(#{y: y, r: R});
+    if y < haut - 1e-9 { l.push(#{y: haut, r: R}); }
+}
+
+// La tête
+switch tete {
+    "hexagonale" => {
+        if R >= T.s / 2.0 { throw "diamètre plus grand que la tête"; }
+        let hex = hexagone(T.s, n);
+        l.push(#{y: 0.0, r: hex});
+        l.push(#{y: T.k, r: hex});
+        l.push(#{y: T.k, axe: true});
+    }
+    "cylindrique" => {
+        let creux = hexagone(T.sC, n);
+        let t = T.kC / 2.0;
+        l.push(#{y: 0.0, r: T.dkC / 2.0});
+        l.push(#{y: T.kC, r: T.dkC / 2.0});
+        l.push(#{y: T.kC, r: creux});
+        l.push(#{y: T.kC - t, r: creux});
+        l.push(#{y: T.kC - t, axe: true});
+    }
+    _ => {
+        let creux = hexagone(T.sF, n);
+        let t = 0.6 * kF;
+        l.push(#{y: 0.0, r: T.dkF / 2.0});
+        l.push(#{y: 0.0, r: creux});
+        l.push(#{y: -t, r: creux});
+        l.push(#{y: -t, axe: true});
+    }
+}
+anneaux(l, n)

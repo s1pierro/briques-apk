@@ -97,6 +97,10 @@ pub enum Icon {
     Sliders,
     /// Le panneau Aspects (dev-rust/icons/tabler--palette.svg).
     Palette,
+    /// Le mode Procédures (dev-rust/icons/tabler--script.svg).
+    Script,
+    /// Le mode Aperçu d'une procédure (dev-rust/icons/tabler--eye.svg).
+    Oeil,
     Help,
     Close,
     /// Trois points : le menu d'une fenêtre.
@@ -419,6 +423,8 @@ impl Cx<'_> {
             Icon::ListeSlots => self.trace_svg(S1P_LISTE_SLOTS, r, t, color),
             Icon::Brique => self.trace_svg(S1P_BRIQUE, r, t, color),
             Icon::Palette => self.trace_svg(TABLER_PALETTE, r, t, color),
+            Icon::Script => self.trace_svg(TABLER_SCRIPT, r, t, color),
+            Icon::Oeil => self.trace_svg(TABLER_OEIL, r, t, color),
             Icon::Meca => self.trace_svg(S1P_MECA, r, t, color),
             Icon::Constructions => self.trace_svg(S1P_CONSTRUCTIONS, r, t, color),
             Icon::Assembleur => self.trace_svg(S1P_ASSEMBLEUR, r, t, color),
@@ -826,8 +832,9 @@ impl Cx<'_> {
     }
 
     /// Une rangée de pastilles de couleur, passant à la ligne s'il le faut ; la
-    /// choisie est cerclée de l'accent. Renvoie le rang de la pastille touchée.
-    pub fn pastilles(&mut self, b: &mut Body, id: Id, couleurs: &[Color], choisie: Option<usize>) -> Option<usize> {
+    /// choisie est cerclée de l'accent. Avec `plus`, une pastille « + » les suit
+    /// (son rang : le nombre de couleurs). Renvoie le rang de la pastille touchée.
+    pub fn pastilles(&mut self, b: &mut Body, id: Id, couleurs: &[Color], choisie: Option<usize>, plus: bool) -> Option<usize> {
         let (dp, c) = (self.dp, self.couleurs());
         let s = 26.0 * dp;
         let ecart = 12.0 * dp;
@@ -851,6 +858,23 @@ impl Cx<'_> {
             self.dl.rrect(r.inset(-1.0 * dp), s / 2.0 + 1.0 * dp, c.ligne);
             self.dl.rrect(r, s / 2.0, *col);
             x += s + ecart;
+        }
+        if plus {
+            if x > b.x + 4.0 * dp && x + s > b.x + b.w {
+                (x, y) = (b.x + 4.0 * dp, y + h);
+            }
+            let r = Rect::new(x, y + (h - s) / 2.0, s, s);
+            let k = sub_id(id, couleurs.len());
+            if self.ui.click(k, r.inset(-5.0 * dp), Some(b.id)) {
+                touche = Some(couleurs.len());
+            }
+            if choisie == Some(couleurs.len()) || self.ui.pressed(k) {
+                self.dl.rrect(r.inset(-5.0 * dp), s / 2.0 + 5.0 * dp, c.accent);
+                self.dl.rrect(r.inset(-2.5 * dp), s / 2.0 + 2.5 * dp, c.fond);
+            }
+            self.dl.rrect(r.inset(-1.0 * dp), s / 2.0 + 1.0 * dp, c.ligne);
+            self.dl.rrect(r, s / 2.0, c.fond);
+            self.icon(r.inset(s * 0.22), Icon::Plus, c.texte);
         }
         b.y = y + h;
         touche
@@ -1098,6 +1122,10 @@ const S1P_RETOURNER: &str = "M12 3.5L18 9.5H6Z M12 20.5L6 14.5H18Z M3 12H5 M8 12
 const TDESIGN_DOSSIER_IMPORT: &str = "M13 20L22 20L22 6L11 6L9 3.5L2 3.5L2 11.75 M6.042 21.502L9.502 18.002L6.042 14.502 M8.3 18.002L0.998 18.002";
 /// dev-rust/icons/tabler--palette.svg, ses arcs changés en segments.
 const TABLER_PALETTE: &str = "M12 21 L10.244 20.827 L8.556 20.315 L7 19.483 L5.636 18.364 L4.517 17 L3.685 15.444 L3.173 13.756 L3 12 L3.173 10.244 L3.685 8.556 L4.517 7 L5.636 5.636 L7 4.517 L8.556 3.685 L10.244 3.173 L12 3 C16.97 3 21 6.582 21 11 C21 12.06 20.526 13.078 19.682 13.828 C18.838 14.578 17.693 15 16.5 15 L14 15 L13.141 15.178 L12.442 15.707 L12.035 16.484 L12.001 17.361 L12.344 18.168 L13 18.75 L13.349 19.287 L13.4 19.925 L13.14 20.51 L12.632 20.9 L12 21 M9.5 10.5 L9.207 11.207 L8.5 11.5 L7.793 11.207 L7.5 10.5 L7.793 9.793 L8.5 9.5 L9.207 9.793 L9.5 10.5 M13.5 7.5 L13.207 8.207 L12.5 8.5 L11.793 8.207 L11.5 7.5 L11.793 6.793 L12.5 6.5 L13.207 6.793 L13.5 7.5 M17.5 10.5 L17.207 11.207 L16.5 11.5 L15.793 11.207 L15.5 10.5 L15.793 9.793 L16.5 9.5 L17.207 9.793 L17.5 10.5";
+/// dev-rust/icons/tabler--script.svg et tabler--eye.svg, arcs et courbes changés
+/// en segments et en courbes cubiques.
+const TABLER_SCRIPT: &str = "M17 20 L6 20 L5.073 19.853 L4.237 19.427 L3.573 18.763 L3.147 17.927 L3 17 L3.147 16.073 L3.573 15.237 L4.237 14.573 L5.073 14.147 L6 14 L17 14 L16.073 14.147 L15.237 14.573 L14.573 15.237 L14.147 16.073 L14 17 L14.147 17.927 L14.573 18.763 L15.237 19.427 L16.073 19.853 L17 20 L18 20 L18.469 19.963 L18.927 19.853 L19.362 19.673 L19.763 19.427 L20.121 19.121 L20.427 18.763 L20.673 18.362 L20.853 17.927 L20.963 17.469 L21 17 L21 6 L20.975 5.687 L20.902 5.382 L20.782 5.092 L20.618 4.824 L20.414 4.586 L20.176 4.382 L19.908 4.218 L19.618 4.098 L19.313 4.025 L19 4 L9 4 L8.687 4.025 L8.382 4.098 L8.092 4.218 L7.824 4.382 L7.586 4.586 L7.382 4.824 L7.218 5.092 L7.098 5.382 L7.025 5.687 L7 6 L7 14";
+const TABLER_OEIL: &str = "M10 12 L10.098 12.618 L10.382 13.176 L10.824 13.618 L11.382 13.902 L12 14 L12.618 13.902 L13.176 13.618 L13.618 13.176 L13.902 12.618 L14 12 L13.902 11.382 L13.618 10.824 L13.176 10.382 L12.618 10.098 L12 10 L11.382 10.098 L10.824 10.382 L10.382 10.824 L10.098 11.382 L10 12 M21 12 C18.6 16 15.6 18 12 18 C8.4 18 5.4 16 3 12 C5.4 8 8.4 6 12 6 C15.6 6 18.6 8 21 12";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

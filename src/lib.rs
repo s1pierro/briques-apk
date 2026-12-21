@@ -33,6 +33,7 @@ pub mod glyphes;
 pub mod lod;
 pub mod math;
 pub mod pilote;
+pub mod procedure;
 pub mod modele;
 pub mod reglages;
 pub mod renderer;

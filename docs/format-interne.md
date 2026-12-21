@@ -17,6 +17,8 @@ est dans le fichier. Le catalogue est le contenu des dossiers.
       meca/liaisons/<id>.liaison     li-qdbuh7g.liaison
       constructions/<id>.construction
       aspects/<id>.aspect            as-usine.aspect
+      palette.txt                    les couleurs de sélection rapide
+      procedures/<id>.procedure      vis-iso.procedure
 
 ## Syntaxe commune
 
@@ -44,7 +46,7 @@ Texte UTF-8, comme espace.txt :
     nom = system plate 1x2
     famille = system
     sous_famille =
-    couleur = #9e0000
+    aspect = as-9e0000
     forme = system plate 1x2 v3
     modifiee = 2026-12-18T00:52:41.193Z
     racine = smn6g64yl
@@ -105,7 +107,14 @@ Une étape `genre = transition` : `rx`, `rz`, `x`, `z`, `h_cylindre`,
 `h_transition`, `h_prisme`, `segs`, `segs_transition`.
 
 Une primitive (ou un maillage) peut porter `aspect = <id>`, et la brique aussi,
-dans son en-tête ; l'aspect de la brique couvre alors toute sa surface.
+dans son en-tête ; l'aspect de la brique couvre alors ses faces restées neutres.
+Sans aspect, une brique est d'un gris neutre.
+
+Depuis la 0.58, une brique ne porte plus de `couleur` : au premier lancement,
+chaque `couleur = #rrggbb` devient `aspect = as-rrggbb`, et l'aspect
+`as-rrggbb` (nom : la couleur en clair et son code, brillance 0.3) est créé s'il
+manque ; le fichier `.couleurs-converties` marque la conversion faite. Une
+`couleur` encore lue plus tard vaut cet aspect.
 
 ## Aspect
 
@@ -123,6 +132,9 @@ un outil qui en a un l'imprime ; les congés et chanfreins de jonction prennent
 celui de la première opérande. Les niveaux de détail en cache groupent leurs
 faces par aspect (`usemtl <id>`, `brique` pour les neutres), décrits dans
 `brique.mtl`.
+
+`palette.txt` : une couleur `#rrggbb` par ligne, les pastilles du panneau
+Aspects ; créé depuis les couleurs des aspects s'il manque.
 
 Non repris de rBang : les maillages OBJ (geoLow/Medium/High) et segConfig,
 Briques calculant sa géométrie depuis l'arbre CSG ; createdAt.
@@ -201,8 +213,54 @@ brique du catalogue a changé depuis (`modifiee` différente).
     [liaison li-qdbuh7g ddl]
     …
 
+    [aspect as-usine]
+    nom = usiné
+    …                                (les clés d'un fichier .aspect)
+
 Les liaisons embarquées sont celles dont une paire relie deux types de slots
-présents dans les briques de la construction.
+présents dans les briques de la construction. Les aspects embarqués sont ceux
+que ses briques utilisent ; à la lecture, un aspect `as-rrggbb` manquant est
+recréé depuis son id.
+
+## Procédure
+
+Un script [Rhai](https://rhai.rs), précédé d'un en-tête en lignes `//!` (des
+commentaires pour Rhai) :
+
+    //! nom = Vis ISO
+    //! description = Vis métrique ISO …      (répétable, les lignes se suivent)
+    //! echelle = 0.01
+    //! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24 = M6
+    //! param longueur : nombre 1..300 = 20 -- en mm, sous la tête
+    //! param segments : entier 6..96 = 24 -- sommets par tour (multiple de 6)
+    fn cotes(t) { … }
+    …
+    union(tete, tige)
+
+L'id est le nom du fichier. Un paramètre est `nombre a..b`, `entier a..b` ou
+`choix a|b|c`, avec sa valeur par défaut après `=` et son aide après `--`. Le
+script reçoit chaque paramètre en variable (un choix en texte), et `niveau`
+(0 : le détail le plus fin) ; ses cotes sont en millimètres, et sa dernière
+expression est la pièce, multipliée par l'échelle (1 mm du script en unités ;
+×0,01 : 100 mm font une unité). `throw "…"` dit pourquoi une pièce est
+impossible ; un calcul trop long est arrêté.
+
+Fonctions offertes, sur des pièces (volumes fermés) :
+
+- `anneaux(liste, n)` et `anneaux(liste, n, cyclique)` : un volume fait
+  d'anneaux de `n` sommets autour de Y (la méthode de MeshCraft), chacun
+  `#{y: …, r: …}` (`r` : un rayon, ou un tableau de `n` rayons) ou
+  `#{y: …, axe: true}` (un sommet sur l'axe) ; `cyclique` relie le dernier
+  anneau au premier (un tore, un écrou) ;
+- `hexagone(s, n)` : les `n` rayons d'un hexagone de `s` sur plats, pour `r` ;
+- `pave(x, y, z)`, `cylindre(r, h, segments)` (axe Y), `maillage(sommets, faces)` ;
+- `union(a, b)`, `soustraction(a, b)`, `intersection(a, b)` ;
+- `deplacer(p, x, y, z)`, `tourner(p, ax, ay, az)` (degrés, autour de X, puis
+  Y, puis Z), `echelle(p, k)` ou `echelle(p, kx, ky, kz)` ;
+- `triangles(p)`, `volume(p)`.
+
+Au premier lancement, sans dossier `procedures`, la visserie de MeshCraft est
+écrite : `vis-iso`, `ecrou-iso`, `rondelle-iso`, `tige-filetee`.
 
 ## Dans l'espace
 

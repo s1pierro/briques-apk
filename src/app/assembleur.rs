@@ -761,6 +761,7 @@ impl App {
         let poses: Vec<Pose> = prise.bloc.iter().map(|(_, _, p)| composer(c.pose, *p)).collect();
         let avant = self.verses.get(c.verse).ok_or("verse introuvable")?.instances().len();
         let meca = self.meca_vue().cloned();
+        let lib = self.bibliotheque();
         let mut graine = self.graine;
         let k = self.brouillon_mut(c.verse)?;
         let mut sources = k.briques.clone();
@@ -771,7 +772,7 @@ impl App {
                 sources.push(b.clone());
             }
         }
-        stock::completer(k, &sources, meca.as_ref(), &[]);
+        stock::completer(k, &sources, meca.as_ref(), &[], &lib);
         let n = k.instances.len();
         self.graine = graine;
         self.ecrire_brouillon(c.verse)?;
@@ -1035,6 +1036,7 @@ impl App {
         let cellules: Vec<CelluleId> = self.cellules.iter().filter(|(_, x)| x.verse == vi).map(|(g, _)| *g).collect();
         let i = sel.inst.ok_or("aucune brique sélectionnée")?;
         let meca = self.meca_vue().cloned();
+        let lib = self.bibliotheque();
         let k = self.brouillon_mut(vi)?;
         if i >= k.instances.len() {
             return Err("brique introuvable".into());
@@ -1042,7 +1044,7 @@ impl App {
         let x = k.instances.remove(i);
         let sources = k.briques.clone();
         let nom = sources.iter().find(|b| b.id == x.brique).map_or(x.brique.clone(), |b| b.nom.clone());
-        stock::completer(k, &sources, meca.as_ref(), &[]);
+        stock::completer(k, &sources, meca.as_ref(), &[], &lib);
         let reste = k.instances.len();
         // Les sélections de ce verse suivent la renumérotation des instances
         for g in cellules {

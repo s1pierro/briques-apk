@@ -203,7 +203,6 @@ fn cles_brique(b: &Brique, s: &mut Section) {
     s.mettre("nom", &b.nom);
     s.mettre("famille", &b.famille);
     s.mettre("sous_famille", &b.sous_famille);
-    s.mettre("couleur", couleur(b.couleur));
     s.mettre("forme", &b.forme);
     s.mettre("modifiee", &b.modifiee);
     if !b.origine.is_empty() {
@@ -362,7 +361,12 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
-        aspect: tete.texte("aspect"),
+        // Avant la 0.58, une brique portait une couleur : elle désigne l'aspect
+        // tiré de cette couleur
+        aspect: match tete.texte("aspect") {
+            a if !a.is_empty() => a,
+            _ => tete.get("couleur").and_then(crate::modele::couleur_stricte).map(|c| crate::modele::aspect_de_couleur(c).id).unwrap_or_default(),
+        },
     }
 }
 
@@ -400,6 +404,14 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
     let id = t.get("id").filter(|x| !x.is_empty()).ok_or("aspect sans id")?;
     Ok(Aspect { id: id.into(), nom: t.texte("nom"), couleur: crate::modele::couleur(&t.texte("couleur")), brillance: t.get("brillance").and_then(|x| x.parse().ok()).unwrap_or(0.3_f64).clamp(0.0, 1.0) })
 }
+
+/// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js).
+const PROCEDURES_DE_DEPART: [(&str, &str); 4] = [
+    ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
+    ("ecrou-iso", include_str!("../procedures/ecrou-iso.procedure")),
+    ("rondelle-iso", include_str!("../procedures/rondelle-iso.procedure")),
+    ("tige-filetee", include_str!("../procedures/tige-filetee.procedure")),
+];
 
 /// Les aspects de départ, écrits quand le dossier n'existe pas encore : la fonte
 /// brute, l'usinage et la peinture d'un cylindre de moteur.
@@ -546,6 +558,13 @@ pub fn ecrire_construction(k: &Construction) -> String {
         d.sections.push(s);
         sections_liaison(l, &["liaison", &l.id], &mut d.sections);
     }
+    for a in &k.aspects {
+        let mut s = Section::new(&["aspect", &a.id]);
+        s.mettre("nom", &a.nom);
+        s.mettre("couleur", couleur(a.couleur));
+        s.mettre("brillance", format!("{}", a.brillance));
+        d.sections.push(s);
+    }
     ecrire(&d)
 }
 
@@ -570,7 +589,17 @@ pub fn lire_construction(texte: &str) -> Result<Construction, String> {
             "brique" => k.briques.push(brique_de(id, s, &d.sections, &debut)),
             "slot" => k.types.push(type_slot_de(id, s)),
             "liaison" => k.liaisons.push(liaison_de(id, s, &d.sections, &debut)),
+            "aspect" => k.aspects.push(Aspect { id: id.clone(), nom: s.texte("nom"), couleur: crate::modele::couleur(&s.texte("couleur")), brillance: s.get("brillance").and_then(|x| x.parse().ok()).unwrap_or(0.3_f64).clamp(0.0, 1.0) }),
             _ => {}
+        }
+    }
+    // Une construction d'avant la 0.58 : les aspects tirés des couleurs de ses
+    // briques
+    for b in &k.briques {
+        if let Some(c) = crate::modele::couleur_d_aspect(&b.aspect) {
+            if !k.aspects.iter().any(|a| a.id == b.aspect) {
+                k.aspects.push(crate::modele::aspect_de_couleur(c));
+            }
         }
     }
     Ok(k)
@@ -705,6 +734,107 @@ impl Stock {
         n
     }
 
+    /// Une fois : la couleur des briques d'avant la 0.58 devient une référence à
+    /// un aspect tiré d'elle, créé dans la bibliothèque. Renvoie le nombre de
+    /// briques converties.
+    pub fn convertir_couleurs(&self) -> usize {
+        let marque = self.racine.join(".couleurs-converties");
+        if marque.exists() {
+            return 0;
+        }
+        // Les aspects de départ d'abord, s'il n'y a pas encore de bibliothèque
+        let _ = self.aspects();
+        let mut n = 0;
+        let mut couleurs: Vec<crate::draw::Color> = Vec::new();
+        if let Ok(entrees) = std::fs::read_dir(self.dossier_briques()) {
+            for p in entrees.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == EXT_BRIQUE)) {
+                let Ok(t) = std::fs::read_to_string(&p) else { continue };
+                let tete: Vec<&str> = t.lines().take_while(|l| !l.starts_with('[')).collect();
+                let Some(i) = tete.iter().position(|l| l.starts_with("couleur =")) else { continue };
+                let deja = tete.iter().any(|l| l.starts_with("aspect = "));
+                let c = crate::modele::couleur_stricte(tete[i].trim_start_matches("couleur =").trim());
+                let mut lignes: Vec<String> = t.lines().map(String::from).collect();
+                match (deja, c) {
+                    (false, Some(c)) => {
+                        lignes[i] = format!("aspect = {}", crate::modele::aspect_de_couleur(c).id);
+                        if !couleurs.contains(&c) {
+                            couleurs.push(c);
+                        }
+                    }
+                    _ => {
+                        lignes.remove(i);
+                    }
+                }
+                let mut s = lignes.join("\n");
+                if t.ends_with('\n') {
+                    s.push('\n');
+                }
+                if std::fs::write(&p, s).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+        let d = self.dossier_aspects();
+        for c in couleurs {
+            let a = crate::modele::aspect_de_couleur(c);
+            if !d.join(format!("{}.{EXT_ASPECT}", a.id)).exists() {
+                let _ = enregistrer(&d, &a.id, EXT_ASPECT, &ecrire_aspect(&a));
+            }
+        }
+        let _ = std::fs::write(&marque, "La couleur des briques d'avant la 0.58 est devenue un aspect.\n");
+        n
+    }
+
+    /// Les couleurs proposées pour régler les aspects (`palette.txt`, une
+    /// `#rrggbb` par ligne) ; faites des couleurs des aspects si le fichier manque.
+    pub fn palette(&self, aspects: &[Aspect]) -> Vec<crate::draw::Color> {
+        let f = self.racine.join("palette.txt");
+        match std::fs::read_to_string(&f) {
+            Ok(t) => t.lines().filter_map(crate::modele::couleur_stricte).collect(),
+            Err(_) => {
+                let mut l: Vec<crate::draw::Color> = Vec::new();
+                for a in aspects {
+                    if !l.contains(&a.couleur) {
+                        l.push(a.couleur);
+                    }
+                }
+                let _ = self.ecrire_palette(&l);
+                l
+            }
+        }
+    }
+
+    pub fn ecrire_palette(&self, l: &[crate::draw::Color]) -> Result<(), String> {
+        let t: String = l.iter().map(|c| format!("{}\n", couleur(*c))).collect();
+        std::fs::write(self.racine.join("palette.txt"), t).map_err(|e| format!("palette.txt : {e}"))
+    }
+
+    pub fn dossier_procedures(&self) -> PathBuf {
+        self.racine.join("procedures")
+    }
+
+    /// Les procédures, lues dans l'ordre de leur fichier ; le dossier et celles de
+    /// départ (la visserie de MeshCraft) sont créés s'il manque.
+    pub fn procedures(&self) -> Vec<crate::procedure::Procedure> {
+        let d = self.dossier_procedures();
+        if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+            for (id, t) in PROCEDURES_DE_DEPART {
+                let _ = std::fs::write(d.join(format!("{id}.{}", crate::procedure::EXT)), t);
+            }
+        }
+        let Ok(entrees) = std::fs::read_dir(&d) else { return Vec::new() };
+        let mut chemins: Vec<PathBuf> = entrees.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == crate::procedure::EXT)).collect();
+        chemins.sort();
+        chemins
+            .iter()
+            .filter_map(|p| {
+                let id = p.file_stem()?.to_string_lossy().to_string();
+                let t = std::fs::read_to_string(p).ok()?;
+                Some(crate::procedure::lire(&id, &t))
+            })
+            .collect()
+    }
+
     pub fn dossier_aspects(&self) -> PathBuf {
         self.racine.join("aspects")
     }
@@ -826,7 +956,7 @@ pub fn date_iso(ms: u64) -> String {
 /// posée (prise dans `sources`, la première trouvée), les types de slots de ces
 /// briques et les liaisons qui les relient (celles de `liaisons`, sinon de la
 /// méca). Rend les types de slots utilisés mais absents de la méca.
-pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&Meca>, liaisons: &[Liaison]) -> Vec<String> {
+pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&Meca>, liaisons: &[Liaison], aspects: &[Aspect]) -> Vec<String> {
     k.briques.clear();
     k.types.clear();
     // Les briques posées, une fois chacune, dans l'ordre de leur première pose
@@ -857,5 +987,18 @@ pub fn completer(k: &mut Construction, sources: &[Brique], meca: Option<&Meca>, 
     let liaisons = if liaisons.is_empty() { meca.map(|m| m.liaisons.as_slice()).unwrap_or(&[]) } else { liaisons };
     let reliees: Vec<Liaison> = liaisons.iter().filter(|l| l.paires.iter().any(|(a, b)| utilises.contains(&a.as_str()) && utilises.contains(&b.as_str()))).cloned().collect();
     k.liaisons = reliees;
+    // Les aspects de ces briques : ceux de la bibliothèque, sinon la copie déjà
+    // embarquée
+    let anciens = std::mem::take(&mut k.aspects);
+    let mut ids: Vec<&str> = Vec::new();
+    for b in &k.briques {
+        for id in std::iter::once(b.aspect.as_str()).chain(b.csg.iter().flat_map(|a| a.etapes.iter().map(|e| e.aspect.as_str()))) {
+            if !id.is_empty() && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    let gardes: Vec<Aspect> = ids.iter().filter_map(|id| aspects.iter().chain(&anciens).find(|a| a.id == *id).cloned()).collect();
+    k.aspects = gardes;
     absents
 }
