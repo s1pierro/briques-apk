@@ -1,0 +1,210 @@
+//! nom = Goujon
+//! description = Goujon métrique ISO, fileté aux deux bouts : côté implantation, vissé dans la pièce sur 1 d, 1,25 d ou 2 d selon sa matière (DIN 938, 939, 835) ; côté écrou, fileté sur 2 d + 6 mm (au plus sa longueur) ; lisse entre les deux.
+//! description = Cotes en mm, axe Y : y = 0 est la face de la pièce, l'implantation descend dessous, le côté écrou monte dessus. Bouts chanfreinés à 45°.
+//! description = Méthode par anneaux : la surface filetée échantillonnée en anneaux plans. Par soustraction : un corps lisse chanfreiné moins deux outils de coupe hélicoïdaux, avec une sortie de filet du côté de la partie lisse (profil exact, plus long à calculer).
+//! echelle = 0.01
+//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24|M35×2|M40×1,5 = M6
+//! param implantation : choix 1d|1,25d|2d|libre = 1,25d -- longueur vissée dans la pièce : 1 d acier, 1,25 d fonte, 2 d alliage léger
+//! param implantee : nombre 1..300 = 8 -- longueur implantée, en mm ; si implantation = libre
+//! param longueur : nombre 1..300 = 25 -- au-dessus de la pièce, en mm
+//! param segments : entier 6..96 = 24 -- sommets par tour (multiple de 6)
+//! param rangs : entier 2..32 = 8 -- anneaux par pas (méthode par anneaux)
+//! param methode : choix anneaux|soustraction = anneaux -- taille du filet
+//! param reglages : choix taille|detailles = taille -- les cotes ISO de la taille, ou le filet réglé à la main (la taille garde alors ses têtes et ses plats)
+//! param diametre : nombre 0.5..100 = 6 -- nominal, en mm ; si reglages = detailles
+//! param pas : nombre 0.1..8 = 1 -- en mm ; si reglages = detailles
+//! param profondeur : nombre 0.1..1.5 = 1 -- du filet, × la profondeur ISO (0,54 × pas) ; si reglages = detailles
+//! param sommet : nombre 0..3 = 1 -- épaisseur du sommet du filet, × celle de l'ISO (pas / 8) ; si reglages = detailles
+//! param gorge : nombre 0..3 = 1 -- épaisseur du fond du filet, × celle de l'ISO (pas / 4) ; si reglages = detailles
+fn cotes(t) {
+    switch t {
+        "M2" => #{d: 2.0, p: 0.4, s: 4.0, k: 1.4, m: 1.6, dkC: 3.8, kC: 2.0, sC: 1.5, dkF: 4.4, sF: 1.3, d1: 2.2, d2: 5.0, h: 0.3},
+        "M2,5" => #{d: 2.5, p: 0.45, s: 5.0, k: 1.7, m: 2.0, dkC: 4.5, kC: 2.5, sC: 2.0, dkF: 5.5, sF: 1.5, d1: 2.7, d2: 6.0, h: 0.5},
+        "M3" => #{d: 3.0, p: 0.5, s: 5.5, k: 2.0, m: 2.4, dkC: 5.5, kC: 3.0, sC: 2.5, dkF: 6.72, sF: 2.0, d1: 3.2, d2: 7.0, h: 0.5},
+        "M4" => #{d: 4.0, p: 0.7, s: 7.0, k: 2.8, m: 3.2, dkC: 7.0, kC: 4.0, sC: 3.0, dkF: 8.96, sF: 2.5, d1: 4.3, d2: 9.0, h: 0.8},
+        "M5" => #{d: 5.0, p: 0.8, s: 8.0, k: 3.5, m: 4.7, dkC: 8.5, kC: 5.0, sC: 4.0, dkF: 11.2, sF: 3.0, d1: 5.3, d2: 10.0, h: 1.0},
+        "M6" => #{d: 6.0, p: 1.0, s: 10.0, k: 4.0, m: 5.2, dkC: 10.0, kC: 6.0, sC: 5.0, dkF: 13.44, sF: 4.0, d1: 6.4, d2: 12.0, h: 1.6},
+        "M8" => #{d: 8.0, p: 1.25, s: 13.0, k: 5.3, m: 6.8, dkC: 13.0, kC: 8.0, sC: 6.0, dkF: 17.92, sF: 5.0, d1: 8.4, d2: 16.0, h: 1.6},
+        "M10" => #{d: 10.0, p: 1.5, s: 16.0, k: 6.4, m: 8.4, dkC: 16.0, kC: 10.0, sC: 8.0, dkF: 22.4, sF: 6.0, d1: 10.5, d2: 20.0, h: 2.0},
+        "M12" => #{d: 12.0, p: 1.75, s: 18.0, k: 7.5, m: 10.8, dkC: 18.0, kC: 12.0, sC: 10.0, dkF: 26.88, sF: 8.0, d1: 13.0, d2: 24.0, h: 2.5},
+        "M16" => #{d: 16.0, p: 2.0, s: 24.0, k: 10.0, m: 14.8, dkC: 24.0, kC: 16.0, sC: 14.0, dkF: 33.6, sF: 10.0, d1: 17.0, d2: 30.0, h: 3.0},
+        "M20" => #{d: 20.0, p: 2.5, s: 30.0, k: 12.5, m: 18.0, dkC: 30.0, kC: 20.0, sC: 17.0, dkF: 40.32, sF: 12.0, d1: 21.0, d2: 37.0, h: 3.0},
+        "M24" => #{d: 24.0, p: 3.0, s: 36.0, k: 15.0, m: 21.5, dkC: 36.0, kC: 24.0, sC: 19.0, dkF: 48.0, sF: 14.0, d1: 25.0, d2: 44.0, h: 4.0},
+        // Pas fins des sorties d'échappement filetées de cylindres 50 cm³ : pas de
+        // cotes ISO de tête ni d'écrou, celles de M36 et M42 reprises
+        "M35×2" => #{d: 35.0, p: 2.0, s: 55.0, k: 22.5, m: 31.0, dkC: 54.0, kC: 36.0, sC: 27.0, dkF: 70.0, sF: 20.0, d1: 37.0, d2: 66.0, h: 5.0},
+        "M40×1,5" => #{d: 40.0, p: 1.5, s: 65.0, k: 26.0, m: 34.0, dkC: 63.0, kC: 42.0, sC: 32.0, dkF: 80.0, sF: 23.0, d1: 43.0, d2: 78.0, h: 8.0},
+        _ => { throw "taille inconnue : " + t; }
+    }
+}
+
+// Le filet ISO d'une taille : diamètre, pas, profondeur 5H/8, sommet p/8, gorge p/4
+fn filet_iso(T) {
+    let p = T.p;
+    #{d: T.d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0, som: p / 8.0, gor: p / 4.0}
+}
+
+// Le filet choisi : celui de la taille, ou les réglages détaillés (diamètre, pas,
+// et profondeur, sommet, gorge relatifs à l'ISO de ce pas)
+fn filet_regle(T, reglages, d, p, kp, ks, kg) {
+    if reglages != "detailles" { return filet_iso(T); }
+    let F = #{d: d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0 * kp, som: p / 8.0 * ks, gor: p / 4.0 * kg};
+    if F.som + F.gor >= p { throw "sommet + gorge doivent rester sous le pas"; }
+    if F.prof >= d / 2.0 { throw "filet plus profond que le rayon"; }
+    F
+}
+
+// Rayon de la surface filetée à la phase u ∈ [0, p) : sommet plat, flanc, gorge
+// plate, flanc
+fn profil(u, F) {
+    let p = F.p; let c = F.som; let g = F.gor; let h = F.prof; let rmaj = F.d / 2.0;
+    let f = (p - c - g) / 2.0;
+    if u < c { return rmaj; }
+    if u < c + f { return rmaj - h * (u - c) / f; }
+    if u < c + f + g { return rmaj - h; }
+    rmaj - h + h * (u - c - f - g) / f
+}
+
+// Anneau fileté à la hauteur y (hélice à droite) : n rayons, bornés à `haut` (vis,
+// chanfrein) ou à `bas` (écrou, chanfrein du taraudage) ; -1 : sans borne
+fn anneau_filete(y, F, n, haut, bas) {
+    let p = F.p;
+    let l = [];
+    for k in 0..n {
+        let u = (y + p * k.to_float() / n.to_float()) % p;
+        if u < 0.0 { u += p; }
+        let r = profil(u, F);
+        if haut >= 0.0 && r > haut { r = haut; }
+        if bas >= 0.0 && r < bas { r = bas; }
+        l.push(r);
+    }
+    l
+}
+
+// Hauteurs régulières de y0 à y1 (comprises), au plus `dy` l'une de l'autre
+fn hauteurs(y0, y1, dy) {
+    let n = ceiling(abs(y1 - y0) / dy - 1e-9).to_int();
+    if n < 1 { n = 1; }
+    let l = [];
+    for j in 0..=n { l.push(y0 + (y1 - y0) * j.to_float() / n.to_float()); }
+    l
+}
+
+// Outil de coupe du filet (méthode par soustraction) : ruban hélicoïdal fermé du
+// creux entre deux filets, du centre de gorge sous `y0` jusqu'à ce que le profil
+// atteigne `y1` ; n copies du profil par tour ; `sortie` : sur le dernier tour, le
+// profil s'écarte de l'axe (sortie de filet, pour la vis).
+// Profil dans le plan axial (rayon, hauteur) : gorge au rayon du fond, flancs
+// jusqu'un peu au-delà du rayon extérieur, puis côtés parallèles (deux spires
+// voisines ne se touchent jamais). Chaque point glisse le long de sa propre hélice
+// jusqu'au plan normal à l'hélice du diamètre moyen : le volume balayé garde le
+// profil exact vu dans le plan axial.
+fn outil(F, n, y0, y1, sortie) {
+    let p = F.p; let rmaj = F.d / 2.0; let h = F.prof; let rf = rmaj - h; let g = F.gor;
+    let pente = (p - F.som - g) / 2.0 / h;
+    let w1 = max(min((p - F.som) / 2.0 + pente * 0.15 * h, 0.49 * p), g / 2.0);
+    let r1 = rf + (w1 - g / 2.0) / pente;
+    let r2 = max(rmaj, r1) + 0.5 * h;
+    let axial = [[rf, -g / 2.0], [r1, -w1], [r2, -w1], [r2, w1], [r1, w1]];
+    if g > 0.0 { axial.push([rf, g / 2.0]); }
+    // Glissement le long de l'hélice (angle f, hauteur -a f) jusqu'au plan normal
+    // à l'hélice de rayon moyen rm
+    let rm = rmaj - h / 2.0; let a = p / (2.0 * PI());
+    let profil = [];
+    let haut = -1e9;
+    for q in axial {
+        let r = q[0]; let y = q[1]; let f = 0.0;
+        for i in 0..8 { f -= (rm * r * sin(f) - a * (y - a * f)) / (rm * r * cos(f) + a * a); }
+        profil.push([r, f, y - a * f]);
+        haut = max(haut, y - a * f);
+    }
+    // Centres de gorge : même hélice que la méthode par anneaux
+    let c0 = (p + F.som) / 2.0 + floor((y0 - (p + F.som) / 2.0) / p) * p;
+    let nf = n.to_float();
+    let kk = floor((y1 - haut - c0) * nf / p).to_int();
+    if kk < 1 { kk = 1; }
+    let m = profil.len();
+    let tours = if sortie { min(n, kk) } else { 0 };
+    let s = [];
+    for k in 0..=kk {
+        let t = -2.0 * PI() * k.to_float() / nf;
+        let d = if tours > 0 && k > kk - tours { 1.08 * h * (k - kk + tours).to_float() / tours.to_float() } else { 0.0 };
+        for q in profil {
+            let r = q[0] + d;
+            s.push([r * cos(q[1] + t), c0 + q[2] - a * t, r * sin(q[1] + t)]);
+        }
+    }
+    let fa = [];
+    for k in 0..kk {
+        for i in 0..m {
+            let i0 = k * m + i; let i1 = k * m + (i + 1) % m;
+            fa.push([i0, i1, i1 + m]);
+            fa.push([i0, i1 + m, i0 + m]);
+        }
+    }
+    let debut = []; let fin = [];
+    for i in 0..m { debut.insert(0, i); fin.push(kk * m + i); }
+    fa.push(debut);
+    fa.push(fin);
+    maillage(s, fa)
+}
+
+// Sommets par tour : un multiple de 6, pour tomber sur les angles des pans
+fn tour(segments) {
+    let n = (segments / 6) * 6;
+    if n < 6 { 6 } else { n }
+}
+
+let T = cotes(taille);
+let F = filet_regle(T, reglages, diametre, pas, profondeur, sommet, gorge);
+let n = tour(segments);
+// Par soustraction, aux niveaux de détail 1 à 3 : moins de sommets par tour (12 au moins)
+if methode == "soustraction" { for i in 0..niveau { if n >= 24 { n = tour(n / 2); } } }
+let p = F.p;
+let R = F.d / 2.0;
+let rf = R - F.prof;
+let dy = p / rangs.to_float();
+let e = switch implantation {
+    "1d" => F.d,
+    "2d" => 2.0 * F.d,
+    "libre" => implantee,
+    _ => 1.25 * F.d,
+};
+let L = longueur;
+// Côté écrou : fileté sur 2 d + 6 mm ; tout fileté si la partie lisse ferait moins d'un pas
+let b = min(L, 2.0 * F.d + 6.0);
+let lisse = L - b >= p;
+if !lisse { b = L; }
+
+if methode == "soustraction" {
+    if e <= 1.1 * F.prof || L <= 1.1 * F.prof { throw "trop court pour ses chanfreins"; }
+    // Corps lisse, chanfreiné un peu sous le fond du filet aux deux bouts
+    let r0 = R - 1.05 * F.prof; let c = R - r0;
+    let corps = anneaux([#{y: -e, axe: true}, #{y: -e, r: r0}, #{y: -e + c, r: R}, #{y: L - c, r: R}, #{y: L, r: r0}, #{y: L, axe: true}], n);
+    if !lisse {
+        return soustraction(corps, outil(F, n, -e - p, L + p, false));
+    }
+    // Implantation : sortie de filet en montant vers la face de la pièce
+    corps = soustraction(corps, outil(F, n, -e - p, 0.0, true));
+    // Côté écrou : le même outil retourné (demi-tour autour de X, l'hélice reste à
+    // droite), sa sortie de filet vers la partie lisse
+    let o = tourner(outil(F, n, -L - p, -(L - b), true), 180.0, 0.0, 0.0);
+    return soustraction(corps, o);
+}
+
+// Méthode par anneaux : chaque bout fileté, chanfreiné à 45° depuis le fond du filet
+let l = [#{y: -e, axe: true}];
+if !lisse {
+    for y in hauteurs(-e, L, dy) { l.push(#{y: y, r: anneau_filete(y, F, n, rf + min(y + e, L - y), -1.0)}); }
+} else {
+    for y in hauteurs(-e, 0.0, dy) { l.push(#{y: y, r: anneau_filete(y, F, n, rf + (y + e), -1.0)}); }
+    // La partie lisse, entre les deux filetages
+    let y2 = L - b;
+    let a = min(dy, y2);
+    l.push(#{y: a, r: R});
+    let c = max(y2 - dy, a);
+    if c > a + 1e-9 { l.push(#{y: c, r: R}); }
+    for y in hauteurs(y2, L, dy) { l.push(#{y: y, r: anneau_filete(y, F, n, rf + (L - y), -1.0)}); }
+}
+l.push(#{y: L, axe: true});
+anneaux(l, n)

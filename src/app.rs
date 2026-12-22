@@ -416,6 +416,8 @@ enum Champ {
     /// Un paramètre d'essai de la procédure choisie (son rang) ; l'étape de la
     /// saisie : l'id de la procédure.
     Procedure(usize),
+    /// Un paramètre de l'étape `procedure` choisie (son rang dans la procédure).
+    ValeurProcedure(usize),
 }
 
 /// L'éditeur de couleur du panneau Aspects, ouvert sous les pastilles : pour
@@ -529,7 +531,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -572,7 +574,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) => {}
     }
     Ok(())
 }
@@ -674,6 +676,19 @@ fn resume_etape(a: &Arbre, e: &Etape) -> String {
             Some(m) => format!("{} · {} triangles", if m.source.is_empty() { "maillage" } else { &m.source }, m.triangles.len()),
             None => format!("maillage {} absent", e.maillage),
         },
+        "procedure" => match a.procedure(&e.procedure) {
+            Some(p) => {
+                // Sans les paramètres que leur condition écarte
+                let v: Vec<String> = e
+                    .valeurs
+                    .iter()
+                    .filter(|(k, _)| p.parametres.iter().find(|x| &x.nom == k).is_none_or(|x| crate::procedure::actif(x, &e.valeurs)))
+                    .map(|(k, v)| format!("{k} {}", v.replace('.', ",")))
+                    .collect();
+                if v.is_empty() { p.nom.clone() } else { format!("{} · {}", p.nom, v.join(" · ")) }
+            }
+            None => format!("procédure {} absente", e.procedure),
+        },
         "cube" => format!("{} × {} × {}", n("x", 1.0), n("y", 1.0), n("z", 1.0)),
         "roundedBox" => format!("{} × {} × {} · arrondi {}", n("x", 2.0), n("y", 2.0), n("z", 2.0), n("r", 0.2)),
         "transition" => format!(
@@ -714,6 +729,7 @@ fn genre_fr(g: &str) -> &str {
         "intersect" => "intersection",
         "repeat" => "répétition",
         "maillage" => "maillage",
+        "procedure" => "procédure",
         _ => g,
     }
 }
@@ -1588,6 +1604,18 @@ impl App {
             let nom = self.procedure(etape).and_then(|p| p.parametres.get(*j)).map(|x| x.nom.clone()).ok_or("paramètre introuvable")?;
             return self.valeur_procedure(etape, &nom, texte);
         }
+        if let Champ::ValeurProcedure(j) = champ {
+            let nom = self
+                .verses
+                .get(vi)
+                .and_then(|v| v.edition.as_ref())
+                .and_then(|e| e.brique.csg.as_ref())
+                .and_then(|a| a.etape(etape).and_then(|et| a.procedure(&et.procedure)))
+                .and_then(|p| p.parametres.get(*j))
+                .map(|x| x.nom.clone())
+                .ok_or("paramètre introuvable")?;
+            return self.valeur_etape(vi, etape, &nom, texte);
+        }
         if *champ == Champ::NomConstruction {
             let m = self.renommer_construction(etape, texte)?;
             self.avis_catalogue = Some(m);
@@ -1765,6 +1793,26 @@ impl App {
     /// Change la couleur de la brique de la copie de travail du verse `vi`.
     /// L'aspect d'une étape (une chose) de la copie de travail du verse `vi`, ou
     /// de toute la brique (`etape` vide) ; `aspect` vide : aucun.
+    /// Donne au paramètre `nom` de l'étape `procedure` `etape` du verse `vi` la
+    /// valeur `texte`, vérifiée par la procédure de la brique.
+    fn valeur_etape(&mut self, vi: usize, etape: &str, nom: &str, texte: &str) -> Result<(), String> {
+        let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
+        let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
+        let i = a.etapes.iter().position(|x| x.id == etape).ok_or("étape introuvable")?;
+        let p = a.procedure(&a.etapes[i].procedure).ok_or("cette étape n'exécute pas de procédure de la brique")?;
+        let x = p.parametres.iter().find(|x| x.nom == nom).ok_or(format!("{} n'a pas de paramètre {nom}", p.nom))?;
+        let v = crate::procedure::verifier(x, texte)?;
+        let et = &mut a.etapes[i];
+        match et.valeurs.iter_mut().find(|x| x.0 == nom) {
+            Some(x) if x.1 == v => return Ok(()),
+            Some(x) => x.1 = v,
+            None => et.valeurs.push((nom.to_string(), v)),
+        }
+        e.revision += 1;
+        self.abandon = None;
+        Ok(())
+    }
+
     fn changer_aspect(&mut self, vi: usize, etape: Option<&str>, aspect: &str) -> Result<(), String> {
         if !aspect.is_empty() && self.catalogue.as_ref().and_then(|c| c.aspect(aspect)).is_none() {
             return Err(format!("aspect inconnu : {aspect}"));
@@ -1915,7 +1963,7 @@ impl App {
         let (nom, n) = (a.nom(), m.triangles.len());
         if nouvelle {
             let mut graine = self.graine;
-            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new() };
+            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new() };
             structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
             self.graine = graine;
             return self.creer_brique(&nom, arbre);
@@ -2409,7 +2457,7 @@ impl App {
                 b.y += h + ecart;
             }
             // L'aspect d'une chose (une primitive)
-            if !aspects.is_empty() && (structure::PRIMITIVES.contains(&et.genre.as_str()) || et.genre == "maillage") {
+            if !aspects.is_empty() && (structure::PRIMITIVES.contains(&et.genre.as_str()) || et.genre == "maillage" || et.genre == "procedure") {
                 cx.note(&mut b, "Aspect (une soustraction imprime celui de son outil) :");
                 let l = liens_aspects(&et.aspect);
                 if let Some(k) = cx.liens(&mut b, sub_id(ASPECT_ETAPE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
@@ -4965,7 +5013,7 @@ impl App {
             "valeur" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
                 let etape = self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.choisie.clone()).ok_or("aucune étape choisie dans le verse de la cellule active")?;
-                let quoi = m.get(1).ok_or("valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>")?.clone();
+                let quoi = m.get(1).ok_or("valeur <nom|paramètre|p.<paramètre de procédure>|deplacer|tourner|echelle> <valeurs>")?.clone();
                 let t = match quoi.as_str() {
                     "deplacer" => Some(0),
                     "tourner" => Some(1),
@@ -4980,6 +5028,7 @@ impl App {
                         }
                     }
                     None if quoi == "nom" => self.modifier(vi, &etape, &Champ::Nom, &m[2..].join(" "))?,
+                    None if quoi.starts_with("p.") => self.valeur_etape(vi, &etape, &quoi[2..], &m[2..].join(" "))?,
                     None => self.modifier(vi, &etape, &Champ::Nombre(quoi.clone()), m.get(2).ok_or("valeur manquante")?)?,
                 }
                 let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;

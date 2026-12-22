@@ -33,6 +33,11 @@ pub struct Etape {
     pub maillage: String,
     /// L'aspect de ses faces (vide : neutre), pour une primitive.
     pub aspect: String,
+    /// Pour une étape `procedure` : l'id de la procédure de l'arbre qu'elle
+    /// exécute, et ses valeurs (paramètre, valeur en texte, comme le script les
+    /// reçoit). Son nombre `unite` : 1 mm du script en unités.
+    pub procedure: String,
+    pub valeurs: Vec<(String, String)>,
 }
 
 /// L'aspect d'une face : sa couleur et sa brillance (0 : mat, 1 : poli). Une chose
@@ -59,7 +64,7 @@ pub fn aspects_de(a: &Arbre) -> Vec<String> {
 
 /// Les genres d'étape : ceux de rBang (`csg-utils.js`), et `maillage`, un maillage
 /// importé (fichier OBJ) gardé dans la brique.
-pub const GENRES: [&str; 11] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "transition", "union", "subtract", "intersect", "repeat", "maillage"];
+pub const GENRES: [&str; 12] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "transition", "union", "subtract", "intersect", "repeat", "maillage", "procedure"];
 
 /// Un maillage importé, fermé et bien orienté (vérifié à l'import, `import`) :
 /// une primitive figée, la même à tous les niveaux de détail.
@@ -85,6 +90,9 @@ pub struct Arbre {
     pub etapes: Vec<Etape>,
     /// Les maillages importés que des étapes `maillage` montrent.
     pub maillages: Vec<Arc<Maillage>>,
+    /// La copie des procédures que des étapes `procedure` exécutent : la brique
+    /// reste autonome sans la bibliothèque.
+    pub procedures: Vec<Arc<crate::procedure::Procedure>>,
 }
 
 impl Arbre {
@@ -94,6 +102,10 @@ impl Arbre {
 
     pub fn maillage(&self, id: &str) -> Option<&Maillage> {
         self.maillages.iter().find(|m| m.id == id).map(|m| m.as_ref())
+    }
+
+    pub fn procedure(&self, id: &str) -> Option<&crate::procedure::Procedure> {
+        self.procedures.iter().find(|p| p.id == id).map(|p| p.as_ref())
     }
 
     /// Les défauts de l'arbre : racine absente, renvoi vers une étape absente, genre

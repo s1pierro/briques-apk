@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.57.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.57.1/briques-0.57.1.apk)
+**Télécharger :** [briques-0.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.70.1/briques-0.70.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -165,16 +165,30 @@ et les supprime, et les rendus se reteignent aussitôt.
 ## Procédures
 
 Une procédure est un script [Rhai](https://rhai.rs) rangé sur le disque, qui
-fabrique une pièce à partir de paramètres : une vis, un écrou, une rondelle,
-une tige filetée (la visserie ISO, portée de MeshCraft, est fournie). Son
-en-tête déclare ses paramètres (nombre, entier, choix), et le script écrit ses
-cotes en millimètres ; une échelle en base 10 les convertit en unités (×0,01 par
-défaut : un goujon de 6 mm sort avec un rayon de 0,03).
+fabrique une pièce à partir de paramètres. La visserie ISO, portée de MeshCraft,
+est fournie : vis, écrou, rondelle, tige filetée (pleine ou en tube, pied
+chanfreiné ou noyé pour un embout fileté), goujon, et le taraudage, volume d'un
+trou taraudé à soustraire. Tailles M2 à M24 et M35×2, M40×1,5 (sorties
+d'échappement de cylindres 50 cm³), ou filet réglé à la main (diamètre, pas,
+profondeur, sommet, gorge) ; filet taillé par anneaux ou, comme dans MeshCraft,
+par soustraction d'un outil de coupe hélicoïdal. Son en-tête déclare ses
+paramètres (nombre, entier, choix ; un paramètre peut ne compter que selon la
+valeur d'un autre), et le script écrit ses cotes en millimètres ; une échelle en
+base 10 les convertit en unités (×0,01 par défaut : un goujon de 6 mm sort avec
+un rayon de 0,03).
 
 Le mode **Procédures** en donne la liste et, pour la choisie, ses paramètres
 d'essai, son échelle, son diagnostic (triangles, volume, boîte, ou l'erreur et
 sa ligne) et son script ; le mode **Aperçu** montre sa pièce en 3D, recalculée
 en fond à chaque changement.
+
+Dans la **Recette**, une procédure est une primitive comme une autre : une
+nouvelle chose ou une ligne ajoutée peut en être une (soustraire un taraudage,
+unir un embout fileté). Son script est copié dans la brique, qui reste autonome ;
+l'atelier de la ligne règle ses paramètres, son unité et son aspect, et propose
+« Mettre à jour » quand la bibliothèque en a une autre version. Le calcul retient
+chaque étape par son empreinte : seule l'étape changée et ce qui l'utilise se
+recalculent.
 
 ## Les données
 

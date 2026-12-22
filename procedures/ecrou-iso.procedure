@@ -1,10 +1,17 @@
 //! nom = Écrou ISO
 //! description = Écrou hexagonal métrique ISO 4032, taraudage chanfreiné à 45° sur ses deux faces ; il se visse sur la vis de même taille (même hélice, sans jeu).
-//! description = Cotes en mm, axe Y, posé sur y = 0. Tiré de MeshCraft (moteur/visserie.js), méthode par anneaux.
+//! description = Cotes en mm, axe Y, posé sur y = 0. Tiré de MeshCraft (moteur/visserie.js). Méthode par anneaux : la surface taraudée échantillonnée en anneaux plans. Par soustraction : un prisme chanfreiné moins une tige lisse elle-même filetée par l'outil de coupe hélicoïdal de la vis (profil exact, plus long à calculer).
 //! echelle = 0.01
-//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24 = M6
+//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24|M35×2|M40×1,5 = M6
 //! param segments : entier 6..96 = 24 -- sommets par tour (multiple de 6)
-//! param rangs : entier 2..32 = 8 -- anneaux par pas
+//! param rangs : entier 2..32 = 8 -- anneaux par pas (méthode par anneaux)
+//! param methode : choix anneaux|soustraction = anneaux -- taille du filet
+//! param reglages : choix taille|detailles = taille -- les cotes ISO de la taille, ou le filet réglé à la main (la taille garde alors ses têtes et ses plats)
+//! param diametre : nombre 0.5..100 = 6 -- nominal, en mm ; si reglages = detailles
+//! param pas : nombre 0.1..8 = 1 -- en mm ; si reglages = detailles
+//! param profondeur : nombre 0.1..1.5 = 1 -- du filet, × la profondeur ISO (0,54 × pas) ; si reglages = detailles
+//! param sommet : nombre 0..3 = 1 -- épaisseur du sommet du filet, × celle de l'ISO (pas / 8) ; si reglages = detailles
+//! param gorge : nombre 0..3 = 1 -- épaisseur du fond du filet, × celle de l'ISO (pas / 4) ; si reglages = detailles
 fn cotes(t) {
     switch t {
         "M2" => #{d: 2.0, p: 0.4, s: 4.0, k: 1.4, m: 1.6, dkC: 3.8, kC: 2.0, sC: 1.5, dkF: 4.4, sF: 1.3, d1: 2.2, d2: 5.0, h: 0.3},
@@ -19,6 +26,10 @@ fn cotes(t) {
         "M16" => #{d: 16.0, p: 2.0, s: 24.0, k: 10.0, m: 14.8, dkC: 24.0, kC: 16.0, sC: 14.0, dkF: 33.6, sF: 10.0, d1: 17.0, d2: 30.0, h: 3.0},
         "M20" => #{d: 20.0, p: 2.5, s: 30.0, k: 12.5, m: 18.0, dkC: 30.0, kC: 20.0, sC: 17.0, dkF: 40.32, sF: 12.0, d1: 21.0, d2: 37.0, h: 3.0},
         "M24" => #{d: 24.0, p: 3.0, s: 36.0, k: 15.0, m: 21.5, dkC: 36.0, kC: 24.0, sC: 19.0, dkF: 48.0, sF: 14.0, d1: 25.0, d2: 44.0, h: 4.0},
+        // Pas fins des sorties d'échappement filetées de cylindres 50 cm³ : pas de
+        // cotes ISO de tête ni d'écrou, celles de M36 et M42 reprises
+        "M35×2" => #{d: 35.0, p: 2.0, s: 55.0, k: 22.5, m: 31.0, dkC: 54.0, kC: 36.0, sC: 27.0, dkF: 70.0, sF: 20.0, d1: 37.0, d2: 66.0, h: 5.0},
+        "M40×1,5" => #{d: 40.0, p: 1.5, s: 65.0, k: 26.0, m: 34.0, dkC: 63.0, kC: 42.0, sC: 32.0, dkF: 80.0, sF: 23.0, d1: 43.0, d2: 78.0, h: 8.0},
         _ => { throw "taille inconnue : " + t; }
     }
 }
@@ -27,6 +38,16 @@ fn cotes(t) {
 fn filet_iso(T) {
     let p = T.p;
     #{d: T.d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0, som: p / 8.0, gor: p / 4.0}
+}
+
+// Le filet choisi : celui de la taille, ou les réglages détaillés (diamètre, pas,
+// et profondeur, sommet, gorge relatifs à l'ISO de ce pas)
+fn filet_regle(T, reglages, d, p, kp, ks, kg) {
+    if reglages != "detailles" { return filet_iso(T); }
+    let F = #{d: d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0 * kp, som: p / 8.0 * ks, gor: p / 4.0 * kg};
+    if F.som + F.gor >= p { throw "sommet + gorge doivent rester sous le pas"; }
+    if F.prof >= d / 2.0 { throw "filet plus profond que le rayon"; }
+    F
 }
 
 // Rayon de la surface filetée à la phase u ∈ [0, p) : sommet plat, flanc, gorge
@@ -65,6 +86,65 @@ fn hauteurs(y0, y1, dy) {
     l
 }
 
+// Outil de coupe du filet (méthode par soustraction) : ruban hélicoïdal fermé du
+// creux entre deux filets, du centre de gorge sous `y0` jusqu'à ce que le profil
+// atteigne `y1` ; n copies du profil par tour ; `sortie` : sur le dernier tour, le
+// profil s'écarte de l'axe (sortie de filet, pour la vis).
+// Profil dans le plan axial (rayon, hauteur) : gorge au rayon du fond, flancs
+// jusqu'un peu au-delà du rayon extérieur, puis côtés parallèles (deux spires
+// voisines ne se touchent jamais). Chaque point glisse le long de sa propre hélice
+// jusqu'au plan normal à l'hélice du diamètre moyen : le volume balayé garde le
+// profil exact vu dans le plan axial.
+fn outil(F, n, y0, y1, sortie) {
+    let p = F.p; let rmaj = F.d / 2.0; let h = F.prof; let rf = rmaj - h; let g = F.gor;
+    let pente = (p - F.som - g) / 2.0 / h;
+    let w1 = max(min((p - F.som) / 2.0 + pente * 0.15 * h, 0.49 * p), g / 2.0);
+    let r1 = rf + (w1 - g / 2.0) / pente;
+    let r2 = max(rmaj, r1) + 0.5 * h;
+    let axial = [[rf, -g / 2.0], [r1, -w1], [r2, -w1], [r2, w1], [r1, w1]];
+    if g > 0.0 { axial.push([rf, g / 2.0]); }
+    // Glissement le long de l'hélice (angle f, hauteur -a f) jusqu'au plan normal
+    // à l'hélice de rayon moyen rm
+    let rm = rmaj - h / 2.0; let a = p / (2.0 * PI());
+    let profil = [];
+    let haut = -1e9;
+    for q in axial {
+        let r = q[0]; let y = q[1]; let f = 0.0;
+        for i in 0..8 { f -= (rm * r * sin(f) - a * (y - a * f)) / (rm * r * cos(f) + a * a); }
+        profil.push([r, f, y - a * f]);
+        haut = max(haut, y - a * f);
+    }
+    // Centres de gorge : même hélice que la méthode par anneaux
+    let c0 = (p + F.som) / 2.0 + floor((y0 - (p + F.som) / 2.0) / p) * p;
+    let nf = n.to_float();
+    let kk = floor((y1 - haut - c0) * nf / p).to_int();
+    if kk < 1 { kk = 1; }
+    let m = profil.len();
+    let tours = if sortie { min(n, kk) } else { 0 };
+    let s = [];
+    for k in 0..=kk {
+        let t = -2.0 * PI() * k.to_float() / nf;
+        let d = if tours > 0 && k > kk - tours { 1.08 * h * (k - kk + tours).to_float() / tours.to_float() } else { 0.0 };
+        for q in profil {
+            let r = q[0] + d;
+            s.push([r * cos(q[1] + t), c0 + q[2] - a * t, r * sin(q[1] + t)]);
+        }
+    }
+    let fa = [];
+    for k in 0..kk {
+        for i in 0..m {
+            let i0 = k * m + i; let i1 = k * m + (i + 1) % m;
+            fa.push([i0, i1, i1 + m]);
+            fa.push([i0, i1 + m, i0 + m]);
+        }
+    }
+    let debut = []; let fin = [];
+    for i in 0..m { debut.insert(0, i); fin.push(kk * m + i); }
+    fa.push(debut);
+    fa.push(fin);
+    maillage(s, fa)
+}
+
 // Sommets par tour : un multiple de 6, pour tomber sur les angles des pans
 fn tour(segments) {
     let n = (segments / 6) * 6;
@@ -72,11 +152,24 @@ fn tour(segments) {
 }
 
 let T = cotes(taille);
-let F = filet_iso(T);
+let F = filet_regle(T, reglages, diametre, pas, profondeur, sommet, gorge);
 let n = tour(segments);
+// Par soustraction, aux niveaux de détail 1 à 3 : moins de sommets par tour (12 au moins)
+if methode == "soustraction" { for i in 0..niveau { if n >= 24 { n = tour(n / 2); } } }
 let R = F.d / 2.0;
 let m = T.m;
 let hex = hexagone(T.s, n);
+if methode == "soustraction" {
+    // Prisme aux chanfreins coniques (du rayon extérieur au fond du filet, un peu
+    // au-delà des deux), plein au centre ; moins une tige lisse plus longue que
+    // l'écrou, filetée par l'outil : même hélice que la vis
+    let h = F.prof; let p = F.p;
+    if m <= 2.3 * h { throw "trop mince pour ses chanfreins"; }
+    let a = R + 0.05 * h; let b = R - 1.05 * h; let c = a - b;
+    let corps = anneaux([#{y: c, axe: true}, #{y: c, r: b}, #{y: 0.0, r: a}, #{y: 0.0, r: hex}, #{y: m, r: hex}, #{y: m, r: a}, #{y: m - c, r: b}, #{y: m - c, axe: true}], n);
+    let tige = soustraction(anneaux([#{y: -p, axe: true}, #{y: -p, r: R}, #{y: m + p, r: R}, #{y: m + p, axe: true}], n), outil(F, n, -2.0 * p, m + 2.0 * p, false));
+    return soustraction(corps, tige);
+}
 let l = [#{y: 0.0, r: hex}, #{y: m, r: hex}];
 for y in hauteurs(m, 0.0, F.p / rangs.to_float()) {
     l.push(#{y: y, r: anneau_filete(y, F, n, -1.0, R - min(y, m - y))});

@@ -30,6 +30,7 @@ pub fn libelle(genre: &str) -> &'static str {
         "intersect" => "Intersection",
         "repeat" => "Répétition",
         "maillage" => "Maillage",
+        "procedure" => "Procédure",
         _ => "Étape",
     }
 }
@@ -51,7 +52,7 @@ fn defauts(genre: &str) -> Vec<(String, f64)> {
 
 /// L'arbre d'une brique neuve : un cube 1 × 1 × 1.
 pub fn depart(graine: &mut u64) -> Arbre {
-    let mut a = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new() };
+    let mut a = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new() };
     let id = nouvel_id(&a, graine);
     let mut c = neuve(id.clone(), "cube");
     c.nombres = vec![("x".into(), 1.0), ("y".into(), 1.0), ("z".into(), 1.0)];
@@ -94,6 +95,8 @@ fn neuve(id: String, genre: &str) -> Etape {
         visible: true,
         maillage: String::new(),
         aspect: String::new(),
+        procedure: String::new(),
+        valeurs: Vec::new(),
     }
 }
 
@@ -197,6 +200,54 @@ pub enum Autre {
     Primitive(String),
     /// Une étape existante.
     Etape(String),
+    /// Une étape neuve qui exécute cette procédure (de la bibliothèque).
+    Procedure(Arc<crate::procedure::Procedure>),
+}
+
+/// Une étape `procedure` neuve : les valeurs par défaut de la procédure, son
+/// unité ; la procédure est copiée dans l'arbre si elle n'y est pas (une copie
+/// déjà là est gardée : la mettre à jour est un geste à part).
+fn neuve_procedure(a: &mut Arbre, id: String, p: &Arc<crate::procedure::Procedure>) -> Etape {
+    if a.procedure(&p.id).is_none() {
+        a.procedures.push(p.clone());
+    }
+    let p = a.procedure(&p.id).unwrap_or(p.as_ref());
+    let mut e = neuve(id, "procedure");
+    e.nom = p.nom.clone();
+    e.procedure = p.id.clone();
+    e.nombres = vec![("unite".into(), p.echelle)];
+    e.valeurs = crate::procedure::valeurs(p, &HashMap::new());
+    e
+}
+
+/// Crée l'étape neuve qu'`autre` demande (primitive ou procédure) et rend son id ;
+/// `None` pour une étape existante.
+fn creer(a: &mut Arbre, autre: &Autre, graine: &mut u64) -> Result<Option<String>, String> {
+    let pid = match autre {
+        Autre::Etape(_) => return Ok(None),
+        _ => nouvel_id(a, graine),
+    };
+    let e = match autre {
+        Autre::Primitive(g) if PRIMITIVES.contains(&g.as_str()) => neuve(pid.clone(), g),
+        Autre::Primitive(g) => return Err(format!("primitive inconnue : {g}")),
+        Autre::Procedure(p) => neuve_procedure(a, pid.clone(), p),
+        Autre::Etape(_) => unreachable!(),
+    };
+    a.etapes.push(e);
+    Ok(Some(pid))
+}
+
+/// Remplace la copie de la procédure `p.id` de l'arbre par `p` (la version de la
+/// bibliothèque) : ses étapes gardent les valeurs que la nouvelle version
+/// accepte encore, les autres reprennent leur défaut.
+pub fn mettre_a_jour_procedure(a: &mut Arbre, p: &Arc<crate::procedure::Procedure>) -> Result<(), String> {
+    let k = a.procedures.iter().position(|x| x.id == p.id).ok_or("procédure absente de la brique")?;
+    a.procedures[k] = p.clone();
+    for e in a.etapes.iter_mut().filter(|e| e.procedure == p.id) {
+        let garde: HashMap<String, String> = e.valeurs.iter().cloned().collect();
+        e.valeurs = crate::procedure::valeurs(p, &garde);
+    }
+    Ok(())
 }
 
 /// Enveloppe l'étape `id` dans une opération neuve `op` (union, subtract,
@@ -213,12 +264,8 @@ pub fn combiner(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, graine:
     } else if BOOLEENS.contains(&op) {
         o.renvois.push(("a".into(), id.into()));
         match autre {
-            Some(Autre::Primitive(g)) => {
-                if !PRIMITIVES.contains(&g.as_str()) {
-                    return Err(format!("primitive inconnue : {g}"));
-                }
-                let pid = nouvel_id(a, graine);
-                a.etapes.push(neuve(pid.clone(), &g));
+            Some(x @ (Autre::Primitive(_) | Autre::Procedure(_))) => {
+                let pid = creer(a, &x, graine)?.ok_or("opérande manquant")?;
                 o.renvois.push(("b".into(), pid.clone()));
                 choisir = pid;
             }
@@ -416,14 +463,7 @@ pub fn ajouter_en_fin(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, g
     if enveloppe(&a.etapes[i]) {
         let b = match (op, autre) {
             ("repeat", _) => None,
-            (_, Some(Autre::Primitive(g))) => {
-                if !PRIMITIVES.contains(&g.as_str()) {
-                    return Err(format!("primitive inconnue : {g}"));
-                }
-                let pid = nouvel_id(a, graine);
-                a.etapes.push(neuve(pid.clone(), &g));
-                Some(pid)
-            }
+            (_, Some(x @ (Autre::Primitive(_) | Autre::Procedure(_)))) => creer(a, &x, graine)?,
             (_, Some(Autre::Etape(b))) => {
                 position(a, &b)?;
                 if ascendants(a, id).contains(&b) {
@@ -534,13 +574,9 @@ pub fn libre(a: &Arbre, id: &str) -> bool {
 /// d'un seul opérande) autour d'une primitive de ce genre, qui garde son nom
 /// générique ; le nom de la chose et celui de sa première ligne sont ainsi
 /// déliés. Renvoie l'id de l'enveloppe.
-pub fn nouvelle_chose(a: &mut Arbre, genre: &str, graine: &mut u64) -> Result<String, String> {
-    if !PRIMITIVES.contains(&genre) {
-        return Err(format!("primitive inconnue : {genre}"));
-    }
+pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<String, String> {
     let n = a.etapes.iter().filter_map(|e| e.nom.strip_prefix("Chose ").and_then(|k| k.parse::<u32>().ok())).max().unwrap_or(0) + 1;
-    let pid = nouvel_id(a, graine);
-    a.etapes.push(neuve(pid.clone(), genre));
+    let pid = creer(a, debut, graine)?.ok_or("une chose neuve commence par une primitive ou une procédure")?;
     let id = nouvel_id(a, graine);
     let mut e = neuve(id.clone(), "union");
     e.nom = format!("Chose {n}");

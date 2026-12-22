@@ -167,8 +167,14 @@ pub(super) enum GesteRecette {
     /// sans confirmation, un retrait qui enlève des choses ouvre d'abord le menu
     /// Retirer.
     Retirer { confirme: bool },
-    /// Une nouvelle chose libre, qui commence par une primitive de ce genre.
-    Nouvelle(String),
+    /// Une nouvelle chose libre, qui commence par une primitive ou une procédure.
+    Nouvelle(Autre),
+    /// L'étape `procedure` (son id) : un paramètre prend une valeur ; son unité.
+    ValeurProcedure(String, String, String),
+    Unite(String, f64),
+    /// L'étape `procedure` (son id) : sa procédure reprend la version de la
+    /// bibliothèque.
+    MettreAJour(String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
     /// Prendre la chose choisie (son titre) pour racine de la brique.
@@ -467,7 +473,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure]) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -476,6 +482,8 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     let vecteur = |t: usize| (0..3).map(|i| Champ::Vecteur(t, i)).collect::<Vec<_>>();
     let rangees: Vec<(String, Vec<Champ>)> = match &s.partie {
         Partie::Titre => vec![("nom".into(), vec![Champ::Nom])],
+        // Une procédure : ses paramètres viennent après
+        Partie::Operande(_) if et.genre == "procedure" => vec![("nom".into(), vec![Champ::Nom])],
         Partie::Operande(_) if et.renvois.is_empty() => {
             // Une primitive : ses paramètres ; ses transformations ont leurs lignes
             let mut l = lignes_champs(et);
@@ -492,6 +500,55 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
             (c, v)
         });
         rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + k) * 4 + j), &libelle, champs.collect(), s.verse, &et.id);
+    }
+    // Les paramètres d'une procédure, son unité, sa mise à jour
+    if matches!(s.partie, Partie::Operande(_)) && et.genre == "procedure" {
+        let lien = |k: usize| sub_id(ATELIER, 1_000_000 + f as usize * 1000 + k);
+        match a.procedure(&et.procedure) {
+            None => cx.note(b, &format!("Procédure {} absente de la brique.", et.procedure)),
+            Some(p) => {
+                if !p.description.is_empty() {
+                    cx.note(b, &p.description);
+                }
+                let actuelles: HashMap<String, String> = et.valeurs.iter().cloned().collect();
+                let toutes = crate::procedure::valeurs(p, &actuelles);
+                for (j, (x, (_, v))) in p.parametres.iter().zip(toutes.iter().cloned()).enumerate() {
+                    if !crate::procedure::actif(x, &toutes) {
+                        continue;
+                    }
+                    match &x.genre {
+                        crate::procedure::Genre::Choix(l) => {
+                            cx.note(b, &if x.aide.is_empty() { format!("{} :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
+                            let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
+                            if let Some(k) = cx.liens(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                                *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), l[k].clone()));
+                            }
+                        }
+                        _ => {
+                            rangee_champs(cx, b, saisie, clavier, nouvelle, |k| sub_id(CHAMPS_RECETTE, (f as usize * 100 + 60 + j.min(39)) * 4 + k), &x.nom, vec![(Champ::ValeurProcedure(j), v.replace('.', ","))], s.verse, &et.id);
+                            if !x.aide.is_empty() {
+                                cx.note(b, &x.aide);
+                            }
+                        }
+                    }
+                }
+                // L'unité, en base 10
+                let u = et.nombre("unite").unwrap_or(p.echelle);
+                let clair = |x: f64| format!("{x}").replace('.', ",");
+                cx.note(b, &format!("Unité : 1 mm du script = {} unité", clair(u)));
+                let t: Vec<String> = crate::procedure::ECHELLES.iter().map(|e| if (e - u).abs() < 1e-12 { format!("[×{}]", clair(*e)) } else { format!("×{}", clair(*e)) }).collect();
+                if let Some(k) = cx.liens(b, lien(1), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    *geste = Some(GesteRecette::Unite(et.id.clone(), crate::procedure::ECHELLES[k]));
+                }
+                // La bibliothèque en a une autre version
+                if bibliotheque.iter().any(|x| x.id == p.id && x.texte != p.texte) {
+                    cx.note(b, "Une version plus récente est dans la bibliothèque.");
+                    if cx.liens(b, lien(2), &["Mettre à jour"]).is_some() {
+                        *geste = Some(GesteRecette::MettreAJour(et.id.clone()));
+                    }
+                }
+            }
+        }
     }
     // L'aspect d'une primitive
     if matches!(s.partie, Partie::Operande(_)) && et.renvois.is_empty() && !aspects.is_empty() {
@@ -524,6 +581,13 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 Some(k) if k == n => *geste = Some(GesteRecette::Menu(Some(MenuRecette::Chose(*sg)))),
                 Some(_) => *geste = Some(GesteRecette::Menu(None)),
                 None => {}
+            }
+            if !bibliotheque.is_empty() {
+                cx.note(b, "ou une procédure :");
+                let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
+                if let Some(k) = cx.liens(b, lien(3), &l) {
+                    *geste = Some(GesteRecette::Ajouter(*sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+                }
             }
         }
         Some(MenuRecette::Chose(sg)) => {
@@ -733,15 +797,23 @@ impl App {
             cx.note(&mut b, x);
         }
         let mut geste: Option<GesteRecette> = None;
+        let bibliotheque: Vec<crate::procedure::Procedure> = self.catalogue.as_ref().map(|c| c.procedures.clone()).unwrap_or_default();
         if menu == Some(MenuRecette::Nouvelle) {
             cx.note(&mut b, "La nouvelle chose commence par :");
             let n = structure::PRIMITIVES.len();
             let mut l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
             l.push("Fermer");
             match cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, f as usize * 2 + 1), &l) {
-                Some(k) if k < n => geste = Some(GesteRecette::Nouvelle(structure::PRIMITIVES[k].into())),
+                Some(k) if k < n => geste = Some(GesteRecette::Nouvelle(Autre::Primitive(structure::PRIMITIVES[k].into()))),
                 Some(_) => geste = Some(GesteRecette::Menu(None)),
                 None => {}
+            }
+            if !bibliotheque.is_empty() {
+                cx.note(&mut b, "ou par une procédure :");
+                let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
+                if let Some(k) = cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, 100_000 + f as usize), &l) {
+                    geste = Some(GesteRecette::Nouvelle(Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+                }
             }
         } else if cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, f as usize * 2), &["Nouvelle chose"]).is_some() {
             geste = Some(GesteRecette::Menu(Some(MenuRecette::Nouvelle)));
@@ -790,7 +862,7 @@ impl App {
                 }
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref());
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
                 }
                 // Les lignes, puis le trait orange de la chose
                 let y_trait = y;
@@ -818,7 +890,7 @@ impl App {
                     }
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref());
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
                     }
                 }
                 if y > y_trait {
@@ -969,10 +1041,18 @@ impl App {
                 self.menu_recette = None;
                 self.ligne_recette = libre.and_then(|id| choisir(id, Partie::Titre));
             }
-            GesteRecette::Nouvelle(genre) => {
+            GesteRecette::ValeurProcedure(etape, nom, v) => self.valeur_etape(vi, &etape, &nom, &v)?,
+            GesteRecette::Unite(etape, u) => self.modifier(vi, &etape, &Champ::Nombre("unite".into()), &format!("{u}"))?,
+            GesteRecette::MettreAJour(etape) => {
+                let a = self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
+                let id = a.etape(&etape).map(|e| e.procedure.clone()).ok_or("étape introuvable")?;
+                let p = Arc::new(self.procedure(&id).cloned().ok_or(format!("procédure {id} absente de la bibliothèque"))?);
+                self.structurer(vi, |a, _| structure::mettre_a_jour_procedure(a, &p).map(|_| Some(etape.clone())))?;
+            }
+            GesteRecette::Nouvelle(debut) => {
                 let mut neuve = None;
                 self.structurer(vi, |a, gr| {
-                    let id = structure::nouvelle_chose(a, &genre, gr)?;
+                    let id = structure::nouvelle_chose(a, &debut, gr)?;
                     neuve = Some(id.clone());
                     Ok(Some(id))
                 })?;
@@ -1097,21 +1177,23 @@ impl App {
                     match arg(3)? {
                         "chose" => GesteRecette::Ajouter(sg, Autre::Etape(a.etapes[chose(numero(4)?)?.etape].id.clone())),
                         p if structure::PRIMITIVES.contains(&p) => GesteRecette::Ajouter(sg, Autre::Primitive(p.into())),
-                        p => return Err(format!("« {p} » : une primitive ({}) ou chose <n>", structure::PRIMITIVES.join(", "))),
+                        "procedure" => GesteRecette::Ajouter(sg, Autre::Procedure(Arc::new(self.procedure(arg(4)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(4)?))?))),
+                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
                     }
                 }
             },
             "retirer" => GesteRecette::Retirer { confirme: true },
             "nouvelle" => match arg(2)? {
-                p if structure::PRIMITIVES.contains(&p) => GesteRecette::Nouvelle(p.into()),
-                p => return Err(format!("« {p} » : une primitive ({})", structure::PRIMITIVES.join(", "))),
+                p if structure::PRIMITIVES.contains(&p) => GesteRecette::Nouvelle(Autre::Primitive(p.into())),
+                "procedure" => GesteRecette::Nouvelle(Autre::Procedure(Arc::new(self.procedure(arg(3)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(3)?))?))),
+                p => return Err(format!("« {p} » : une primitive ({}) ou procedure <id>", structure::PRIMITIVES.join(", "))),
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | jonction d [segs] | morceaux]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

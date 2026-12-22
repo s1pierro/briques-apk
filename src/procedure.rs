@@ -55,6 +55,18 @@ pub struct Parametre {
     pub genre: Genre,
     pub defaut: String,
     pub aide: String,
+    /// `si nom = a|b` à la fin de l'aide : le paramètre ne compte (et ne se
+    /// montre) que si le paramètre `nom` vaut l'une de ces valeurs.
+    pub si: Option<(String, Vec<String>)>,
+}
+
+/// Le paramètre `p` compte-t-il avec ces valeurs ? (Sans condition, ou si le
+/// paramètre de sa condition est inconnu : oui.)
+pub fn actif(p: &Parametre, valeurs: &[(String, String)]) -> bool {
+    match &p.si {
+        None => true,
+        Some((nom, l)) => valeurs.iter().find(|x| &x.0 == nom).is_none_or(|x| l.contains(&x.1)),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -107,9 +119,21 @@ pub fn lire(id: &str, texte: &str) -> Procedure {
     p
 }
 
-/// `longueur : nombre 1..300 = 20 -- aide`
+/// `longueur : nombre 1..300 = 20 -- aide`, l'aide pouvant finir par une
+/// condition : `-- en mm ; si reglages = detailles` (ou `-- si …` seule).
 fn parametre(d: &str) -> Result<Parametre, String> {
     let (d, aide) = d.split_once("--").map_or((d, ""), |(a, b)| (a, b.trim()));
+    let (aide, si) = match aide.rfind("si ").filter(|&k| k == 0 || aide[..k].trim_end().ends_with(';')) {
+        Some(k) => {
+            let (n, v) = aide[k + 3..].split_once('=').ok_or("condition : si <paramètre> = <valeur>|<valeur>")?;
+            let l: Vec<String> = v.split('|').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+            if n.trim().is_empty() || l.is_empty() {
+                return Err("condition : si <paramètre> = <valeur>|<valeur>".into());
+            }
+            (aide[..k].trim_end().trim_end_matches(';').trim(), Some((n.trim().to_string(), l)))
+        }
+        None => (aide, None),
+    };
     let (nom, reste) = d.split_once(':').ok_or("paramètre sans « : »")?;
     let nom = nom.trim();
     if nom.is_empty() || !nom.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || nom.starts_with(|c: char| c.is_ascii_digit()) {
@@ -143,7 +167,7 @@ fn parametre(d: &str) -> Result<Parametre, String> {
         }
         g => return Err(format!("{nom} : genre inconnu « {} » (nombre, entier, choix)", g.unwrap_or(""))),
     };
-    let p = Parametre { nom: nom.into(), genre, defaut, aide: aide.into() };
+    let p = Parametre { nom: nom.into(), genre, defaut, aide: aide.into(), si };
     verifier(&p, &p.defaut).map_err(|e| format!("{nom} : défaut refusé, {e}"))?;
     Ok(p)
 }
@@ -382,6 +406,18 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
     e
 }
 
+/// Le message d'une erreur du script : celle levée dans une fonction du script
+/// (`throw` compris) plutôt que l'appel qui l'enveloppe.
+fn message(x: &EvalAltResult) -> String {
+    match x {
+        EvalAltResult::ErrorInFunctionCall(_, _, dedans, _) => message(dedans),
+        EvalAltResult::ErrorTerminated(..) => "arrêté".to_string(),
+        EvalAltResult::ErrorTooManyOperations(..) => "trop d'opérations : une boucle sans fin ?".to_string(),
+        EvalAltResult::ErrorRuntime(v, pos) if !pos.is_none() => format!("{} (ligne {})", v, pos.line().unwrap_or(0)),
+        x => x.to_string(),
+    }
+}
+
 /// Le résultat d'une procédure : sa pièce à l'échelle.
 pub struct Resultat {
     pub volume: Volume,
@@ -403,12 +439,7 @@ pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: 
     scope.push("niveau", niveau as INT);
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| e.eval_with_scope::<Dynamic>(&mut scope, &p.texte)))
         .map_err(|_| "le script a fait échouer le calcul".to_string())?
-        .map_err(|x| match *x {
-            EvalAltResult::ErrorTerminated(..) => "arrêté".to_string(),
-            EvalAltResult::ErrorTooManyOperations(..) => "trop d'opérations : une boucle sans fin ?".to_string(),
-            EvalAltResult::ErrorRuntime(ref v, pos) if !pos.is_none() => format!("{} (ligne {})", v, pos.line().unwrap_or(0)),
-            ref x => x.to_string(),
-        })?;
+        .map_err(|x| message(&x))?;
     let t = r.type_name().to_string();
     let piece = r.try_cast::<Piece>().ok_or(format!("le script doit finir par une pièce, pas {t}"))?;
     let v = if (k - 1.0).abs() < 1e-12 { piece.0 } else { echelle(piece, [k; 3]).map_err(|e| e.to_string())?.0 };

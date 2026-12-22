@@ -103,10 +103,32 @@ fermé et orienté vers l'extérieur (vérifié à l'import) :
     f = 1 2 3
     …
 
+Une étape `genre = procedure` (0.70) exécute une procédure (voir
+[Procédure](#procédure)) copiée dans la brique, désignée par `procedure = <id>` :
+la brique reste autonome sans la bibliothèque. Ses valeurs sont les clés `p.<nom>`
+(texte, comme le script les reçoit) ; `unite` : 1 mm du script en unités. Le
+script est écrit une ligne par `ligne`, derrière un `|` qui garde l'indentation ;
+seules les procédures qu'une étape exécute sont écrites. Le script reçoit
+`niveau`, le niveau de détail calculé (0 à 3). Ses faces prennent l'aspect de
+l'étape.
+
+    [etape step-k2v9m0a]
+    genre = procedure
+    nom = Vis ISO
+    procedure = vis-iso
+    unite = 0.01
+    p.taille = M6
+    p.longueur = 20
+
+    [procedure vis-iso]
+    ligne = |//! nom = Vis ISO
+    ligne = |fn cotes(t) {
+    …
+
 Une étape `genre = transition` : `rx`, `rz`, `x`, `z`, `h_cylindre`,
 `h_transition`, `h_prisme`, `segs`, `segs_transition`.
 
-Une primitive (ou un maillage) peut porter `aspect = <id>`, et la brique aussi,
+Une primitive (un maillage, une procédure) peut porter `aspect = <id>`, et la brique aussi,
 dans son en-tête ; l'aspect de la brique couvre alors ses faces restées neutres.
 Sans aspect, une brique est d'un gris neutre.
 
@@ -238,8 +260,11 @@ commentaires pour Rhai) :
     union(tete, tige)
 
 L'id est le nom du fichier. Un paramètre est `nombre a..b`, `entier a..b` ou
-`choix a|b|c`, avec sa valeur par défaut après `=` et son aide après `--`. Le
-script reçoit chaque paramètre en variable (un choix en texte), et `niveau`
+`choix a|b|c`, avec sa valeur par défaut après `=` et son aide après `--`.
+L'aide peut finir par une condition (0.70, correctif 1) : `-- en mm ; si
+reglages = detailles` (ou `-- si reglages = detailles`, `= a|b` pour plusieurs
+valeurs) ; le paramètre n'est montré que si elle tient, mais le script le reçoit
+toujours. Le script reçoit chaque paramètre en variable (un choix en texte), et `niveau`
 (0 : le détail le plus fin) ; ses cotes sont en millimètres, et sa dernière
 expression est la pièce, multipliée par l'échelle (1 mm du script en unités ;
 ×0,01 : 100 mm font une unité). `throw "…"` dit pourquoi une pièce est

@@ -261,6 +261,12 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
         if !e.aspect.is_empty() {
             s.mettre("aspect", &e.aspect);
         }
+        if !e.procedure.is_empty() {
+            s.mettre("procedure", &e.procedure);
+        }
+        for (k, v) in &e.valeurs {
+            s.mettre(&format!("p.{k}"), v);
+        }
         out.push(s);
     }
     // Les maillages que des étapes montrent, dans l'esprit d'un OBJ (indices
@@ -278,11 +284,20 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
             }
             out.push(s);
         }
+        // Les procédures que des étapes exécutent : leur script, une ligne par
+        // `ligne`, derrière un `|` qui garde l'indentation
+        for p in a.procedures.iter().filter(|p| a.etapes.iter().any(|e| e.procedure == p.id)) {
+            let mut s = chemin("procedure", &p.id);
+            for l in p.texte.lines() {
+                s.mettre("ligne", format!("|{l}"));
+            }
+            out.push(s);
+        }
     }
 }
 
 /// Les clés d'une étape qui ne sont pas des paramètres.
-const CLES_ETAPE: [&str; 8] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible", "maillage", "aspect"];
+const CLES_ETAPE: [&str; 9] = ["genre", "nom", "deplacer", "tourner", "echelle", "visible", "maillage", "aspect", "procedure"];
 
 /// Relit une brique : `tete` porte ses clés, ses slots et étapes sont les sections
 /// qui suivent `debut`.
@@ -290,6 +305,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
     let mut slots = Vec::new();
     let mut etapes = Vec::new();
     let mut maillages = Vec::new();
+    let mut procedures = Vec::new();
     for s in sections.iter().filter(|s| s.sous(debut, 2)) {
         let id = s.chemin[debut.len() + 1].clone();
         match s.chemin[debut.len()].as_str() {
@@ -310,8 +326,12 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     .collect(),
             }),
             "etape" => {
-                let (mut nombres, mut renvois) = (Vec::new(), Vec::new());
+                let (mut nombres, mut renvois, mut valeurs) = (Vec::new(), Vec::new(), Vec::new());
                 for (k, v) in s.cles.iter().filter(|(k, _)| !CLES_ETAPE.contains(&k.as_str())) {
+                    if let Some(p) = k.strip_prefix("p.") {
+                        valeurs.push((p.to_string(), v.clone()));
+                        continue;
+                    }
                     match v.parse::<f64>() {
                         Ok(x) => nombres.push((k.clone(), x)),
                         Err(_) => renvois.push((k.clone(), v.clone())),
@@ -329,7 +349,13 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     visible: s.get("visible") != Some("non"),
                     maillage: s.texte("maillage"),
                     aspect: s.texte("aspect"),
+                    procedure: s.texte("procedure"),
+                    valeurs,
                 });
+            }
+            "procedure" => {
+                let texte: Vec<&str> = s.toutes("ligne").map(|l| l.strip_prefix('|').unwrap_or(l)).collect();
+                procedures.push(std::sync::Arc::new(crate::procedure::lire(&id, &texte.join("\n"))));
             }
             "maillage" => {
                 let sommets: Vec<[f64; 3]> = s.toutes("v").map(|v| lire_vecteur64(Some(v), [0.0; 3])).collect();
@@ -358,7 +384,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,
-        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages }),
+        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages, procedures }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
         // Avant la 0.58, une brique portait une couleur : elle désigne l'aspect
@@ -406,11 +432,13 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
 }
 
 /// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js).
-const PROCEDURES_DE_DEPART: [(&str, &str); 4] = [
+const PROCEDURES_DE_DEPART: [(&str, &str); 6] = [
     ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
     ("ecrou-iso", include_str!("../procedures/ecrou-iso.procedure")),
     ("rondelle-iso", include_str!("../procedures/rondelle-iso.procedure")),
     ("tige-filetee", include_str!("../procedures/tige-filetee.procedure")),
+    ("goujon-iso", include_str!("../procedures/goujon-iso.procedure")),
+    ("taraudage-iso", include_str!("../procedures/taraudage-iso.procedure")),
 ];
 
 /// Les aspects de départ, écrits quand le dossier n'existe pas encore : la fonte

@@ -1,7 +1,7 @@
 //! nom = Rondelle ISO
 //! description = Rondelle plate ISO 7089. Cotes en mm, axe Y, posée sur y = 0.
 //! echelle = 0.01
-//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24 = M6
+//! param taille : choix M2|M2,5|M3|M4|M5|M6|M8|M10|M12|M16|M20|M24|M35×2|M40×1,5 = M6
 //! param segments : entier 6..96 = 32 -- sommets par tour
 fn cotes(t) {
     switch t {
@@ -17,6 +17,10 @@ fn cotes(t) {
         "M16" => #{d: 16.0, p: 2.0, s: 24.0, k: 10.0, m: 14.8, dkC: 24.0, kC: 16.0, sC: 14.0, dkF: 33.6, sF: 10.0, d1: 17.0, d2: 30.0, h: 3.0},
         "M20" => #{d: 20.0, p: 2.5, s: 30.0, k: 12.5, m: 18.0, dkC: 30.0, kC: 20.0, sC: 17.0, dkF: 40.32, sF: 12.0, d1: 21.0, d2: 37.0, h: 3.0},
         "M24" => #{d: 24.0, p: 3.0, s: 36.0, k: 15.0, m: 21.5, dkC: 36.0, kC: 24.0, sC: 19.0, dkF: 48.0, sF: 14.0, d1: 25.0, d2: 44.0, h: 4.0},
+        // Pas fins des sorties d'échappement filetées de cylindres 50 cm³ : pas de
+        // cotes ISO de tête ni d'écrou, celles de M36 et M42 reprises
+        "M35×2" => #{d: 35.0, p: 2.0, s: 55.0, k: 22.5, m: 31.0, dkC: 54.0, kC: 36.0, sC: 27.0, dkF: 70.0, sF: 20.0, d1: 37.0, d2: 66.0, h: 5.0},
+        "M40×1,5" => #{d: 40.0, p: 1.5, s: 65.0, k: 26.0, m: 34.0, dkC: 63.0, kC: 42.0, sC: 32.0, dkF: 80.0, sF: 23.0, d1: 43.0, d2: 78.0, h: 8.0},
         _ => { throw "taille inconnue : " + t; }
     }
 }

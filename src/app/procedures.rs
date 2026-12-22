@@ -214,7 +214,11 @@ impl App {
             }
             // Les paramètres d'essai
             let essai = self.essais.get(&p.id).cloned().unwrap_or_default();
-            for (j, (x, (_, v))) in p.parametres.iter().zip(procedure::valeurs(p, &essai)).enumerate() {
+            let toutes = procedure::valeurs(p, &essai);
+            for (j, (x, (_, v))) in p.parametres.iter().zip(toutes.iter().cloned()).enumerate() {
+                if !procedure::actif(x, &toutes) {
+                    continue;
+                }
                 match &x.genre {
                     Genre::Choix(l) => {
                         cx.note(&mut b, &if x.aide.is_empty() { format!("{} :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });

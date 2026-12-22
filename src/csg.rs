@@ -466,6 +466,10 @@ pub fn empreintes(a: &Arbre, finesse: Finesse) -> Vec<u64> {
                 None => ("absent", &e.maillage).hash(&mut h),
             }
         }
+        if e.genre == "procedure" {
+            a.procedure(&e.procedure).map(|p| &p.texte).hash(&mut h);
+            e.valeurs.hash(&mut h);
+        }
         for (k, r) in &e.renvois {
             k.hash(&mut h);
             match a.etapes.iter().position(|x| &x.id == r) {
@@ -506,6 +510,11 @@ impl Finesse {
             2 => Finesse { facteur: 0.25, min_tour: 8, min_arrondi: 2, jonctions: false, max_jonction: 1 },
             _ => Finesse { facteur: 0.125, min_tour: 6, min_arrondi: 1, jonctions: false, max_jonction: 1 },
         }
+    }
+
+    /// Le niveau de détail de cette finesse (0 à 3), que reçoit une procédure.
+    pub fn rang(&self) -> usize {
+        (0..NIVEAUX).find(|&k| Finesse::niveau(k).facteur <= self.facteur).unwrap_or(NIVEAUX - 1)
     }
 
     /// `segs` de la recette ramenés à ce niveau : jamais plus, jamais sous le
@@ -725,6 +734,26 @@ impl Eval<'_> {
                 let r = n("r", 0.2).min(x / 2.0 - 0.001).min(y / 2.0 - 0.001).min(z / 2.0 - 0.001);
                 self.primitive(e, pave_arrondi(x, y, z, r, arrondi(8.0)))
             }
+            "procedure" => match arbre.procedure(&e.procedure) {
+                Some(p) => {
+                    let valeurs: HashMap<String, String> = e.valeurs.iter().cloned().collect();
+                    match crate::procedure::executer(p, &valeurs, n("unite", p.echelle), fi.rang(), None) {
+                        Ok(r) => {
+                            // Ses faces, neutres, prennent l'aspect de l'étape
+                            let aspect = if e.aspect.is_empty() { 0 } else { self.aspects.iter().position(|a| *a == e.aspect).map_or(0, |k| k as u16 + 1) };
+                            Some(booleens::sans_neutre(&r.volume, aspect))
+                        }
+                        Err(x) => {
+                            self.remarque(e, format!("procédure {} : {x}", p.nom));
+                            None
+                        }
+                    }
+                }
+                None => {
+                    self.remarque(e, format!("procédure {} absente de la brique", e.procedure));
+                    None
+                }
+            },
             "union" => match assortir(self.renvoi(i, "a"), self.renvoi(i, "b")) {
                 (Some(Some(a)), Some(Some(b))) if n("chanfrein", 0.0) > 0.0 && fi.jonctions => {
                     let segs = (n("segs_chanfrein", 1.0).round().max(1.0) as usize).min(fi.max_jonction);
@@ -1061,6 +1090,8 @@ mod tests {
             visible: true,
             maillage: String::new(),
             aspect: String::new(),
+            procedure: String::new(),
+            valeurs: Vec::new(),
         }
     }
 
@@ -1082,6 +1113,7 @@ mod tests {
                 etape("d", "subtract", &[], &[("a", "c"), ("b", "b")]),
             ],
             maillages: Vec::new(),
+            procedures: Vec::new(),
         };
         let (v, r) = mesure(&a);
         assert!((v - (1.0 - std::f64::consts::PI * 0.0625)).abs() < 0.01, "{v}");
@@ -1093,7 +1125,7 @@ mod tests {
         let mut cube = etape("a", "cube", &[("x", 1.0), ("y", 1.0), ("z", 1.0)], &[]);
         cube.translation = [10.0, 0.0, 0.0];
         cube.echelle = [-1.0, 1.0, 1.0];
-        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])], maillages: Vec::new() };
+        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])], maillages: Vec::new(), procedures: Vec::new() };
         let e = evaluer(&a);
         assert!(e.remarques.is_empty(), "{:?}", e.remarques);
         let f = booleens::forme(e.volume.as_ref().unwrap());
@@ -1107,7 +1139,7 @@ mod tests {
         // Un pavé long en X, tourné de 90° autour de Z, devient long en Y
         let mut p = etape("a", "cube", &[("x", 4.0), ("y", 1.0), ("z", 1.0)], &[]);
         p.rotation = [0.0, 0.0, 90.0];
-        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p], maillages: Vec::new() });
+        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p], maillages: Vec::new(), procedures: Vec::new() });
         let (lo, hi) = booleens::forme(e.volume.as_ref().unwrap()).boite().unwrap();
         assert!((hi[1] - lo[1] - 4.0).abs() < 1e-5 && (hi[0] - lo[0] - 1.0).abs() < 1e-5);
     }
