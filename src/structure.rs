@@ -546,8 +546,11 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<
             }
         }
     }
+    // L'opération qui portait le nom d'une chose et se réduit à une forme
+    // devient son enveloppe : la chose garde son nom, la forme le sien
+    let garder_nom = nommee(&a.etapes[i]) && a.etape(&reste).is_some_and(|r| r.renvois.is_empty() && r.nom != a.etapes[i].nom);
     let e = &mut a.etapes[i];
-    if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] {
+    if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] || garder_nom {
         e.genre = "union".into();
         e.renvois = vec![("a".into(), reste)];
         e.nombres.clear();
@@ -583,6 +586,27 @@ pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<
     e.renvois.push(("a".into(), pid));
     a.etapes.push(e);
     Ok(id)
+}
+
+/// Le mode Recette : donne le nom `nom` à la chose `id`. Une chose qui n'est
+/// qu'une forme (une primitive ou une procédure, et ses transformations) passe
+/// d'abord dans une enveloppe, qui porte le nom de la chose : la forme garde le
+/// sien, et les deux noms restent indépendants. Renvoie l'étape de la chose.
+pub fn nommer_chose(a: &mut Arbre, id: &str, nom: &str, graine: &mut u64) -> Result<String, String> {
+    let i = position(a, id)?;
+    let nom = nom.trim();
+    if !a.etapes[i].renvois.is_empty() || a.etapes[i].nom == nom {
+        a.etapes[i].nom = nom.into();
+        return Ok(id.into());
+    }
+    let w = nouvel_id(a, graine);
+    let mut e = neuve(w.clone(), "union");
+    e.nom = nom.into();
+    e.renvois.push(("a".into(), id.into()));
+    a.etapes.push(e);
+    rediriger(a, id, &w, &w);
+    ordonner(a);
+    Ok(w)
 }
 
 /// Une union d'un seul opérande, sans transformation : une enveloppe.

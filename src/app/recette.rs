@@ -147,15 +147,38 @@ pub(super) struct LigneChoisie {
 /// Le menu ouvert sous la ligne choisie.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum MenuRecette {
-    /// Ajouter une ligne de ce signe à la fin de la chose : quoi ? (la ligne de
-    /// l'opération, dépliée sous le titre)
-    Ajouter(Signe),
-    /// La ligne Transformation dépliée sous le titre : déplacer, tourner, échelle.
-    Transformer,
+    /// Le bloc d'ajout d'une ligne, à la fin de la chose (sous son titre), avant
+    /// ou après la ligne choisie (déplié sous elle) ; et ce qui y est déplié.
+    Ajout(Ou, Option<Depli>),
     /// Confirmer un retrait qui enlève ces choses.
     Retirer(Vec<String>),
     /// Une nouvelle chose : par quelle primitive commence-t-elle ?
     Nouvelle,
+}
+
+/// Où s'ajoute une ligne : à la fin de la chose (son titre), avant ou après la
+/// ligne choisie.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Ou {
+    Fin,
+    Avant,
+    Apres,
+}
+
+/// Ce qui est déplié dans le bloc d'ajout : une opération (son signe), ou les
+/// transformations.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Depli {
+    Signe(Signe),
+    Transformer,
+}
+
+/// Ce que le bloc d'ajout ajoute : une opération et son opérande, une
+/// transformation (0 déplacer, 1 tourner, 2 échelle), une répétition.
+pub(super) enum Quoi {
+    Operation(Signe, Autre),
+    Transformation(usize),
+    Repetition,
 }
 
 /// Un geste du mode Recette, de l'écran ou du pilote.
@@ -169,6 +192,8 @@ pub(super) enum GesteRecette {
     Ajouter(Signe, Autre),
     Transformer(usize),
     Repeter,
+    /// Une ligne neuve avant (faux) ou après (vrai) la ligne choisie.
+    Inserer(bool, Quoi),
     /// Retirer la ligne choisie, ou supprimer la chose libre choisie (son titre) ;
     /// sans confirmation, un retrait qui enlève des choses ouvre d'abord le menu
     /// Retirer.
@@ -183,6 +208,8 @@ pub(super) enum GesteRecette {
     MettreAJour(String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
+    /// Choisir le titre de la chose (son étape), et l'amener à l'écran.
+    Voir(String),
     /// Prendre la chose choisie (son titre) pour racine de la brique.
     Racine,
     /// Une copie indépendante et libre de la chose choisie (son titre).
@@ -208,6 +235,121 @@ fn ligne_icone(cx: &mut Cx, b: &mut Body, id: Id, texte: &str, icone: Icon, coul
     let touche = cx.ligne_serree(b, id, texte, Some([0, 0, 0, 0]), ouverte);
     cx.icon(Rect::new(b.x - 2.0 * dp, (y0 + b.y) / 2.0 - 11.0 * dp, 22.0 * dp, 22.0 * dp), icone, couleur);
     touche
+}
+
+/// Le bloc d'ajout d'une ligne : Union, Soustraction, Intersection (dépliées :
+/// primitive, procédure, chose), Transformation (dépliée : déplacer, tourner,
+/// échelle), Répéter. `haut` : la chose où la ligne s'ajoute, pour qu'aucune chose
+/// qui l'utilise ne s'y ajoute (une boucle). Rend le nouveau dépli au toucher d'une
+/// ligne repliable, et ce qu'il faut ajouter.
+#[allow(clippy::too_many_arguments)]
+fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbre, choses: &[Chose], haut: &str, bibliotheque: &[crate::procedure::Procedure]) -> (Option<Option<Depli>>, Option<Quoi>) {
+    let lien = |k: usize| sub_id(id, k);
+    let (mut depli, mut quoi) = (None, None);
+    for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection")].into_iter().enumerate() {
+        let o = ouvert == Some(Depli::Signe(sg));
+        if ligne_icone(cx, b, lien(10 + k), t, sg.icone(), sg.couleur(), o) {
+            depli = Some(if o { None } else { Some(Depli::Signe(sg)) });
+        }
+        if !o {
+            continue;
+        }
+        cx.note(b, "primitive :");
+        let l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
+        if let Some(k) = cx.liens_serres(b, lien(0), &l) {
+            quoi = Some(Quoi::Operation(sg, Autre::Primitive(structure::PRIMITIVES[k].into())));
+        }
+        if !bibliotheque.is_empty() {
+            cx.note(b, "procédure :");
+            let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
+            if let Some(k) = cx.liens_serres(b, lien(3), &l) {
+                quoi = Some(Quoi::Operation(sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+            }
+        }
+        // Pas de boucle : rien de ce qui utilise déjà la chose
+        let interdites = structure::ascendants(a, haut);
+        let cibles: Vec<(String, String)> = choses
+            .iter()
+            .enumerate()
+            .map(|(n, c)| (n, &a.etapes[c.etape]))
+            .filter(|(_, e)| !interdites.contains(&e.id))
+            .map(|(n, e)| (format!("{}.\u{a0}{}", n + 1, nom(e)), e.id.clone()))
+            .collect();
+        if cibles.is_empty() {
+            cx.note(b, "chose : aucune ne peut s'ajouter ici sans boucle.");
+        } else {
+            cx.note(b, "chose :");
+            let l: Vec<&str> = cibles.iter().map(|c| c.0.as_str()).collect();
+            if let Some(k) = cx.liens_serres(b, lien(1), &l) {
+                quoi = Some(Quoi::Operation(sg, Autre::Etape(cibles[k].1.clone())));
+            }
+        }
+    }
+    // Les transformations, repliées derrière une ligne
+    let o = ouvert == Some(Depli::Transformer);
+    if ligne_icone(cx, b, lien(13), "Transformation", Icon::Deplacer, BLEU, o) {
+        depli = Some(if o { None } else { Some(Depli::Transformer) });
+    }
+    if o {
+        if let Some(k) = cx.liens_serres(b, lien(4), &["Déplacer", "Tourner", "Échelle"]) {
+            quoi = Some(Quoi::Transformation(k));
+        }
+    }
+    if ligne_icone(cx, b, lien(14), "Répéter", Icon::Repeter, BLEU, false) {
+        quoi = Some(Quoi::Repetition);
+    }
+    (depli, quoi)
+}
+
+/// La rangée « Insérer » (« Ajouter » après la dernière étape) de la ligne
+/// choisie d'une chose, hors de son étape, et son bloc
+/// d'ajout quand elle est dépliée : au-dessus de la ligne pour insérer avant elle
+/// (sauf au départ, où rien ne s'insère), sous son atelier pour insérer après ;
+/// pour une chose choisie par son titre, « Ajouter » après sa dernière étape.
+/// Posée en (x, largeur, y) ; rend le bas.
+#[allow(clippy::too_many_arguments)]
+fn rangee_ajout(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), ou: Ou, f: CelluleId, menu: Option<&MenuRecette>, s: &LigneChoisie, a: &Arbre, choses: &[Chose], bibliotheque: &[crate::procedure::Procedure], geste: &mut Option<GesteRecette>) -> f32 {
+    // La chose et le libellé : « Insérer » entre deux étapes, « Ajouter » après
+    // la dernière
+    let (haut, texte) = if ou == Ou::Fin {
+        (s.etape.clone(), "Ajouter")
+    } else {
+        let Some((c, j)) = choses.iter().find_map(|c| c.lignes.iter().position(|l| l.choix(a, s.verse) == *s).map(|j| (c, j))) else { return y };
+        if ou == Ou::Avant && j == 0 {
+            return y;
+        }
+        (a.etapes[c.etape].id.clone(), if ou == Ou::Apres && j + 1 == c.lignes.len() { "Ajouter" } else { "Insérer" })
+    };
+    let (dp, couleur) = (cx.dp, cx.couleurs().texte);
+    let base = sub_id(ATELIER, 6_000_000 + f as usize * 4 + ou as usize);
+    let garde = (b.x, b.w, b.y);
+    (b.x, b.w, b.y) = (x, w, y);
+    let ouvert = match menu {
+        Some(MenuRecette::Ajout(o, d)) if *o == ou => Some(*d),
+        _ => None,
+    };
+    if ligne_icone(cx, b, sub_id(base, 100), texte, Icon::SignePlus, couleur, ouvert.is_some()) {
+        *geste = Some(GesteRecette::Menu(if ouvert.is_some() { None } else { Some(MenuRecette::Ajout(ou, None)) }));
+    }
+    if let Some(d) = ouvert {
+        // Le bloc, en retrait sous sa rangée
+        (b.x, b.w) = (x + 14.0 * dp, w - 14.0 * dp);
+        let (depli, quoi) = bloc_ajout(cx, b, base, d, a, choses, &haut, bibliotheque);
+        if let Some(d) = depli {
+            *geste = Some(GesteRecette::Menu(Some(MenuRecette::Ajout(ou, d))));
+        }
+        if let Some(q) = quoi {
+            *geste = Some(match (ou, q) {
+                (Ou::Fin, Quoi::Operation(sg, x)) => GesteRecette::Ajouter(sg, x),
+                (Ou::Fin, Quoi::Transformation(t)) => GesteRecette::Transformer(t),
+                (Ou::Fin, Quoi::Repetition) => GesteRecette::Repeter,
+                (_, q) => GesteRecette::Inserer(ou == Ou::Apres, q),
+            });
+        }
+    }
+    let bas = b.y + 2.0 * dp;
+    (b.x, b.w, b.y) = garde;
+    bas
 }
 
 fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String, Color)], actuel: &str, ouvert: bool, serre: bool) -> Option<Option<String>> {
@@ -389,16 +531,7 @@ fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> R
         return Err("la ligne est déjà la dernière".into());
     }
     let id = |i: usize| a.etapes[i].id.clone();
-    let mut pas = Vec::with_capacity(c.lignes.len());
-    for (n, l) in c.lignes.iter().enumerate() {
-        pas.push(match l {
-            Ligne::Primitive { par: None, etape, .. } | Ligne::Chose { par: None, etape, .. } if n == 0 => Pas::Depart(id(*etape)),
-            Ligne::Primitive { par: Some(p), etape, .. } | Ligne::Chose { par: Some(p), etape, .. } => Pas::Operation(id(*p), id(*etape)),
-            Ligne::Transformation { genre, valeurs, .. } => Pas::Transformation(*genre, *valeurs),
-            Ligne::Repetition { etape } => Pas::Repetition(id(*etape)),
-            _ => return Err("cette chose ne se réordonne pas (un départ au milieu de ses lignes)".into()),
-        });
-    }
+    let mut pas = pas_de(a, c)?;
     let (h, l) = (j.min(k), j.max(k));
     if h == 0 {
         // Une ligne chose qui deviendrait le départ se déroulerait dans celle-ci
@@ -418,6 +551,23 @@ fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> R
         pas.swap(h, l);
     }
     Ok((id(c.etape), pas, k))
+}
+
+/// Les lignes de la chose `c`, en pas de réécriture (voir `structure::reecrire_chose`).
+fn pas_de(a: &Arbre, c: &Chose) -> Result<Vec<structure::Pas>, String> {
+    use structure::Pas;
+    let id = |i: usize| a.etapes[i].id.clone();
+    let mut pas = Vec::with_capacity(c.lignes.len());
+    for (n, l) in c.lignes.iter().enumerate() {
+        pas.push(match l {
+            Ligne::Primitive { par: None, etape, .. } | Ligne::Chose { par: None, etape, .. } if n == 0 => Pas::Depart(id(*etape)),
+            Ligne::Primitive { par: Some(p), etape, .. } | Ligne::Chose { par: Some(p), etape, .. } => Pas::Operation(id(*p), id(*etape)),
+            Ligne::Transformation { genre, valeurs, .. } => Pas::Transformation(*genre, *valeurs),
+            Ligne::Repetition { etape } => Pas::Repetition(id(*etape)),
+            _ => return Err("cette chose ne se réordonne pas (un départ au milieu de ses lignes)".into()),
+        });
+    }
+    Ok(pas)
 }
 
 fn nom(e: &Etape) -> String {
@@ -518,11 +668,15 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
     (b.x, b.w, b.y) = (x, w, y + 4.0 * dp);
+    // Une ligne qui utilise une chose : la chose se modifie chez elle (« Voir la
+    // chose »), même quand son étape est une primitive (une forme transformée)
+    let de_chose = matches!(ligne, Some(Ligne::Chose { .. }));
     // Les champs
     let vecteur = |t: usize| (0..3).map(|i| Champ::Vecteur(t, i)).collect::<Vec<_>>();
     let rangees: Vec<(String, Vec<Champ>)> = match &s.partie {
         // Le nom d'une chose se modifie dans son titre
         Partie::Titre => Vec::new(),
+        Partie::Operande(_) if de_chose => Vec::new(),
         // Une procédure : ses paramètres viennent après
         Partie::Operande(_) if et.genre == "procedure" => vec![("nom".into(), vec![Champ::Nom])],
         Partie::Operande(_) if et.renvois.is_empty() => {
@@ -543,7 +697,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
         rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + k) * 4 + j), &libelle, champs.collect(), s.verse, &et.id);
     }
     // Les paramètres d'une procédure, son unité, sa mise à jour
-    if matches!(s.partie, Partie::Operande(_)) && et.genre == "procedure" {
+    if matches!(s.partie, Partie::Operande(_)) && et.genre == "procedure" && !de_chose {
         let lien = |k: usize| sub_id(ATELIER, 1_000_000 + f as usize * 1000 + k);
         match a.procedure(&et.procedure) {
             None => cx.note(b, &format!("Procédure {} absente de la brique.", et.procedure)),
@@ -592,7 +746,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
         }
     }
     // L'aspect d'une primitive
-    if matches!(s.partie, Partie::Operande(_)) && et.renvois.is_empty() && !aspects.is_empty() {
+    if matches!(s.partie, Partie::Operande(_)) && et.renvois.is_empty() && !aspects.is_empty() && !de_chose {
         match selecteur_aspect(cx, b, sub_id(ATELIER, f as usize * 16 + 9), aspects, &et.aspect, aspect_ouvert == Some(et.id.as_str()), true) {
             Some(Some(x)) => *geste = Some(GesteRecette::Aspect(Some(et.id.clone()), x)),
             Some(None) => *geste = Some(GesteRecette::DeplierAspect(Some(et.id.clone()))),
@@ -630,65 +784,40 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
         // Pas de menu, ou les lignes d'ajout (dépliées dans le titre)
         _ => match &s.partie {
             Partie::Titre => {
-                // Ajouter une ligne : une ligne repliée par opération, son signe en
-                // tête ; dépliée, ce qu'elle peut ajouter (primitive, procédure, chose)
-                let ouvert = match menu {
-                    Some(MenuRecette::Ajouter(sg)) => Some(*sg),
-                    _ => None,
-                };
-                for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection")].into_iter().enumerate() {
-                    if ligne_icone(cx, b, lien(10 + k), t, sg.icone(), sg.couleur(), ouvert == Some(sg)) {
-                        *geste = Some(GesteRecette::Menu(if ouvert == Some(sg) { None } else { Some(MenuRecette::Ajouter(sg)) }));
-                    }
-                    if ouvert != Some(sg) {
-                        continue;
-                    }
-                    cx.note(b, "primitive :");
-                    let l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
-                    if let Some(k) = cx.liens_serres(b, lien(0), &l) {
-                        *geste = Some(GesteRecette::Ajouter(sg, Autre::Primitive(structure::PRIMITIVES[k].into())));
-                    }
-                    if !bibliotheque.is_empty() {
-                        cx.note(b, "procédure :");
-                        let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
-                        if let Some(k) = cx.liens_serres(b, lien(3), &l) {
-                            *geste = Some(GesteRecette::Ajouter(sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
-                        }
-                    }
-                    // Pas de boucle : rien de ce qui utilise déjà la chose
-                    let interdites = structure::ascendants(a, &et.id);
-                    let cibles: Vec<(String, String)> = choses
-                        .iter()
-                        .enumerate()
-                        .map(|(n, c)| (n, &a.etapes[c.etape]))
-                        .filter(|(_, e)| !interdites.contains(&e.id))
-                        .map(|(n, e)| (format!("{}.\u{a0}{}", n + 1, nom(e)), e.id.clone()))
-                        .collect();
-                    if cibles.is_empty() {
-                        cx.note(b, "chose : aucune ne peut s'ajouter ici sans boucle.");
-                    } else {
-                        cx.note(b, "chose :");
-                        let l: Vec<&str> = cibles.iter().map(|c| c.0.as_str()).collect();
-                        if let Some(k) = cx.liens_serres(b, lien(1), &l) {
-                            *geste = Some(GesteRecette::Ajouter(sg, Autre::Etape(cibles[k].1.clone())));
-                        }
-                    }
-                }
-                // Les transformations, repliées derrière une ligne
-                let ouverte = menu == Some(&MenuRecette::Transformer);
-                if ligne_icone(cx, b, lien(13), "Transformation", Icon::Deplacer, BLEU, ouverte) {
-                    *geste = Some(GesteRecette::Menu(if ouverte { None } else { Some(MenuRecette::Transformer) }));
-                }
-                if ouverte {
-                    if let Some(k) = cx.liens_serres(b, lien(4), &["Déplacer", "Tourner", "Échelle"]) {
-                        *geste = Some(GesteRecette::Transformer(k));
-                    }
-                }
-                if ligne_icone(cx, b, lien(14), "Répéter", Icon::Repeter, BLEU, false) {
-                    *geste = Some(GesteRecette::Repeter);
-                }
                 // Dupliquer, prendre pour racine, supprimer une chose libre : les
-                // icônes du titre
+                // icônes du titre. Les emplois de la chose : les choses qui
+                // l'utilisent, un œil pour aller à chacune
+                let ici = choses.iter().position(|c| a.etapes[c.etape].id == et.id);
+                let mut emplois: Vec<usize> = Vec::new();
+                let mut n_emplois = 0;
+                for (k, c) in choses.iter().enumerate() {
+                    for l in &c.lignes {
+                        if matches!(l, Ligne::Chose { chose, .. } if Some(*chose) == ici) {
+                            n_emplois += 1;
+                            if !emplois.contains(&k) {
+                                emplois.push(k);
+                            }
+                        }
+                    }
+                }
+                if n_emplois > 0 {
+                    // La légende, alignée sur les rangées (sans le retrait des notes)
+                    let (couleur, pale) = (cx.couleurs().texte, cx.couleurs().pale);
+                    cx.text_at(b.x, b.y + 11.0 * dp, &format!("{n_emplois} emploi{} :", if n_emplois > 1 { "s" } else { "" }), 13.5, pale);
+                    b.y += 22.0 * dp;
+                    // Chaque chose, puis son rang dans la recette : « Soustraire 17/17 »
+                    for k in emplois {
+                        let e = &a.etapes[choses[k].etape];
+                        let y0 = b.y;
+                        if ligne_icone(cx, b, sub_id(ATELIER, 7_000_000 + f as usize * 1000 + k), &nom(e), Icon::Oeil, couleur, false) {
+                            *geste = Some(GesteRecette::Voir(e.id.clone()));
+                        }
+                        let xr = b.x + 28.0 * dp + cx.measure(&nom(e), 15.0) + 8.0 * dp;
+                        if xr < b.x + b.w - 30.0 * dp {
+                            cx.text_at(xr, (y0 + b.y) / 2.0, &format!("{}/{}", k + 1, choses.len()), 13.5, pale);
+                        }
+                    }
+                }
                 if libre {
                     cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (Union, Soustraction ou Intersection de l'autre, groupe « chose »), ou prends-la pour racine.");
                 }
@@ -705,9 +834,6 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                             l.push((t, GesteRecette::Signe(sg)));
                         }
                     }
-                }
-                if matches!(ligne, Some(Ligne::Chose { .. })) {
-                    l.push(("Voir la chose", GesteRecette::VoirChose));
                 }
                 for (t, m) in [("Monter", true), ("Descendre", false)] {
                     if deplacement(a, choses, s, m).is_ok() {
@@ -960,20 +1086,35 @@ impl App {
                 // Les lignes, puis le trait orange de la chose
                 let y_trait = y;
                 for (j, l) in c.lignes.iter().enumerate() {
-                    let rect = Rect::new(x + 12.0 * dp, y, lc - 12.0 * dp, h_ligne);
                     let choix = l.choix(a, vi);
                     let designee = match &sel {
                         Some(s) => *s == choix,
                         None => choisie == Some(l.etape()),
                     };
+                    // Insérer avant la ligne choisie : sa rangée d'ajout au-dessus d'elle
+                    let y_avant = y;
+                    if let (true, Some(s)) = (designee, &sel) {
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Avant, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                    }
+                    let rect = Rect::new(x + 12.0 * dp, y, lc - 12.0 * dp, h_ligne);
                     if designee {
                         cx.dl.rrect(rect.inset(1.0 * dp), 6.0 * dp, surligne);
                     }
                     let (libelle, valeurs) = textes(a, &choses, l);
                     let (icone, couleur, _) = signe_de(l);
                     let w_txt = rect.w - 44.0 * dp;
-                    let t = cx.raccourcir(&libelle, 15.0, w_txt);
-                    cx.text_at(rect.x + 4.0 * dp, y + 13.0 * dp, &t, 15.0, col.texte);
+                    // Une ligne qui utilise une chose : un œil devant son titre, pour
+                    // aller à la chose
+                    let oeil = match l {
+                        Ligne::Chose { chose, .. } => Some(Rect::new(rect.x + 2.0 * dp, y + 4.0 * dp, 18.0 * dp, 18.0 * dp)).zip(Some(a.etapes[choses[*chose].etape].id.clone())),
+                        _ => None,
+                    };
+                    let dx_t = if oeil.is_some() { 24.0 * dp } else { 0.0 };
+                    if let Some((ic, _)) = &oeil {
+                        cx.icon(*ic, Icon::Oeil, col.texte);
+                    }
+                    let t = cx.raccourcir(&libelle, 15.0, w_txt - dx_t);
+                    cx.text_at(rect.x + 4.0 * dp + dx_t, y + 13.0 * dp, &t, 15.0, col.texte);
                     // La pastille (rectangle franc, comme un coup de surligneur), puis les valeurs
                     let mut xv = rect.x + 4.0 * dp;
                     if let Some((p, fond)) = pastille(a, l) {
@@ -990,10 +1131,25 @@ impl App {
                     if r.contains(rect.cx(), rect.y + rect.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + j), rect, Some(sub_id(RECETTE, f as usize))) {
                         geste = Some(GesteRecette::Choisir(if designee && sel.is_some() { None } else { Some(choix) }));
                     }
+                    if let Some((ic, id)) = oeil {
+                        if r.contains(ic.cx(), ic.cy()) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + 500 + j), ic.inset(-6.0 * dp), Some(sub_id(RECETTE, f as usize))) {
+                            geste = Some(GesteRecette::Voir(id));
+                        }
+                    }
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
-                        let y0 = y - h_ligne;
+                        let y0 = y_avant;
                         y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
+                        // Après l'étape choisie et son atelier : insérer après elle
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                        bloc = Some((y0, y));
+                    }
+                }
+                // La chose choisie par son titre : « Ajouter » après sa dernière étape
+                if let (true, Some(s)) = (titre_choisi, &sel) {
+                    let y0 = y;
+                    y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Fin, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                    if matches!(menu, Some(MenuRecette::Ajout(Ou::Fin, _))) {
                         bloc = Some((y0, y));
                     }
                 }
@@ -1054,6 +1210,9 @@ impl App {
 
     /// Applique un geste du mode Recette au verse `vi`.
     pub(super) fn geste_recette(&mut self, vi: usize, g: GesteRecette) -> Result<(), String> {
+        // Le champ en cours d'abord : le nom d'une chose peut changer son étape
+        // (voir structure::nommer_chose), et donc la ligne choisie
+        let _ = self.valider_saisie();
         let sel = self.choix_recette(vi).cloned();
         let titre = || match &sel {
             Some(s) if s.partie == Partie::Titre => Ok(s.etape.clone()),
@@ -1104,6 +1263,74 @@ impl App {
                 if let Some((op, c)) = fait {
                     self.ligne_recette = choisir(c, Partie::Operande(Some(op)));
                 }
+            }
+            GesteRecette::Inserer(apres, quoi) => {
+                use structure::Pas;
+                let s = sel.ok_or("aucune ligne choisie")?;
+                let genre = match &quoi {
+                    Quoi::Transformation(g) => Some(*g),
+                    _ => None,
+                };
+                let mut neuve = None;
+                self.structurer(vi, |a, gr| {
+                    let montrer = match &s.partie {
+                        Partie::Transformation(g) => a.etapes.iter().position(|x| x.id == s.etape).map(|i| (i, *g)),
+                        _ => None,
+                    };
+                    let (choses, _) = recettes(a, montrer);
+                    let (c, j) = choses.iter().find_map(|c| c.lignes.iter().position(|l| l.choix(a, vi) == s).map(|j| (c, j))).ok_or("ligne introuvable")?;
+                    // La place de la ligne neuve ; rien ne s'insère avant le départ
+                    let p = if apres { j + 1 } else { j };
+                    if p == 0 {
+                        return Err("rien ne s'insère avant le départ d'une chose : ajoute après lui".into());
+                    }
+                    let haut = a.etapes[c.etape].id.clone();
+                    let mut pas = pas_de(a, c)?;
+                    let (haut, pas, choix) = match quoi {
+                        Quoi::Transformation(g) => {
+                            pas.insert(p, Pas::Transformation(g, if g == 2 { [1.0; 3] } else { [0.0; 3] }));
+                            (haut, pas, None)
+                        }
+                        q => {
+                            // Ajoutée à la fin, puis mise à sa place
+                            let (op, choix) = match q {
+                                Quoi::Operation(sg, x) => {
+                                    let (op, b) = structure::ajouter_en_fin(a, &haut, sg.genre(), Some(x), gr)?;
+                                    let ch = LigneChoisie { verse: vi, etape: b, partie: Partie::Operande(Some(op.clone())) };
+                                    (op, ch)
+                                }
+                                _ => {
+                                    let (op, _) = structure::ajouter_en_fin(a, &haut, "repeat", None, gr)?;
+                                    let ch = LigneChoisie { verse: vi, etape: op.clone(), partie: Partie::Repetition };
+                                    (op, ch)
+                                }
+                            };
+                            let (choses, _) = recettes(a, None);
+                            let c = choses.iter().find(|c| a.etapes[c.etape].id == op).ok_or("la chose agrandie est introuvable")?;
+                            let mut pas = pas_de(a, c)?;
+                            let d = pas.pop().ok_or("une chose vide")?;
+                            pas.insert(p.min(pas.len()), d);
+                            (op, pas, Some(choix))
+                        }
+                    };
+                    let h = structure::reecrire_chose(a, &haut, &pas, gr)?;
+                    // Une transformation neuve est neutre : la trouver à sa place,
+                    // montrée
+                    neuve = choix.or_else(|| {
+                        let g = genre?;
+                        (0..a.etapes.len()).find_map(|i| {
+                            let (choses, _) = recettes(a, Some((i, g)));
+                            let c = choses.iter().find(|c| a.etapes[c.etape].id == h)?;
+                            match c.lignes.get(p) {
+                                Some(l @ Ligne::Transformation { genre, etape, .. }) if *genre == g && *etape == i => Some(l.choix(a, vi)),
+                                _ => None,
+                            }
+                        })
+                    });
+                    Ok(neuve.as_ref().map(|n| n.etape.clone()).or(Some(h)))
+                })?;
+                self.menu_recette = None;
+                self.ligne_recette = neuve;
             }
             GesteRecette::Transformer(t) => {
                 let id = titre()?;
@@ -1228,6 +1455,10 @@ impl App {
                 let s = sel.ok_or("aucune ligne choisie")?;
                 return self.geste_recette(vi, GesteRecette::Choisir(choisir(s.etape, Partie::Titre)));
             }
+            GesteRecette::Voir(id) => {
+                self.menu_recette = None;
+                return self.geste_recette(vi, GesteRecette::Choisir(choisir(id, Partie::Titre)));
+            }
         }
         Ok(())
     }
@@ -1276,6 +1507,24 @@ impl App {
         let arg = |k: usize| m.get(k).map(String::as_str).ok_or_else(|| format!("argument {k} manquant"));
         let numero = |k: usize| -> Result<usize, String> { arg(k)?.parse::<usize>().map_err(|_| format!("« {} » : un numéro", m[k])) };
         let chose = |n: usize| choses.get(n.wrapping_sub(1)).ok_or(format!("pas de chose {n}"));
+        // Ce qu'ajoute « ajouter » ou « inserer », lu à partir de l'argument d
+        let lire_quoi = |d: usize| -> Result<Quoi, String> {
+            Ok(match arg(d)? {
+                "deplacer" => Quoi::Transformation(0),
+                "tourner" => Quoi::Transformation(1),
+                "echelle" => Quoi::Transformation(2),
+                "repeter" => Quoi::Repetition,
+                s => {
+                    let sg = Signe::lire(s)?;
+                    match arg(d + 1)? {
+                        "chose" => Quoi::Operation(sg, Autre::Etape(a.etapes[chose(numero(d + 2)?)?.etape].id.clone())),
+                        p if structure::PRIMITIVES.contains(&p) => Quoi::Operation(sg, Autre::Primitive(p.into())),
+                        "procedure" => Quoi::Operation(sg, Autre::Procedure(Arc::new(self.procedure(arg(d + 2)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(d + 2)?))?))),
+                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
+                    }
+                }
+            })
+        };
         let g = match quoi.as_str() {
             "aucune" => GesteRecette::Choisir(None),
             "ligne" => {
@@ -1287,20 +1536,15 @@ impl App {
                 }))
             }
             "signe" => GesteRecette::Signe(Signe::lire(arg(2)?)?),
-            "ajouter" => match arg(2)? {
-                "deplacer" => GesteRecette::Transformer(0),
-                "tourner" => GesteRecette::Transformer(1),
-                "echelle" => GesteRecette::Transformer(2),
-                "repeter" => GesteRecette::Repeter,
-                s => {
-                    let sg = Signe::lire(s)?;
-                    match arg(3)? {
-                        "chose" => GesteRecette::Ajouter(sg, Autre::Etape(a.etapes[chose(numero(4)?)?.etape].id.clone())),
-                        p if structure::PRIMITIVES.contains(&p) => GesteRecette::Ajouter(sg, Autre::Primitive(p.into())),
-                        "procedure" => GesteRecette::Ajouter(sg, Autre::Procedure(Arc::new(self.procedure(arg(4)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(4)?))?))),
-                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
-                    }
-                }
+            "ajouter" => match lire_quoi(2)? {
+                Quoi::Operation(sg, x) => GesteRecette::Ajouter(sg, x),
+                Quoi::Transformation(t) => GesteRecette::Transformer(t),
+                Quoi::Repetition => GesteRecette::Repeter,
+            },
+            "inserer" => match arg(2)? {
+                "avant" => GesteRecette::Inserer(false, lire_quoi(3)?),
+                "apres" => GesteRecette::Inserer(true, lire_quoi(3)?),
+                x => return Err(format!("« {x} » : avant ou apres")),
             },
             "retirer" => GesteRecette::Retirer { confirme: true },
             "nouvelle" => match arg(2)? {
@@ -1313,7 +1557,7 @@ impl App {
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

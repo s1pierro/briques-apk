@@ -2104,6 +2104,29 @@ impl App {
     /// est refusée.
     fn valider_saisie(&mut self) -> bool {
         let Some(s) = self.saisie.take() else { return true };
+        // Le nom d'une chose, saisi dans son titre (Recette) : il ne touche pas sa
+        // forme (voir structure::nommer_chose)
+        if s.champ == Champ::Nom && self.ligne_recette.as_ref().is_some_and(|l| l.verse == s.verse && l.etape == s.etape && l.partie == recette::Partie::Titre) {
+            let (vi, id, texte) = (s.verse, s.etape.clone(), s.ed.texte.clone());
+            let mut chose = id.clone();
+            let fait = self.structurer(vi, |a, gr| {
+                chose = structure::nommer_chose(a, &id, &texte, gr)?;
+                Ok(Some(chose.clone()))
+            });
+            return match fait {
+                Ok(()) => {
+                    if let Some(l) = self.ligne_recette.as_mut() {
+                        l.etape = chose;
+                    }
+                    true
+                }
+                Err(x) => {
+                    self.avis_modeleur = Some(x);
+                    self.saisie = Some(Saisie { erreur: true, ..s });
+                    false
+                }
+            };
+        }
         match self.modifier(s.verse, &s.etape, &s.champ, &s.ed.texte) {
             Ok(()) => true,
             Err(x) => {
