@@ -11,8 +11,8 @@
 //! param rangs : entier 2..32 = 8 -- anneaux par pas (méthode par anneaux)
 //! param methode : choix anneaux|soustraction = anneaux -- taille du filet
 //! param reglages : choix taille|detailles = taille -- les cotes ISO de la taille, ou le filet réglé à la main (la taille garde alors ses têtes et ses plats)
-//! param diametre : nombre 0.5..100 = 6 -- nominal, en mm ; si reglages = detailles
-//! param pas : nombre 0.1..8 = 1 -- en mm ; si reglages = detailles
+//! param diametre : nombre 0..100 = 0 -- nominal, en mm ; 0 : celui de la taille ; si reglages = detailles
+//! param pas : nombre 0..8 = 0 -- en mm ; 0 : celui de la taille ; si reglages = detailles
 //! param profondeur : nombre 0.1..1.5 = 1 -- du filet, × la profondeur ISO (0,54 × pas) ; si reglages = detailles
 //! param sommet : nombre 0..3 = 1 -- épaisseur du sommet du filet, × celle de l'ISO (pas / 8) ; si reglages = detailles
 //! param gorge : nombre 0..3 = 1 -- épaisseur du fond du filet, × celle de l'ISO (pas / 4) ; si reglages = detailles
@@ -45,9 +45,12 @@ fn filet_iso(T) {
 }
 
 // Le filet choisi : celui de la taille, ou les réglages détaillés (diamètre, pas,
-// et profondeur, sommet, gorge relatifs à l'ISO de ce pas)
+// 0 : ceux de la taille ; profondeur, sommet, gorge relatifs à l'ISO de ce pas)
 fn filet_regle(T, reglages, d, p, kp, ks, kg) {
     if reglages != "detailles" { return filet_iso(T); }
+    if d <= 0.0 { d = T.d; }
+    if p <= 0.0 { p = T.p; }
+    if p < 0.1 { throw "pas trop fin (0,1 mm au moins)"; }
     let F = #{d: d, p: p, prof: round(0.54127 * p * 10000.0) / 10000.0 * kp, som: p / 8.0 * ks, gor: p / 4.0 * kg};
     if F.som + F.gor >= p { throw "sommet + gorge doivent rester sous le pas"; }
     if F.prof >= d / 2.0 { throw "filet plus profond que le rayon"; }

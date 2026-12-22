@@ -33,6 +33,11 @@ const ROUGE: Color = [0xE0, 0x46, 0x46, 255];
 const VIOLET: Color = [0xA0, 0x60, 0xE8, 255];
 const BLEU: Color = [0x4A, 0x8C, 0xF0, 255];
 const ORANGE: Color = [0xF0, 0x8C, 0x1E, 255];
+/// Les surligneurs des pastilles : primitives, procédures (les choses en orange),
+/// et l'encre de leur texte.
+const GRIS: Color = [0xC8, 0xC8, 0xC8, 255];
+const JAUNE: Color = [0xF2, 0xD5, 0x2C, 255];
+const ENCRE: Color = [0x1E, 0x1E, 0x1E, 255];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Signe {
@@ -142,10 +147,11 @@ pub(super) struct LigneChoisie {
 /// Le menu ouvert sous la ligne choisie.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum MenuRecette {
-    /// Ajouter une ligne de ce signe à la fin de la chose : quoi ?
+    /// Ajouter une ligne de ce signe à la fin de la chose : quoi ? (la ligne de
+    /// l'opération, dépliée sous le titre)
     Ajouter(Signe),
-    /// … une chose existante : laquelle ?
-    Chose(Signe),
+    /// La ligne Transformation dépliée sous le titre : déplacer, tourner, échelle.
+    Transformer,
     /// Confirmer un retrait qui enlève ces choses.
     Retirer(Vec<String>),
     /// Une nouvelle chose : par quelle primitive commence-t-elle ?
@@ -195,15 +201,27 @@ pub(super) enum GesteRecette {
 /// ou replie la liste des aspects (« aucun » d'abord, celui en place entre
 /// crochets). Rend `Some(None)` au toucher de la ligne, `Some(Some(id))` à celui
 /// d'un aspect de la liste (vide : aucun).
-fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String, Color)], actuel: &str, ouvert: bool) -> Option<Option<String>> {
+/// Une ligne de l'atelier, comme celles du sélecteur d'aspect : une icône dans sa
+/// couleur à la place de la pastille, le libellé ; surlignée si elle est dépliée.
+fn ligne_icone(cx: &mut Cx, b: &mut Body, id: Id, texte: &str, icone: Icon, couleur: Color, ouverte: bool) -> bool {
+    let (dp, y0) = (cx.dp, b.y);
+    let touche = cx.ligne_serree(b, id, texte, Some([0, 0, 0, 0]), ouverte);
+    cx.icon(Rect::new(b.x - 2.0 * dp, (y0 + b.y) / 2.0 - 11.0 * dp, 22.0 * dp, 22.0 * dp), icone, couleur);
+    touche
+}
+
+fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String, Color)], actuel: &str, ouvert: bool, serre: bool) -> Option<Option<String>> {
     let (nom, couleur) = aspects.iter().find(|a| a.0 == actuel).map_or(("aucun".to_string(), GRIS_NEUTRE), |a| (a.1.clone(), a.2));
     let mut touche = None;
-    if cx.row_info(b, sub_id(id, 0), &format!("Aspect : {nom}"), Some(couleur), "", ouvert) {
+    let touche_ligne = if serre { cx.ligne_serree(b, sub_id(id, 0), &format!("Aspect : {nom}"), Some(couleur), ouvert) } else { cx.ligne_colonne(b, sub_id(id, 0), &format!("Aspect : {nom}"), Some(couleur), ouvert) };
+    if touche_ligne {
         touche = Some(None);
     }
     if ouvert {
         let l: Vec<String> = std::iter::once("aucun".to_string()).chain(aspects.iter().map(|a| a.1.clone())).enumerate().map(|(k, nom)| if (k == 0 && actuel.is_empty()) || (k > 0 && aspects[k - 1].0 == actuel) { format!("[{nom}]") } else { nom }).collect();
-        if let Some(k) = cx.liens(b, sub_id(id, 1), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        let l: Vec<&str> = l.iter().map(|x| x.as_str()).collect();
+        let k = if serre { cx.liens_serres(b, sub_id(id, 1), &l) } else { cx.liens(b, sub_id(id, 1), &l) };
+        if let Some(k) = k {
             touche = Some(Some(if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
         }
     }
@@ -422,13 +440,14 @@ fn textes(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
 
 fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
     match l {
+        // Leur nature est dans la pastille (voir `pastille`)
         Ligne::Primitive { etape, .. } => {
             let e = &a.etapes[*etape];
-            (nom(e), resume_etape(a, e))
+            (nom(e), if e.genre == "procedure" { valeurs_procedure(a, e) } else { resume_etape(a, e) })
         }
         Ligne::Chose { chose, .. } => {
             let e = &a.etapes[choses[*chose].etape];
-            (nom(e), format!("chose · {} ligne{}", choses[*chose].lignes.len(), if choses[*chose].lignes.len() > 1 { "s" } else { "" }))
+            (nom(e), format!("{} ligne{}", choses[*chose].lignes.len(), if choses[*chose].lignes.len() > 1 { "s" } else { "" }))
         }
         Ligne::Transformation { genre, valeurs, .. } => {
             let deg = if *genre == 1 { "°" } else { "" };
@@ -436,6 +455,27 @@ fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
             (["transl.", "rot.", "éch."][*genre].to_string(), v)
         }
         Ligne::Repetition { etape } => ("répéter".to_string(), resume_etape(a, &a.etapes[*etape])),
+    }
+}
+
+/// La pastille d'une ligne, surlignée à la couleur de sa famille : « chose »
+/// (orange), le genre d'une primitive (gris), le nom d'une procédure (jaune).
+fn pastille(a: &Arbre, l: &Ligne) -> Option<(String, Color)> {
+    match l {
+        Ligne::Chose { .. } => Some(("chose".into(), ORANGE)),
+        Ligne::Primitive { etape, .. } => {
+            let e = &a.etapes[*etape];
+            if e.genre == "procedure" {
+                let n = a.procedure(&e.procedure).map_or(e.procedure.as_str(), |p| p.nom.as_str());
+                // L'initiale en minuscule, comme les genres : « tige filetée », « vis ISO »
+                let mut c = n.chars();
+                let n = c.next().map_or(String::new(), |x| x.to_lowercase().chain(c).collect());
+                Some((n, JAUNE))
+            } else {
+                Some((genre_fr(&e.genre).to_string(), GRIS))
+            }
+        }
+        _ => None,
     }
 }
 
@@ -481,7 +521,8 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     // Les champs
     let vecteur = |t: usize| (0..3).map(|i| Champ::Vecteur(t, i)).collect::<Vec<_>>();
     let rangees: Vec<(String, Vec<Champ>)> = match &s.partie {
-        Partie::Titre => vec![("nom".into(), vec![Champ::Nom])],
+        // Le nom d'une chose se modifie dans son titre
+        Partie::Titre => Vec::new(),
         // Une procédure : ses paramètres viennent après
         Partie::Operande(_) if et.genre == "procedure" => vec![("nom".into(), vec![Champ::Nom])],
         Partie::Operande(_) if et.renvois.is_empty() => {
@@ -520,7 +561,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                         crate::procedure::Genre::Choix(l) => {
                             cx.note(b, &if x.aide.is_empty() { format!("{} :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
                             let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
-                            if let Some(k) = cx.liens(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                                 *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), l[k].clone()));
                             }
                         }
@@ -537,13 +578,13 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 let clair = |x: f64| format!("{x}").replace('.', ",");
                 cx.note(b, &format!("Unité : 1 mm du script = {} unité", clair(u)));
                 let t: Vec<String> = crate::procedure::ECHELLES.iter().map(|e| if (e - u).abs() < 1e-12 { format!("[×{}]", clair(*e)) } else { format!("×{}", clair(*e)) }).collect();
-                if let Some(k) = cx.liens(b, lien(1), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                if let Some(k) = cx.liens_serres(b, lien(1), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                     *geste = Some(GesteRecette::Unite(et.id.clone(), crate::procedure::ECHELLES[k]));
                 }
                 // La bibliothèque en a une autre version
                 if bibliotheque.iter().any(|x| x.id == p.id && x.texte != p.texte) {
                     cx.note(b, "Une version plus récente est dans la bibliothèque.");
-                    if cx.liens(b, lien(2), &["Mettre à jour"]).is_some() {
+                    if cx.liens_serres(b, lien(2), &["Mettre à jour"]).is_some() {
                         *geste = Some(GesteRecette::MettreAJour(et.id.clone()));
                     }
                 }
@@ -552,7 +593,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     }
     // L'aspect d'une primitive
     if matches!(s.partie, Partie::Operande(_)) && et.renvois.is_empty() && !aspects.is_empty() {
-        match selecteur_aspect(cx, b, sub_id(ATELIER, f as usize * 16 + 9), aspects, &et.aspect, aspect_ouvert == Some(et.id.as_str())) {
+        match selecteur_aspect(cx, b, sub_id(ATELIER, f as usize * 16 + 9), aspects, &et.aspect, aspect_ouvert == Some(et.id.as_str()), true) {
             Some(Some(x)) => *geste = Some(GesteRecette::Aspect(Some(et.id.clone()), x)),
             Some(None) => *geste = Some(GesteRecette::DeplierAspect(Some(et.id.clone()))),
             None => {}
@@ -571,45 +612,6 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     // Les gestes, ou le menu ouvert
     let lien = |k: usize| sub_id(ATELIER, f as usize * 16 + k);
     match menu {
-        Some(MenuRecette::Ajouter(sg)) => {
-            cx.note(b, &format!("{} à la fin de « {} » :", sg.texte(), nom(et)));
-            let n = structure::PRIMITIVES.len();
-            let mut l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
-            l.extend(["Une chose", "Fermer"]);
-            match cx.liens(b, lien(0), &l) {
-                Some(k) if k < n => *geste = Some(GesteRecette::Ajouter(*sg, Autre::Primitive(structure::PRIMITIVES[k].into()))),
-                Some(k) if k == n => *geste = Some(GesteRecette::Menu(Some(MenuRecette::Chose(*sg)))),
-                Some(_) => *geste = Some(GesteRecette::Menu(None)),
-                None => {}
-            }
-            if !bibliotheque.is_empty() {
-                cx.note(b, "ou une procédure :");
-                let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
-                if let Some(k) = cx.liens(b, lien(3), &l) {
-                    *geste = Some(GesteRecette::Ajouter(*sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
-                }
-            }
-        }
-        Some(MenuRecette::Chose(sg)) => {
-            // Pas de boucle : rien de ce qui utilise déjà la chose
-            let interdites = structure::ascendants(a, &et.id);
-            let cibles: Vec<(String, String)> = choses
-                .iter()
-                .enumerate()
-                .map(|(n, c)| (n, &a.etapes[c.etape]))
-                .filter(|(_, e)| !interdites.contains(&e.id))
-                .map(|(n, e)| (format!("{}.\u{a0}{}", n + 1, nom(e)), e.id.clone()))
-                .collect();
-            cx.note(b, &if cibles.is_empty() { "Aucune chose ne peut s'ajouter ici sans boucle.".to_string() } else { format!("{} à la fin de « {} », la chose :", sg.texte(), nom(et)) });
-            let mut l: Vec<&str> = cibles.iter().map(|c| c.0.as_str()).collect();
-            l.push("Fermer");
-            if let Some(k) = cx.liens(b, lien(1), &l) {
-                *geste = Some(match cibles.get(k) {
-                    Some((_, id)) => GesteRecette::Ajouter(*sg, Autre::Etape(id.clone())),
-                    None => GesteRecette::Menu(None),
-                });
-            }
-        }
         // Le menu Nouvelle chose s'ouvre dans l'en-tête
         Some(MenuRecette::Nouvelle) => {}
         Some(MenuRecette::Retirer(noms)) => {
@@ -619,40 +621,76 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 1 => format!("{verbe} enlève la chose {}.", noms[0]),
                 n => format!("{verbe} enlève {n} choses : {}.", noms.join(", ")),
             });
-            match cx.liens(b, lien(2), &["Confirmer le retrait", "Fermer"]) {
+            match cx.liens_serres(b, lien(2), &["Confirmer le retrait", "Fermer"]) {
                 Some(0) => *geste = Some(GesteRecette::Retirer { confirme: true }),
                 Some(_) => *geste = Some(GesteRecette::Menu(None)),
                 None => {}
             }
         }
-        None => match &s.partie {
+        // Pas de menu, ou les lignes d'ajout (dépliées dans le titre)
+        _ => match &s.partie {
             Partie::Titre => {
-                let signes = [Signe::Ajoute, Signe::Retire, Signe::Garde];
-                if let Some(k) = cx.liens(b, lien(3), &["+ Union", "− Soustraction", "& Intersection"]) {
-                    *geste = Some(GesteRecette::Menu(Some(MenuRecette::Ajouter(signes[k]))));
+                // Ajouter une ligne : une ligne repliée par opération, son signe en
+                // tête ; dépliée, ce qu'elle peut ajouter (primitive, procédure, chose)
+                let ouvert = match menu {
+                    Some(MenuRecette::Ajouter(sg)) => Some(*sg),
+                    _ => None,
+                };
+                for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection")].into_iter().enumerate() {
+                    if ligne_icone(cx, b, lien(10 + k), t, sg.icone(), sg.couleur(), ouvert == Some(sg)) {
+                        *geste = Some(GesteRecette::Menu(if ouvert == Some(sg) { None } else { Some(MenuRecette::Ajouter(sg)) }));
+                    }
+                    if ouvert != Some(sg) {
+                        continue;
+                    }
+                    cx.note(b, "primitive :");
+                    let l: Vec<&str> = structure::PRIMITIVES.iter().map(|g| structure::libelle(g)).collect();
+                    if let Some(k) = cx.liens_serres(b, lien(0), &l) {
+                        *geste = Some(GesteRecette::Ajouter(sg, Autre::Primitive(structure::PRIMITIVES[k].into())));
+                    }
+                    if !bibliotheque.is_empty() {
+                        cx.note(b, "procédure :");
+                        let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
+                        if let Some(k) = cx.liens_serres(b, lien(3), &l) {
+                            *geste = Some(GesteRecette::Ajouter(sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+                        }
+                    }
+                    // Pas de boucle : rien de ce qui utilise déjà la chose
+                    let interdites = structure::ascendants(a, &et.id);
+                    let cibles: Vec<(String, String)> = choses
+                        .iter()
+                        .enumerate()
+                        .map(|(n, c)| (n, &a.etapes[c.etape]))
+                        .filter(|(_, e)| !interdites.contains(&e.id))
+                        .map(|(n, e)| (format!("{}.\u{a0}{}", n + 1, nom(e)), e.id.clone()))
+                        .collect();
+                    if cibles.is_empty() {
+                        cx.note(b, "chose : aucune ne peut s'ajouter ici sans boucle.");
+                    } else {
+                        cx.note(b, "chose :");
+                        let l: Vec<&str> = cibles.iter().map(|c| c.0.as_str()).collect();
+                        if let Some(k) = cx.liens_serres(b, lien(1), &l) {
+                            *geste = Some(GesteRecette::Ajouter(sg, Autre::Etape(cibles[k].1.clone())));
+                        }
+                    }
                 }
-                match cx.liens(b, lien(4), &["Déplacer", "Tourner", "Échelle", "Répéter"]) {
-                    Some(3) => *geste = Some(GesteRecette::Repeter),
-                    Some(k) => *geste = Some(GesteRecette::Transformer(k)),
-                    None => {}
+                // Les transformations, repliées derrière une ligne
+                let ouverte = menu == Some(&MenuRecette::Transformer);
+                if ligne_icone(cx, b, lien(13), "Transformation", Icon::Deplacer, BLEU, ouverte) {
+                    *geste = Some(GesteRecette::Menu(if ouverte { None } else { Some(MenuRecette::Transformer) }));
                 }
+                if ouverte {
+                    if let Some(k) = cx.liens_serres(b, lien(4), &["Déplacer", "Tourner", "Échelle"]) {
+                        *geste = Some(GesteRecette::Transformer(k));
+                    }
+                }
+                if ligne_icone(cx, b, lien(14), "Répéter", Icon::Repeter, BLEU, false) {
+                    *geste = Some(GesteRecette::Repeter);
+                }
+                // Dupliquer, prendre pour racine, supprimer une chose libre : les
+                // icônes du titre
                 if libre {
-                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (+ − &, « Une chose »), ou prends-la pour racine.");
-                }
-                // Prendre pour racine (l'ancienne racine devient libre si rien
-                // ne l'utilise), dupliquer, supprimer une chose libre
-                let racine = a.racine == et.id;
-                let mut l: Vec<(&str, GesteRecette)> = Vec::new();
-                if !racine {
-                    l.push(("Prendre pour racine", GesteRecette::Racine));
-                }
-                l.push(("Dupliquer la chose", GesteRecette::Dupliquer));
-                if libre && !racine {
-                    l.push(("Supprimer la chose", GesteRecette::Retirer { confirme: false }));
-                }
-                let textes: Vec<&str> = l.iter().map(|x| x.0).collect();
-                if let Some(k) = cx.liens(b, lien(7), &textes) {
-                    *geste = Some(l.swap_remove(k).1);
+                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (Union, Soustraction ou Intersection de l'autre, groupe « chose »), ou prends-la pour racine.");
                 }
             }
             Partie::Operande(par) => {
@@ -683,7 +721,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 }
                 let t: Vec<&str> = l.iter().map(|x| x.0).collect();
                 if !t.is_empty() {
-                    if let Some(k) = cx.liens(b, lien(5), &t) {
+                    if let Some(k) = cx.liens_serres(b, lien(5), &t) {
                         *geste = Some(l.swap_remove(k).1);
                     }
                 }
@@ -697,7 +735,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 }
                 l.push(("Retirer la ligne", GesteRecette::Retirer { confirme: false }));
                 let t: Vec<&str> = l.iter().map(|x| x.0).collect();
-                if let Some(k) = cx.liens(b, lien(6), &t) {
+                if let Some(k) = cx.liens_serres(b, lien(6), &t) {
                     *geste = Some(l.swap_remove(k).1);
                 }
             }
@@ -787,7 +825,7 @@ impl App {
         let mut aspect_brique = None;
         let mut deplier_aspect = None;
         if !aspects.is_empty() {
-            match selecteur_aspect(cx, &mut b, sub_id(ACTIONS_RECETTE, 1000 + f as usize), &aspects, &e.brique.aspect, aspect_ouvert.as_deref() == Some("")) {
+            match selecteur_aspect(cx, &mut b, sub_id(ACTIONS_RECETTE, 1000 + f as usize), &aspects, &e.brique.aspect, aspect_ouvert.as_deref() == Some(""), false) {
                 Some(Some(x)) => aspect_brique = Some(x),
                 Some(None) => deplier_aspect = Some(String::new()),
                 None => {}
@@ -828,6 +866,8 @@ impl App {
         let lc = (b.w - ecart * (ncol as f32 - 1.0)) / ncol as f32;
         let (h_titre, h_ligne) = (40.0 * dp, 46.0 * dp);
         let mut nouvelle: Option<Saisie> = None;
+        // La ligne choisie et son atelier (haut, bas), à amener à l'écran après un geste
+        let mut bloc: Option<(f32, f32)> = None;
         let mut y_rangee = b.y + 8.0 * dp;
         for (debut, rangee) in choses.chunks(ncol).enumerate().map(|(k, x)| (k * ncol, x)) {
             let mut bas = y_rangee;
@@ -852,17 +892,70 @@ impl App {
                 if let Some(i) = marque {
                     cx.icon(Rect::new(x + 2.0 * dp, y + 3.0 * dp, 28.0 * dp, 28.0 * dp), i, ORANGE);
                 }
-                let t = cx.raccourcir(&nom(et), 17.0, lc - 12.0 * dp - dx);
-                cx.text_at(x + 6.0 * dp + dx, y + 17.0 * dp, &t, 17.0, col.texte);
-                let w_titre = (cx.measure(&t, 17.0) + 12.0 * dp + dx).min(lc);
-                cx.dl.line([x + 2.0 * dp, y + 33.0 * dp], [x + w_titre, y + 33.0 * dp], 3.0 * dp, ORANGE);
+                // Choisi par la Recette, le titre est le champ du nom (après sa marque) :
+                // le reste de la ligne, à droite, la replie toujours au toucher
+                let edition = titre_choisi && sel.is_some();
+                // Le trait va aussi loin que ceux des lignes (jusqu'à leur icône) ;
+                // le champ du nom prend la même largeur
+                let w_titre = lc - 44.0 * dp;
+                if !edition {
+                    let t = cx.raccourcir(&nom(et), 17.0, w_titre - 6.0 * dp - dx);
+                    cx.text_at(x + 6.0 * dp + dx, y + 17.0 * dp, &t, 17.0, col.texte);
+                }
+                cx.dl.line([x + 2.0 * dp, y + 34.0 * dp], [x + w_titre, y + 34.0 * dp], 3.0 * dp, ORANGE);
                 if r.contains(titre.cx(), titre.y + titre.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + 999), titre, Some(sub_id(RECETTE, f as usize))) {
                     let s = LigneChoisie { verse: vi, etape: et.id.clone(), partie: Partie::Titre };
                     geste = Some(GesteRecette::Choisir(if titre_choisi && sel.is_some() { None } else { Some(s) }));
                 }
+                // Au bout du titre choisi, ses icônes (couleur du texte) : dupliquer la
+                // chose ; prendre pour racine (la couronne, une flèche d'accent vers
+                // elle), sauf pour la racine ; supprimer une chose libre
+                let mut fin_champ = x + w_titre - 2.0 * dp;
+                if edition {
+                    let (s_ic, coul) = (21.0 * dp, cx.couleurs());
+                    let cy = y + 18.0 * dp;
+                    let mut icones = vec![(Icon::Copier, GesteRecette::Dupliquer, 998)];
+                    if !c.racine {
+                        icones.push((Icon::Couronne, GesteRecette::Racine, 997));
+                    }
+                    if c.libre && !c.racine {
+                        icones.push((Icon::Corbeille, GesteRecette::Retirer { confirme: false }, 996));
+                    }
+                    for (k, (icone, g, cle)) in icones.into_iter().enumerate() {
+                        let cxi = x + lc - 22.0 * dp - k as f32 * 31.0 * dp;
+                        let ic = Rect::new(cxi - s_ic / 2.0, cy - s_ic / 2.0, s_ic, s_ic);
+                        if icone == Icon::Couronne {
+                            cx.icon(Rect::new(ic.x - 2.0 * dp, ic.y + 3.0 * dp, s_ic, s_ic), Icon::Couronne, coul.texte);
+                            cx.icon(Rect::new(ic.x + s_ic * 0.5, ic.y - 3.0 * dp, s_ic * 0.6, s_ic * 0.6), Icon::FlecheVers, coul.accent);
+                        } else {
+                            cx.icon(ic, icone, coul.texte);
+                        }
+                        if cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + cle), ic.inset(-5.0 * dp), Some(sub_id(RECETTE, f as usize))) {
+                            geste = Some(g);
+                        }
+                        fin_champ = fin_champ.min(ic.x - 8.0 * dp);
+                    }
+                }
+                // Le champ, inscrit après la zone du titre : il la recouvre au toucher
+                if edition {
+                    let cle = sub_id(CHAMPS_RECETTE, (f as usize * 100 + 99) * 4);
+                    let rc = Rect::new(x + 4.0 * dp + dx, y + 3.0 * dp, fin_champ - (x + 4.0 * dp + dx), 28.0 * dp);
+                    match self.saisie.as_mut().filter(|s| s.cle == cle && s.etape == et.id) {
+                        Some(s) => clavier::champ_dans(cx, &b, rc, cle, "", &mut s.ed, &mut self.clavier, s.erreur, false),
+                        None => {
+                            let mut ed = Edition::new(&et.nom);
+                            clavier::champ_dans(cx, &b, rc, cle, "", &mut ed, &mut self.clavier, false, false);
+                            if self.clavier.cible == Some(cle) && self.saisie.as_ref().is_none_or(|s| s.cle != cle || s.etape != et.id) {
+                                nouvelle = Some(Saisie { cle, verse: vi, etape: et.id.clone(), champ: Champ::Nom, ed, erreur: false });
+                            }
+                        }
+                    }
+                }
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
+                    let y0 = y - h_titre;
                     y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
+                    bloc = Some((y0, y));
                 }
                 // Les lignes, puis le trait orange de la chose
                 let y_trait = y;
@@ -881,8 +974,17 @@ impl App {
                     let w_txt = rect.w - 44.0 * dp;
                     let t = cx.raccourcir(&libelle, 15.0, w_txt);
                     cx.text_at(rect.x + 4.0 * dp, y + 13.0 * dp, &t, 15.0, col.texte);
-                    let t = cx.raccourcir(&valeurs, 11.5, w_txt);
-                    cx.text_at(rect.x + 4.0 * dp, y + 30.0 * dp, &t, 11.5, col.pale);
+                    // La pastille (rectangle franc, comme un coup de surligneur), puis les valeurs
+                    let mut xv = rect.x + 4.0 * dp;
+                    if let Some((p, fond)) = pastille(a, l) {
+                        let p = cx.raccourcir(&p, 11.5, w_txt / 2.0);
+                        let wp = cx.mesure(&p, 11.5) + 8.0 * dp;
+                        cx.dl.rrect(Rect::new(xv, y + 22.0 * dp, wp, 16.0 * dp), 0.0, fond);
+                        cx.text_at(xv + 4.0 * dp, y + 30.0 * dp, &p, 11.5, ENCRE);
+                        xv += wp + 6.0 * dp;
+                    }
+                    let t = cx.raccourcir(&valeurs, 11.5, (rect.x + w_txt - xv).max(0.0));
+                    cx.text_at(xv, y + 30.0 * dp, &t, 11.5, col.pale);
                     cx.dl.line([rect.x + 2.0 * dp, y + 40.0 * dp], [rect.x + w_txt, y + 40.0 * dp], 2.5 * dp, couleur);
                     cx.icon(Rect::new(rect.right() - 34.0 * dp, y + 8.0 * dp, 28.0 * dp, 28.0 * dp), icone, couleur);
                     if r.contains(rect.cx(), rect.y + rect.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + j), rect, Some(sub_id(RECETTE, f as usize))) {
@@ -890,7 +992,9 @@ impl App {
                     }
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
+                        let y0 = y - h_ligne;
                         y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
+                        bloc = Some((y0, y));
                     }
                 }
                 if y > y_trait {
@@ -901,7 +1005,18 @@ impl App {
             y_rangee = bas + ecart;
         }
         b.y = y_rangee;
+        let (id_corps, vue) = (b.id(), b.rect());
         cx.body_end(b, &mut self.scrolls);
+        // Après un geste : la ligne choisie et son atelier à l'écran (le haut d'abord
+        // s'ils n'y tiennent pas)
+        if std::mem::take(&mut self.amener_recette) {
+            if let Some((y0, y1)) = bloc {
+                let decale = if y1 > vue.bottom() { (y1 - vue.bottom()).min(y0 - vue.y) } else if y0 < vue.y { y0 - vue.y } else { 0.0 };
+                if let Some(x) = self.scrolls.get_mut(&id_corps).filter(|_| decale != 0.0) {
+                    x.0 += decale;
+                }
+            }
+        }
         if let Some(k) = deplier {
             if !self.deplies.remove(&k) {
                 self.deplies.insert(k);
@@ -945,6 +1060,9 @@ impl App {
             _ => Err("choisis d'abord le titre d'une chose".to_string()),
         };
         let choisir = |etape: String, partie: Partie| Some(LigneChoisie { verse: vi, etape, partie });
+        if !matches!(g, GesteRecette::Choisir(_)) {
+            self.amener_recette = true;
+        }
         match g {
             GesteRecette::Choisir(mut s) => {
                 // Une transformation ajoutée puis laissée neutre : son union d'un
@@ -995,6 +1113,7 @@ impl App {
                     porte = Some(p.clone());
                     Ok(Some(p))
                 })?;
+                self.menu_recette = None;
                 if let Some(p) = porte {
                     self.ligne_recette = choisir(p, Partie::Transformation(t));
                 }
@@ -1007,6 +1126,7 @@ impl App {
                     fait = Some(op.clone());
                     Ok(Some(op))
                 })?;
+                self.menu_recette = None;
                 if let Some(op) = fait {
                     self.ligne_recette = choisir(op, Partie::Repetition);
                 }
@@ -1219,6 +1339,10 @@ impl App {
             s += &format!("chose {} : {}{genre} ({}){}\n", n + 1, nom(et), et.id, if marque { " (choisie)" } else { "" });
             for (j, l) in c.lignes.iter().enumerate() {
                 let (libelle, valeurs) = textes(a, &choses, l);
+                let valeurs = match pastille(a, l) {
+                    Some((p, _)) => format!("[{p}] {valeurs}"),
+                    None => valeurs,
+                };
                 let (_, _, signe) = signe_de(l);
                 let marque = match sel {
                     Some(x) => *x == l.choix(a, vi),

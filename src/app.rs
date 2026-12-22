@@ -678,14 +678,8 @@ fn resume_etape(a: &Arbre, e: &Etape) -> String {
         },
         "procedure" => match a.procedure(&e.procedure) {
             Some(p) => {
-                // Sans les paramètres que leur condition écarte
-                let v: Vec<String> = e
-                    .valeurs
-                    .iter()
-                    .filter(|(k, _)| p.parametres.iter().find(|x| &x.nom == k).is_none_or(|x| crate::procedure::actif(x, &e.valeurs)))
-                    .map(|(k, v)| format!("{k} {}", v.replace('.', ",")))
-                    .collect();
-                if v.is_empty() { p.nom.clone() } else { format!("{} · {}", p.nom, v.join(" · ")) }
+                let v = valeurs_procedure(a, e);
+                if v.is_empty() { p.nom.clone() } else { format!("{} · {v}", p.nom) }
             }
             None => format!("procédure {} absente", e.procedure),
         },
@@ -713,6 +707,18 @@ fn resume_etape(a: &Arbre, e: &Etape) -> String {
         }
         g => genre_fr(g).to_string(),
     }
+}
+
+/// Les valeurs d'une étape `procedure`, sans les paramètres que leur condition
+/// écarte : « taille M6 · longueur 20 ».
+fn valeurs_procedure(a: &Arbre, e: &Etape) -> String {
+    let Some(p) = a.procedure(&e.procedure) else { return format!("procédure {} absente", e.procedure) };
+    e.valeurs
+        .iter()
+        .filter(|(k, _)| p.parametres.iter().find(|x| &x.nom == k).is_none_or(|x| crate::procedure::actif(x, &e.valeurs)))
+        .map(|(k, v)| format!("{k} {}", v.replace('.', ",")))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Le genre d'une étape, en français.
@@ -1290,6 +1296,9 @@ pub struct App {
     edition_couleur: Option<EditionCouleur>,
     /// Le sélecteur d'aspect déplié du mode Recette : (verse, étape ; "" : la brique).
     aspect_deplie: Option<(usize, String)>,
+    /// Après un geste de la Recette : amener à l'écran la ligne choisie et son
+    /// atelier (ce que le geste a créé ou changé).
+    amener_recette: bool,
     /// La procédure choisie des cellules Procédures et Aperçu, les valeurs d'essai
     /// de chaque procédure (paramètre → valeur ; `echelle`), l'aperçu calculé et
     /// celui en calcul (clé, résultat, arrêt).
@@ -1418,6 +1427,7 @@ impl App {
             jeter_aspect: false,
             edition_couleur: None,
             aspect_deplie: None,
+            amener_recette: false,
             procedure_choisie: None,
             essais: HashMap::new(),
             apercu: None,
