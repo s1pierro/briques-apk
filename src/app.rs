@@ -355,6 +355,24 @@ fn ancetres<'a>(a: &'a Arbre, id: &str) -> Vec<&'a Etape> {
     }
 }
 
+/// L'empreinte du volume d'une étape (d'empreinte `k`) à sa place dans la brique :
+/// `k` lui-même si aucun ancêtre ne la transforme, sinon mêlée à leurs placements.
+fn cle_en_place(a: &Arbre, id: &str, k: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let places: Vec<&Etape> = ancetres(a, id).into_iter().filter(|x| transformee(x)).collect();
+    if places.is_empty() {
+        return k;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    k.hash(&mut h);
+    for x in places {
+        for v in x.translation.iter().chain(&x.rotation).chain(&x.echelle) {
+            v.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Le volume d'une étape mis à sa place dans la brique : transformé par chacun de
 /// ses ancêtres, du parent à la racine.
 fn en_place(a: &Arbre, id: &str, mut v: Volume) -> Option<Volume> {
@@ -775,6 +793,8 @@ pub struct Copie {
     /// Le slot choisi (son id), désigné par la Liste des slots ou en le touchant
     /// dans le mode Slots.
     pub slot: Option<String>,
+    /// (révision, différente de la brique enregistrée) : la dernière comparaison.
+    pub ecart: std::cell::Cell<Option<(u32, bool)>>,
 }
 
 impl Copie {
@@ -954,8 +974,10 @@ impl InfoEtape {
 /// à sa place dans la brique (recentrée comme la brique entière).
 /// Le rendu de la brique entière est publié deux fois : dès le maillage prêt
 /// (`diagnostics_en_cours`), puis complet ; `annule` arrête les diagnostics devenus
-/// inutiles, sans rien publier.
-fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<String>, suivi: Arc<csg::Suivi>, annule: Arc<std::sync::atomic::AtomicBool>, cache: Option<Cache>) -> Arc<Mutex<Option<Rendu>>> {
+/// inutiles, sans rien publier. Avec `memoire` (une copie de travail), les volumes
+/// et les diagnostics des étapes inchangées sont repris.
+#[allow(clippy::too_many_arguments)]
+fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<String>, suivi: Arc<csg::Suivi>, annule: Arc<std::sync::atomic::AtomicBool>, cache: Option<Cache>, memoire: Option<Arc<Mutex<csg::Memoire>>>) -> Arc<Mutex<Option<Rendu>>> {
     let res = Arc::new(Mutex::new(None));
     let r = res.clone();
     std::thread::spawn(move || {
@@ -982,24 +1004,71 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
         let phase = |nom: &str, total: usize| {
             csg::avancer(suivi, |a| *a = csg::Avancement { phase: nom.into(), total, arret: a.arret, ..Default::default() });
         };
+        let mem = memoire.as_deref();
+        // Évalue l'arbre depuis `racine`, avec la mémoire s'il y en a une
+        let evaluer = |racine: &str| {
+            let a = if racine == arbre.racine { std::borrow::Cow::Borrowed(&arbre) } else { std::borrow::Cow::Owned(Arbre { racine: racine.to_string(), ..arbre.clone() }) };
+            match mem {
+                Some(m) => csg::evaluer_memoire(&a, suivi, m),
+                None => csg::evaluer_suivi(&a, suivi),
+            }
+        };
+        // Le diagnostic d'un volume d'empreinte `k` (de l'étape `id`) : repris, ou
+        // fait et rangé
+        let diagnostiquer = |k: Option<u64>, id: &str, v: &Volume| -> Diagnostic {
+            let garde = mem.zip(k);
+            if let Some(d) = garde.and_then(|(m, k)| {
+                let mut m = m.lock().ok()?;
+                let t = m.tour;
+                m.diagnostics.prendre(k, t)
+            }) {
+                return d;
+            }
+            let d = diagnostic::diagnostiquer(v);
+            if let Some((m, k)) = garde {
+                if let Ok(mut m) = m.lock() {
+                    let t = m.tour;
+                    m.diagnostics.ranger(k, id, d.clone(), t);
+                }
+            }
+            d
+        };
         let rendu = std::panic::catch_unwind(|| {
-            let e = csg::evaluer_suivi(&arbre, suivi);
+            if let Some(id) = &etape {
+                // Le volume de la racine (pour le centre) et celui de l'étape,
+                // repris de la mémoire, sans réévaluer la brique ; sinon évalués
+                let cles = csg::empreintes(&arbre, csg::Finesse::niveau(0));
+                let cle = |x: &str| arbre.etapes.iter().position(|y| y.id == x).and_then(|i| cles.get(i).copied());
+                let repris = |x: &str| -> Option<Option<Volume>> { mem?.lock().ok()?.volume(cle(x)?) };
+                let mut remarques = Vec::new();
+                let racine = repris(&arbre.racine).unwrap_or_else(|| {
+                    let e = evaluer(&arbre.racine);
+                    remarques = e.remarques;
+                    e.volume
+                });
+                let propre = repris(id).unwrap_or_else(|| {
+                    let e = evaluer(id);
+                    remarques.extend(e.remarques);
+                    e.volume
+                });
+                // Arrêtée en route : le volume est incomplet
+                if arrete() {
+                    return None;
+                }
+                phase("maillage", 0);
+                let centre = racine.as_ref().and_then(diagnostic::boite).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
+                // À sa place dans la brique (une chose libre n'a pas d'ancêtre)
+                let vol = propre.and_then(|v| en_place(&arbre, id, v));
+                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, &palette, centre))).filter(|m| m.triangles > 0);
+                let diag = vol.as_ref().map(|v| diagnostiquer(cle(id).map(|k| cle_en_place(&arbre, id, k)), &format!("{id}@place"), v));
+                return Some(Rendu { maillage, remarques, diagnostic: diag, ..Default::default() });
+            }
+            let e = evaluer(&arbre.racine);
             // Arrêtée en route : le volume est incomplet
             if arrete() {
                 return None;
             }
             phase("maillage", 0);
-            if let Some(id) = &etape {
-                let centre = e.volume.as_ref().and_then(diagnostic::boite).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
-                let vol = match e.etapes.iter().find(|x| &x.0 == id) {
-                    Some(x) => en_place(&arbre, id, x.3.clone()),
-                    // Hors de l'arbre : calculée seule
-                    None => csg::evaluer(&Arbre { racine: id.clone(), ..arbre.clone() }).volume,
-                };
-                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, &palette, centre))).filter(|m| m.triangles > 0);
-                let diag = vol.as_ref().map(diagnostic::diagnostiquer);
-                return Some(Rendu { maillage, remarques: e.remarques, diagnostic: diag, ..Default::default() });
-            }
             let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, &palette))).filter(|m| m.triangles > 0);
             // Montrer tout de suite (si le cache ne l'a pas déjà fait) ; les
             // diagnostics suivent
@@ -1012,7 +1081,7 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                 return None;
             }
             phase("diagnostic", 0);
-            let diag = e.volume.as_ref().map(diagnostic::diagnostiquer);
+            let diag = e.volume.as_ref().map(|v| diagnostiquer(e.empreintes.get(&arbre.racine).copied(), &arbre.racine, v));
             // Une anomalie : chercher les étapes où elle apparaît
             let mut etapes_en_defaut = Vec::new();
             let mut par_etape = Vec::new();
@@ -1027,11 +1096,20 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                         a.faites += 1;
                         a.etape = nom.clone();
                     });
-                    let d = diagnostic::diagnostiquer(v);
+                    let k = e.empreintes.get(id).copied();
+                    let d = diagnostiquer(k, id, v);
                     if d.anomalies() > 0 {
                         etapes_en_defaut.push((nom.clone(), genre.clone(), d.clone()));
                     }
                     if toutes {
+                        // Repris de la mémoire, ou cherchés et rangés
+                        let garde = mem.zip(k);
+                        let memorise = garde.and_then(|(m, k)| {
+                            let mut m = m.lock().ok()?;
+                            let t = m.tour;
+                            m.communes.prendre(k, t)
+                        });
+                        let (communes, identiques) = memorise.unwrap_or_else(|| {
                         let mut communes = Vec::new();
                         let mut identiques = false;
                         let et = arbre.etapes.iter().find(|x| &x.id == id);
@@ -1054,7 +1132,34 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                                     };
                             }
                         }
-                        let boite_brique = if ancetres(&arbre, id).iter().any(|x| transformee(x)) { en_place(&arbre, id, v.clone()).as_ref().and_then(diagnostic::boite) } else { None };
+                        if let Some((m, k)) = garde {
+                            if let Ok(mut m) = m.lock() {
+                                let t = m.tour;
+                                m.communes.ranger(k, id, (communes.clone(), identiques), t);
+                            }
+                        }
+                        (communes, identiques)
+                        });
+                        let boite_brique = if ancetres(&arbre, id).iter().any(|x| transformee(x)) {
+                            let garde = mem.zip(k.map(|k| cle_en_place(&arbre, id, k)));
+                            let memorisee = garde.and_then(|(m, k)| {
+                                let mut m = m.lock().ok()?;
+                                let t = m.tour;
+                                m.boites.prendre(k, t)
+                            });
+                            memorisee.unwrap_or_else(|| {
+                                let b = en_place(&arbre, id, v.clone()).as_ref().and_then(diagnostic::boite);
+                                if let Some((m, k)) = garde {
+                                    if let Ok(mut m) = m.lock() {
+                                        let t = m.tour;
+                                        m.boites.ranger(k, id, b, t);
+                                    }
+                                }
+                                b
+                            })
+                        } else {
+                            None
+                        };
                         par_etape.push(InfoEtape { id: id.clone(), diagnostic: d, boite: diagnostic::boite(v), boite_brique, communes, identiques });
                     }
                 }
@@ -1123,6 +1228,12 @@ pub struct App {
     active: CelluleId,
     /// Les rendus calculés, par brique, et le calcul en cours (une brique à la fois).
     rendus: HashMap<String, Arc<Rendu>>,
+    /// Ce que les calculs des copies de travail gardent d'une fois sur l'autre (les
+    /// volumes et les diagnostics des étapes, par empreinte), et la signature de
+    /// chaque rendu de copie : ce dont il dépend (empreinte de la racine, de
+    /// l'étape, teintes). Une révision de même signature reprend le rendu d'avant.
+    memoire: Arc<Mutex<csg::Memoire>>,
+    signatures: HashMap<String, u64>,
     /// La brique dont le catalogue montre le détail quand la cellule active montre une
     /// construction.
     detail: Option<String>,
@@ -1161,6 +1272,8 @@ pub struct App {
     avis_aspects: Option<String>,
     jeter_aspect: bool,
     edition_couleur: Option<EditionCouleur>,
+    /// Le sélecteur d'aspect déplié du mode Recette : (verse, étape ; "" : la brique).
+    aspect_deplie: Option<(usize, String)>,
     /// La procédure choisie des cellules Procédures et Aperçu, les valeurs d'essai
     /// de chaque procédure (paramètre → valeur ; `echelle`), l'aperçu calculé et
     /// celui en calcul (clé, résultat, arrêt).
@@ -1267,6 +1380,8 @@ impl App {
             cellules: HashMap::from([(1, Cellule { verse: 0, cam: HOME, cadree: None, eclairage: Eclairage::Standard, axes: true, verrou: false })]),
             active: 1,
             rendus: HashMap::new(),
+            memoire: Arc::default(),
+            signatures: HashMap::new(),
             detail: None,
             bilan_import: None,
             import_fichiers: Vec::new(),
@@ -1286,6 +1401,7 @@ impl App {
             avis_aspects: None,
             jeter_aspect: false,
             edition_couleur: None,
+            aspect_deplie: None,
             procedure_choisie: None,
             essais: HashMap::new(),
             apercu: None,
@@ -1815,7 +1931,7 @@ impl App {
     /// Met une brique à la corbeille ; les verses qui la montraient se vident.
     /// Refusé si une copie de travail modifiée en dépend.
     fn jeter_brique(&mut self, id: &str) -> Result<String, String> {
-        if self.verses.iter().any(|v| v.brique().map(|b| b.as_str()) == Some(id) && v.edition.as_ref().is_some_and(|e| e.revision > 0)) {
+        if self.verses.iter().any(|v| v.brique().map(|b| b.as_str()) == Some(id) && v.edition.as_ref().is_some_and(|e| self.modifiee(e))) {
             return Err("cette brique a une copie de travail modifiée : enregistre-la ou abandonne-la d'abord (mode Étapes)".into());
         }
         let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
@@ -1981,7 +2097,7 @@ impl App {
             self.verses[vi].edition = None;
             self.mettre_brique(vi, Some(id))?;
         }
-        self.verses[vi].edition = Some(Copie { uid, revision: 0, brique: br, choisie, slot });
+        self.verses[vi].edition = Some(Copie { uid, revision: 0, brique: br, choisie, slot, ecart: Default::default() });
         Ok(msg)
     }
 
@@ -2116,7 +2232,7 @@ impl App {
         let a_jour = cle_rendu == e.cle();
         let rendu = self.rendus.get(&cle_rendu);
         cx.section(&mut b, &format!("ÉTAPES · {}", e.brique.nom.to_uppercase()));
-        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
+        let etat = if !self.modifiee(e) { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let origine = if e.brique.origine.is_empty() { String::new() } else { format!(" · copie de {}", e.brique.origine) };
         cx.note(&mut b, &format!("{} · {etat}{origine}", e.brique.id));
         let attente = if a_jour { "" } else { " (recalcul en cours)" };
@@ -2128,7 +2244,7 @@ impl App {
             None => "Brique : calcul en cours…".into(),
         });
         // Enregistrer, abandonner
-        let action = liens_copie(cx, &mut b, sub_id(ACTIONS, f as usize), e, self.abandon);
+        let action = liens_copie(cx, &mut b, sub_id(ACTIONS, f as usize), e, self.abandon, self.modifiee(e));
         if let Some(x) = &self.avis_modeleur {
             cx.note(&mut b, x);
         }
@@ -2637,11 +2753,11 @@ impl App {
         }
         let inconnu = |t: &str| meca.is_some() && meca.and_then(|m| m.nom_type(t)).is_none();
         cx.section(&mut b, &format!("SLOTS · {}", e.brique.nom.to_uppercase()));
-        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
+        let etat = if !self.modifiee(&e) { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let origine = if e.brique.origine.is_empty() { String::new() } else { format!(" · copie de {}", e.brique.origine) };
         let total: usize = sl.iter().map(|s| s.compte()).sum();
         cx.note(&mut b, &format!("{} · {etat}{origine} · {total} slots", e.brique.id));
-        let action = liens_copie(cx, &mut b, sub_id(ACTIONS_SLOTS, f as usize), &e, self.abandon);
+        let action = liens_copie(cx, &mut b, sub_id(ACTIONS_SLOTS, f as usize), &e, self.abandon, self.modifiee(&e));
         if let Some(x) = &self.avis_modeleur {
             cx.note(&mut b, x);
         }
@@ -2888,12 +3004,87 @@ impl App {
             let Some(b) = v.brique().and_then(|id| self.brique_par_id(id)).filter(|b| b.csg.is_some() || slots[i]).cloned() else { continue };
             let uid = self.prochaine_edition;
             self.prochaine_edition += 1;
-            self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None, slot: None });
+            self.verses[i].edition = Some(Copie { uid, revision: 0, brique: b, choisie: None, slot: None, ecart: Default::default() });
         }
     }
 
     /// Une brique par son id : dans le catalogue, sinon parmi celles qu'embarquent
     /// les constructions des verses.
+    /// Si la copie de travail diffère de la brique enregistrée (sa date mise à
+    /// part) : des allers-retours qui la ramènent à l'identique ne la disent plus
+    /// modifiée. Comparé une fois par révision.
+    fn modifiee(&self, e: &Copie) -> bool {
+        if e.revision == 0 {
+            return false;
+        }
+        if let Some((_, m)) = e.ecart.get().filter(|x| x.0 == e.revision) {
+            return m;
+        }
+        let texte = |b: &Brique| stock::ecrire_brique(b).lines().filter(|l| !l.starts_with("modifiee =")).collect::<Vec<_>>().join("\n");
+        let m = self.brique_par_id(&e.brique.id).is_none_or(|b| texte(b) != texte(&e.brique));
+        e.ecart.set(Some((e.revision, m)));
+        m
+    }
+
+    /// Ce que le catalogue et la tête du mode Recette disent d'une brique : la ligne
+    /// du rendu et ses remarques, puis le diagnostic de chaque niveau de détail (le
+    /// niveau 0 de `rendu`, les autres de l'en-tête de leur fichier en cache, si
+    /// `niveaux`).
+    fn lignes_diagnostics(&mut self, br: &Brique, rendu: Option<Arc<Rendu>>, niveaux: bool) -> (Vec<String>, Vec<LigneDiagnostic>) {
+        let mut notes = Vec::new();
+        match &rendu {
+            Some(r) => {
+                notes.push(format!("Rendu : {}", r.resume()));
+                notes.extend(r.remarques.iter().map(|x| format!("Remarque : {x}")));
+            }
+            None => notes.push("Rendu : calcul en cours…".into()),
+        }
+        let mut lignes = Vec::new();
+        if br.csg.is_none() {
+            return (notes, lignes);
+        }
+        let court = |d: &diagnostic::Diagnostic| match d.anomalies() {
+            0 => format!("rien à signaler · {} triangles", d.triangles),
+            1 => format!("1 anomalie · {} triangles", d.triangles),
+            n => format!("{n} anomalies · {} triangles", d.triangles),
+        };
+        let detail = |d: &diagnostic::Diagnostic| {
+            let mut l = d.lignes();
+            l.push(format!("{} sommets, {} triangles, volume {:.4}", d.sommets, d.triangles, d.volume));
+            l
+        };
+        for n in 0..if niveaux { csg::NIVEAUX } else { 1 } {
+            let (texte, details, alerte) = if n == 0 {
+                match &rendu {
+                    Some(r) => match &r.diagnostic {
+                        Some(d) => {
+                            let mut l = detail(d);
+                            if let Some((nom, genre, _)) = r.etapes_en_defaut.first() {
+                                l.push(format!("première étape en défaut : {nom} ({genre})"));
+                            }
+                            (court(d), l, d.anomalies() > 0)
+                        }
+                        None => ("en cours…".into(), Vec::new(), false),
+                    },
+                    None => ("calcul en cours…".into(), Vec::new(), false),
+                }
+            } else {
+                let en_cours = self.lod_tache.as_ref().is_some_and(|t| t.cle == (cle(br), n));
+                match self.entete_lod(br, n) {
+                    Some((_, Some(d))) => (court(&d), detail(&d), d.anomalies() > 0),
+                    Some((t, None)) => (format!("sans diagnostic · {t} triangles"), Vec::new(), false),
+                    None if en_cours => ("en cours de calcul".into(), Vec::new(), false),
+                    None => {
+                        let existe = self.dossier.as_ref().is_some_and(|d| crate::lod::chemin(d, &br.id, n).exists());
+                        ((if existe { "périmé" } else { "absent" }).into(), Vec::new(), false)
+                    }
+                }
+            };
+            lignes.push(LigneDiagnostic { cle: (br.id.clone(), n), texte, details, alerte });
+        }
+        (notes, lignes)
+    }
+
     fn brique_par_id(&self, id: &str) -> Option<&Brique> {
         self.catalogue.as_ref().and_then(|c| c.brique(id)).or_else(|| self.verses.iter().flat_map(|v| &v.assemblage.briques).find(|b| b.id == id))
     }
@@ -2942,7 +3133,7 @@ impl App {
         let change = v.brique() != brique.as_ref();
         if fige && change {
             self.bilan_import = Some(format!("La cellule qui montre « {} » est verrouillée : ouvre son cadenas pour changer de brique.", v.nom));
-        } else if v.edition.as_ref().is_some_and(|e| e.revision > 0) && change {
+        } else if v.edition.as_ref().is_some_and(|e| self.modifiee(e)) && change {
             self.bilan_import = Some(format!("Le verse « {} » a une copie modifiée de sa brique : enregistre-la ou abandonne-la (mode Étapes) avant de changer de brique.", v.nom));
         } else if v.instances().len() <= 1 && v.a_charger.is_none() && (brique.is_some() || v.libre()) {
             if change {
@@ -3203,6 +3394,58 @@ impl App {
         self.lod_entetes.entry((b.id.clone(), n, empreinte.clone())).or_insert_with(|| crate::lod::entete(&chemin, &empreinte)).clone()
     }
 
+    /// La signature du rendu de clé `c` d'une copie de travail : l'empreinte de sa
+    /// racine, celle de son étape s'il en montre une, ses teintes. Calculée une fois
+    /// par clé (une révision ne change plus).
+    fn signature_de(&mut self, c: &str) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        if let Some(s) = self.signatures.get(c) {
+            return Some(*s);
+        }
+        let (e, etape) = self.edition_de(c)?;
+        let a = e.brique.csg.as_ref()?;
+        let cles = csg::empreintes(a, csg::Finesse::niveau(0));
+        let cle = |x: &str| a.etapes.iter().position(|y| y.id == x).and_then(|i| cles.get(i).copied());
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        cle(&a.racine)?.hash(&mut h);
+        if let Some(x) = &etape {
+            (x, cle(x)?).hash(&mut h);
+        }
+        for (couleur, brillance) in &self.palette_rendu(&e.brique).teintes {
+            couleur.map(f32::to_bits).hash(&mut h);
+            brillance.map(f32::to_bits).hash(&mut h);
+        }
+        let s = h.finish();
+        self.signatures.insert(c.to_string(), s);
+        Some(s)
+    }
+
+    /// Une révision de copie de travail dont rien de ce que montre son rendu n'a
+    /// changé (une chose libre modifiée, pour le rendu de la brique) reprend celui
+    /// de la révision d'avant, complet, sans calcul.
+    fn reprendre_rendus(&mut self, voulues: &[String]) {
+        for c in voulues {
+            if self.rendus.contains_key(c) {
+                continue;
+            }
+            let Some((uid, rev, suite)) = cle_edition(c) else { continue };
+            let Some(s) = self.signature_de(c) else { continue };
+            let avant = self
+                .rendus
+                .iter()
+                .filter(|(k, r)| !r.diagnostics_en_cours && self.signatures.get(*k) == Some(&s) && cle_edition(k).is_some_and(|(u, r, x)| u == uid && x == suite && r < rev))
+                .max_by_key(|(k, _)| cle_edition(k).map(|x| x.1))
+                .map(|(_, r)| r.clone());
+            if let Some(r) = avant {
+                let suite = suite.to_string();
+                self.rendus.retain(|k, _| cle_edition(k).map_or(true, |(u, r, x)| u != uid || x != suite || r >= rev));
+                self.rendus.insert(c.clone(), r);
+            }
+        }
+        let calcul = self.calcul.as_ref().map(|x| x.0.clone());
+        self.signatures.retain(|k, _| self.rendus.contains_key(k) || voulues.contains(k) || calcul.as_ref() == Some(k));
+    }
+
     /// Abandonne le calcul en cours : son fil s'arrête avant l'étape suivante et ne
     /// publie plus rien.
     fn arreter_calcul(&mut self) {
@@ -3343,6 +3586,7 @@ impl App {
         if self.calcul.as_ref().is_some_and(|(id, _)| !voulues.contains(id)) {
             self.arreter_calcul();
         }
+        self.reprendre_rendus(&voulues);
         // Un calcul à la fois ; pendant ses seuls diagnostics (le rendu est déjà
         // montré), seule une révision plus récente de la même copie de travail les
         // interrompt : ils sont devenus inutiles
@@ -3382,7 +3626,10 @@ impl App {
         let suivi = Arc::new(csg::Suivi::default());
         let annule = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let cache = self.cache_de(&id);
-        self.calcul = Some((id, calculer(arbre, palette, toutes, etape, suivi.clone(), annule.clone(), cache)));
+        // Une copie de travail : la mémoire de ses étapes, et la signature de son rendu
+        let memoire = self.edition_de(&id).map(|_| self.memoire.clone());
+        self.signature_de(&id);
+        self.calcul = Some((id, calculer(arbre, palette, toutes, etape, suivi.clone(), annule.clone(), cache, memoire)));
         self.teintes_du_calcul = self.teintes;
         self.debut_calcul = Some(std::time::Instant::now());
         self.avancement = Some(suivi);
@@ -3854,32 +4101,45 @@ impl App {
         let v = v.strip_suffix(".0").unwrap_or(v);
         x -= cx.measure(v, 13.0);
         cx.text_at(x, r.cy(), v, 13.0, col.pale);
+        // La place entre les pastilles des panneaux et la version : le texte qui
+        // suit s'y tient, raccourci (sans l'étape, puis sans la phase…) plutôt que
+        // de passer sur les pastilles
+        let place = (x - cx.pad() - (r.x + PANNEAUX.len() as f32 * r.h + cx.pad())).max(0.0);
+        let tenir = |cx: &mut Cx, essais: Vec<String>| essais.into_iter().find(|s| cx.measure(s, 13.0) <= place);
         // Devant la version, pendant une réévaluation : ce qui se fait (l'étape
         // en cours et combien sont faites), depuis combien de temps
         if let Some(t) = self.debut_calcul.filter(|_| self.calcul.is_some()) {
             let av = self.avancement.as_ref().and_then(|s| s.lock().ok().map(|a| a.clone())).unwrap_or_default();
-            let mut s = String::from("réévaluation");
-            if !av.phase.is_empty() && av.phase != "étapes" {
-                s += &format!(" · {}", av.phase);
-            }
-            if av.total > 0 {
-                s += &format!(" · {}/{}", av.faites.min(av.total), av.total);
-            }
-            if !av.etape.is_empty() && av.phase != "maillage" && av.phase != "diagnostic" {
-                let mut nom: String = av.etape.chars().take(28).collect();
-                if av.etape.chars().count() > 28 {
+            let phase = Some(av.phase.clone()).filter(|p| !p.is_empty() && p != "étapes");
+            let compte = Some(format!("{}/{}", av.faites.min(av.total), av.total)).filter(|_| av.total > 0);
+            let nom = Some(&av.etape).filter(|e| !e.is_empty() && av.phase != "maillage" && av.phase != "diagnostic").map(|e| {
+                let mut nom: String = e.chars().take(28).collect();
+                if e.chars().count() > 28 {
                     nom.push('…');
                 }
-                s += &format!(" · {nom}");
+                nom
+            });
+            let duree = format!("{} s", t.elapsed().as_secs());
+            let joindre = |l: &[Option<&str>]| l.iter().flatten().copied().collect::<Vec<_>>().join(" · ");
+            let (p, c, n) = (phase.as_deref(), compte.as_deref(), nom.as_deref());
+            let essais = vec![
+                joindre(&[Some("réévaluation"), p, c, n, Some(&duree)]),
+                joindre(&[Some("réévaluation"), p, c, Some(&duree)]),
+                joindre(&[p, c, Some(&duree)]),
+                joindre(&[c, Some(&duree)]),
+                duree.clone(),
+            ];
+            if let Some(s) = tenir(cx, essais) {
+                x -= cx.pad() + cx.measure(&s, 13.0);
+                cx.text_at(x, r.cy(), &s, 13.0, col.accent);
             }
-            s += &format!(" · {} s", t.elapsed().as_secs());
-            x -= cx.pad() + cx.measure(&s, 13.0);
-            cx.text_at(x, r.cy(), &s, 13.0, col.accent);
         } else if let Some(t) = &self.lod_tache {
             // Sinon, le calcul de fond des niveaux de détail
-            let s = format!("niveaux de détail · {}", t.quoi);
-            x -= cx.pad() + cx.measure(&s, 13.0);
-            cx.text_at(x, r.cy(), &s, 13.0, col.pale);
+            let essais = vec![format!("niveaux de détail · {}", t.quoi), t.quoi.clone(), "niveaux de détail".into()];
+            if let Some(s) = tenir(cx, essais) {
+                x -= cx.pad() + cx.measure(&s, 13.0);
+                cx.text_at(x, r.cy(), &s, 13.0, col.pale);
+            }
         }
     }
 
@@ -4004,63 +4264,17 @@ impl App {
                         let compte: Vec<String> = a.compte().iter().map(|(g, n)| format!("{n} {g}")).collect();
                         cx.note(&mut b, &format!("CSG : {} étapes ({})", a.etapes.len(), compte.join(", ")));
                     }
-                    match self.rendus.get(&cle(br)) {
-                        Some(r) => {
-                            cx.note(&mut b, &format!("Rendu : {}", r.resume()));
-                            for x in &r.remarques {
-                                cx.note(&mut b, &format!("Remarque : {x}"));
-                            }
-                        }
-                        None => cx.note(&mut b, "Rendu : calcul en cours…"),
+                    // Le rendu et le diagnostic de chaque niveau de détail
+                    let (notes, lignes) = self.lignes_diagnostics(br, self.rendus.get(&cle(br)).cloned(), true);
+                    for x in &notes {
+                        cx.note(&mut b, x);
                     }
-                    // Le diagnostic de chaque niveau de détail, dépliable : le niveau 0
-                    // du rendu, les autres de l'en-tête de leur fichier en cache
-                    if br.csg.is_some() {
-                        let court = |d: &diagnostic::Diagnostic| match d.anomalies() {
-                            0 => format!("rien à signaler · {} triangles", d.triangles),
-                            1 => format!("1 anomalie · {} triangles", d.triangles),
-                            n => format!("{n} anomalies · {} triangles", d.triangles),
-                        };
-                        let detail = |d: &diagnostic::Diagnostic| {
-                            let mut l = d.lignes();
-                            l.push(format!("{} sommets, {} triangles, volume {:.4}", d.sommets, d.triangles, d.volume));
-                            l
-                        };
-                        for n in 0..csg::NIVEAUX {
-                            let (texte, details, alerte) = if n == 0 {
-                                match self.rendus.get(&cle(br)) {
-                                    Some(r) => match &r.diagnostic {
-                                        Some(d) => {
-                                            let mut l = detail(d);
-                                            if let Some((nom, genre, _)) = r.etapes_en_defaut.first() {
-                                                l.push(format!("première étape en défaut : {nom} ({genre})"));
-                                            }
-                                            (court(d), l, d.anomalies() > 0)
-                                        }
-                                        None => ("en cours…".into(), Vec::new(), false),
-                                    },
-                                    None => ("calcul en cours…".into(), Vec::new(), false),
-                                }
-                            } else {
-                                let en_cours = self.lod_tache.as_ref().is_some_and(|t| t.cle == (cle(br), n));
-                                match self.entete_lod(br, n) {
-                                    Some((_, Some(d))) => (court(&d), detail(&d), d.anomalies() > 0),
-                                    Some((t, None)) => (format!("sans diagnostic · {t} triangles"), Vec::new(), false),
-                                    None if en_cours => ("en cours de calcul".into(), Vec::new(), false),
-                                    None => {
-                                        let existe = self.dossier.as_ref().is_some_and(|d| crate::lod::chemin(d, &br.id, n).exists());
-                                        ((if existe { "périmé" } else { "absent" }).into(), Vec::new(), false)
-                                    }
-                                }
-                            };
-                            let k = (br.id.clone(), n);
-                            let ouvert = self.deplies.contains(&k);
-                            if cx.note_depliable(&mut b, sub_id(DEPLIER_DIAGNOSTIC, i * csg::NIVEAUX + n), ouvert, "Diagnostic", &format!(" · niveau {n} : {texte}"), alerte, &details) {
-                                if !self.deplies.remove(&k) {
-                                    self.deplies.insert(k);
-                                }
-                            }
+                    if let Some(k) = dessiner_diagnostics(cx, &mut b, sub_id(DEPLIER_DIAGNOSTIC, i), &lignes, &self.deplies) {
+                        if !self.deplies.remove(&k) {
+                            self.deplies.insert(k);
                         }
+                    }
+                    if br.csg.is_some() {
                         // Les niveaux en cache, diagnostiqués sans anomalie, s'exportent en
                         // OBJ, vers la rubrique d'import
                         let prets: Vec<usize> = (0..csg::NIVEAUX).filter(|n| matches!(self.entete_lod(br, *n), Some((_, Some(d))) if d.anomalies() == 0)).collect();
@@ -5289,11 +5503,33 @@ fn lire_nombre(texte: &str) -> Result<f64, String> {
     if x.is_finite() { Ok(x) } else { Err("nombre invalide".into()) }
 }
 
+/// Une ligne dépliable de diagnostic : le niveau de détail (sa clé de dépli, la
+/// brique et le niveau), son résumé, son détail, s'il signale une anomalie.
+pub(super) struct LigneDiagnostic {
+    cle: (String, usize),
+    texte: String,
+    details: Vec<String>,
+    alerte: bool,
+}
+
+/// Les diagnostics dépliables d'une brique (`App::lignes_diagnostics`) ; la clé de
+/// celui touché, à déplier ou replier.
+fn dessiner_diagnostics(cx: &mut Cx, b: &mut Body, base: Id, lignes: &[LigneDiagnostic], deplies: &HashSet<(String, usize)>) -> Option<(String, usize)> {
+    let mut touche = None;
+    for (n, l) in lignes.iter().enumerate() {
+        let details: Vec<String> = l.details.clone();
+        if cx.note_depliable(b, sub_id(base, n), deplies.contains(&l.cle), "Diagnostic", &format!(" · niveau {} : {}", l.cle.1, l.texte), l.alerte, &details) {
+            touche = Some(l.cle.clone());
+        }
+    }
+    touche
+}
+
 /// Les liens Enregistrer une copie, Enregistrer, Abandonner d'une copie de travail
 /// (le lien touché).
-fn liens_copie(cx: &mut Cx, b: &mut Body, id: Id, e: &Copie, abandon: Option<u64>) -> Option<&'static str> {
+fn liens_copie(cx: &mut Cx, b: &mut Body, id: Id, e: &Copie, abandon: Option<u64>, modifiee: bool) -> Option<&'static str> {
     let mut liens = vec!["Enregistrer une copie"];
-    if e.revision > 0 {
+    if modifiee {
         liens.push("Enregistrer");
         liens.push(if abandon == Some(e.uid) { "Confirmer l'abandon" } else { "Abandonner" });
     }

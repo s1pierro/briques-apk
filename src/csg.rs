@@ -14,6 +14,8 @@
 use crate::booleens::{self, Op, Volume};
 use crate::modele::{Arbre, Etape};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::Mutex;
 
 /// cos et sin de `n / d` quarts de tour, exacts aux multiples d'un quart de tour (les
 /// faces restent ainsi exactement coplanaires d'une primitive à l'autre).
@@ -347,6 +349,8 @@ pub struct Evaluation {
     /// Le volume de chaque étape calculée, dans l'ordre de la liste : (id, nom,
     /// genre, volume).
     pub etapes: Vec<(String, String, String, Volume)>,
+    /// L'empreinte de chaque étape calculée (voir `empreintes`), par id.
+    pub empreintes: HashMap<String, u64>,
 }
 
 struct Eval<'a> {
@@ -355,8 +359,125 @@ struct Eval<'a> {
     aspects: Vec<String>,
     faits: HashMap<usize, Option<Volume>>,
     remarques: Vec<String>,
+    /// Les remarques sans le nom de leur étape, dans le même ordre : celles d'une
+    /// étape sont gardées avec son volume, et reprises sous son nom du moment.
+    brutes: Vec<String>,
     suivi: Option<&'a Suivi>,
     finesse: Finesse,
+    /// L'empreinte de chaque étape, dans l'ordre de la liste, et la mémoire où les
+    /// volumes déjà calculés sont repris.
+    cles: Vec<u64>,
+    memoire: Option<&'a Mutex<Memoire>>,
+}
+
+/// Des résultats rangés par empreinte, gardés d'un calcul à l'autre : au plus deux
+/// par étape (le précédent sert après une annulation), quelques centaines en tout.
+pub struct Rangement<T> {
+    m: HashMap<u64, (T, String, u64)>,
+}
+
+impl<T> Default for Rangement<T> {
+    fn default() -> Self {
+        Rangement { m: HashMap::new() }
+    }
+}
+
+impl<T: Clone> Rangement<T> {
+    /// Le résultat d'empreinte `k`, marqué servi à ce `tour`.
+    pub fn prendre(&mut self, k: u64, tour: u64) -> Option<T> {
+        let x = self.m.get_mut(&k)?;
+        x.2 = tour;
+        Some(x.0.clone())
+    }
+
+    /// Range le résultat d'empreinte `k` de l'étape `id` ; de ceux d'avant de la
+    /// même étape, seul le plus récent reste.
+    pub fn ranger(&mut self, k: u64, id: &str, v: T, tour: u64) {
+        self.m.insert(k, (v, id.to_string(), tour));
+        let mut memes: Vec<(u64, u64)> = self.m.iter().filter(|(c, x)| x.1 == id && **c != k).map(|(c, x)| (x.2, *c)).collect();
+        if memes.len() > 1 {
+            memes.sort_unstable();
+            for (_, c) in &memes[..memes.len() - 1] {
+                self.m.remove(c);
+            }
+        }
+        if self.m.len() > 400 {
+            let mut t: Vec<u64> = self.m.values().map(|x| x.2).collect();
+            t.sort_unstable();
+            let seuil = t[t.len() - 300];
+            self.m.retain(|_, x| x.2 >= seuil);
+        }
+    }
+}
+
+/// Ce que les calculs d'une copie de travail gardent d'une fois sur l'autre, par
+/// empreinte d'étape : son volume et ses remarques, ses diagnostics. Une
+/// modification ne recalcule ainsi que l'étape touchée et ses ancêtres ; celle
+/// d'une chose libre, rien de la brique.
+#[derive(Default)]
+pub struct Memoire {
+    /// Augmenté à chaque évaluation : ce qui a servi le plus récemment reste.
+    pub tour: u64,
+    volumes: Rangement<(Option<Volume>, Vec<String>)>,
+    pub diagnostics: Rangement<crate::diagnostic::Diagnostic>,
+    /// Les faces confondues des deux opérandes, et s'ils sont identiques.
+    pub communes: Rangement<(Vec<crate::diagnostic::Commune>, bool)>,
+    /// L'étendue d'une étape à sa place dans la brique.
+    pub boites: Rangement<Option<([f64; 3], [f64; 3])>>,
+}
+
+impl Memoire {
+    /// Le volume de l'étape d'empreinte `k`, s'il a été calculé.
+    pub fn volume(&mut self, k: u64) -> Option<Option<Volume>> {
+        let t = self.tour;
+        self.volumes.prendre(k, t).map(|x| x.0)
+    }
+}
+
+/// L'empreinte de chaque étape, dans l'ordre de la liste : tout ce qui décide de son
+/// volume (genre, paramètres, placement, rang de son aspect, maillage), ses
+/// renvois par leur propre empreinte, et la finesse. Même empreinte, même volume,
+/// d'une révision à l'autre ; elle ne dépend pas de la racine.
+pub fn empreintes(a: &Arbre, finesse: Finesse) -> Vec<u64> {
+    let aspects = crate::modele::aspects_de(a);
+    let mut cles: Vec<u64> = Vec::with_capacity(a.etapes.len());
+    for (i, e) in a.etapes.iter().enumerate() {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        e.genre.hash(&mut h);
+        for (k, v) in &e.nombres {
+            k.hash(&mut h);
+            v.to_bits().hash(&mut h);
+        }
+        for x in e.translation.iter().chain(&e.rotation).chain(&e.echelle) {
+            x.to_bits().hash(&mut h);
+        }
+        let rang = if e.aspect.is_empty() { 0 } else { aspects.iter().position(|x| *x == e.aspect).map_or(0, |k| k + 1) };
+        rang.hash(&mut h);
+        if e.genre == "maillage" {
+            match a.maillage(&e.maillage) {
+                Some(m) => {
+                    for p in &m.sommets {
+                        for x in p {
+                            x.to_bits().hash(&mut h);
+                        }
+                    }
+                    m.triangles.hash(&mut h);
+                }
+                None => ("absent", &e.maillage).hash(&mut h),
+            }
+        }
+        for (k, r) in &e.renvois {
+            k.hash(&mut h);
+            match a.etapes.iter().position(|x| &x.id == r) {
+                Some(j) if j < i => cles[j].hash(&mut h),
+                Some(_) => "plus loin".hash(&mut h),
+                None => ("absente", r).hash(&mut h),
+            }
+        }
+        (finesse.facteur.to_bits(), finesse.min_tour, finesse.min_arrondi, finesse.jonctions, finesse.max_jonction).hash(&mut h);
+        cles.push(h.finish());
+    }
+    cles
 }
 
 /// La finesse d'une évaluation, pour les niveaux de détail : les nombres de
@@ -428,6 +549,7 @@ impl Eval<'_> {
     fn remarque(&mut self, e: &Etape, s: String) {
         let nom = if e.nom.is_empty() { &e.id } else { &e.nom };
         self.remarques.push(format!("{nom} : {s}"));
+        self.brutes.push(s);
     }
 
     fn primitive(&mut self, e: &Etape, f: Solide) -> Option<Volume> {
@@ -499,7 +621,50 @@ impl Eval<'_> {
         v
     }
 
+    /// Le volume de l'étape `i`, repris de la mémoire s'il y est, sinon calculé (et
+    /// rangé, si le calcul n'a pas été arrêté en route).
     fn calculer_seule(&mut self, i: usize) -> Option<Volume> {
+        if let Some(v) = self.faits.get(&i) {
+            return v.clone();
+        }
+        let arbre = self.arbre;
+        let e = &arbre.etapes[i];
+        // Ses renvois d'abord : les remarques qui suivent sont alors les siennes
+        // seules, et une étape reprise a aussi les leurs parmi les calculées
+        for (_, id) in &e.renvois {
+            if let Some(j) = arbre.etapes.iter().position(|x| &x.id == id).filter(|&j| j < i) {
+                self.calculer(j);
+            }
+        }
+        let cle = self.cles.get(i).copied();
+        if let (Some(m), Some(k)) = (self.memoire, cle) {
+            let repris = m.lock().ok().and_then(|mut m| {
+                let t = m.tour;
+                m.volumes.prendre(k, t)
+            });
+            if let Some((v, brutes)) = repris {
+                for s in brutes {
+                    self.remarque(e, s);
+                }
+                self.faits.insert(i, v.clone());
+                return v;
+            }
+        }
+        let debut = self.brutes.len();
+        let v = self.calculer_neuve(i);
+        if let (Some(m), Some(k)) = (self.memoire, cle) {
+            if !arrete(self.suivi) {
+                let brutes = self.brutes[debut..].to_vec();
+                if let Ok(mut m) = m.lock() {
+                    let t = m.tour;
+                    m.volumes.ranger(k, &e.id, (v.clone(), brutes), t);
+                }
+            }
+        }
+        v
+    }
+
+    fn calculer_neuve(&mut self, i: usize) -> Option<Volume> {
         if let Some(v) = self.faits.get(&i) {
             return v.clone();
         }
@@ -714,10 +879,24 @@ pub fn evaluer_suivi(a: &Arbre, suivi: Option<&Suivi>) -> Evaluation {
 
 /// Comme `evaluer_suivi`, à une finesse donnée (un niveau de détail).
 pub fn evaluer_finesse(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse) -> Evaluation {
+    evaluer_avec(a, suivi, finesse, None)
+}
+
+/// Comme `evaluer_suivi`, les volumes des étapes déjà calculées repris de
+/// `memoire`, et ceux calculés rangés.
+pub fn evaluer_memoire(a: &Arbre, suivi: Option<&Suivi>, memoire: &Mutex<Memoire>) -> Evaluation {
+    evaluer_avec(a, suivi, Finesse::niveau(0), Some(memoire))
+}
+
+fn evaluer_avec(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse, memoire: Option<&Mutex<Memoire>>) -> Evaluation {
     avancer(suivi, |x| {
         *x = Avancement { phase: "étapes".into(), total: crate::structure::descendants(a, &a.racine).len(), arret: x.arret, ..Default::default() };
     });
-    let mut ev = Eval { arbre: a, aspects: crate::modele::aspects_de(a), faits: HashMap::new(), remarques: Vec::new(), suivi, finesse };
+    if let Some(mut m) = memoire.and_then(|m| m.lock().ok()) {
+        m.tour += 1;
+    }
+    let cles = empreintes(a, finesse);
+    let mut ev = Eval { arbre: a, aspects: crate::modele::aspects_de(a), faits: HashMap::new(), remarques: Vec::new(), brutes: Vec::new(), suivi, finesse, cles, memoire };
     let volume = match a.etapes.iter().position(|e| e.id == a.racine) {
         Some(i) => ev.calculer(i),
         None => {
@@ -727,8 +906,9 @@ pub fn evaluer_finesse(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse) -> Ev
     };
     let mut faits: Vec<(usize, Volume)> = ev.faits.into_iter().filter_map(|(i, v)| Some((i, v?))).collect();
     faits.sort_by_key(|(i, _)| *i);
+    let empreintes = faits.iter().filter_map(|(i, _)| Some((a.etapes[*i].id.clone(), *ev.cles.get(*i)?))).collect();
     let etapes = faits.into_iter().map(|(i, v)| (a.etapes[i].id.clone(), if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
-    Evaluation { volume, remarques: ev.remarques, etapes }
+    Evaluation { volume, remarques: ev.remarques, etapes, empreintes }
 }
 
 /// Ce que la vue 3D dessine d'une brique : 11 nombres par sommet (position, normale,

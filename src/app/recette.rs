@@ -180,14 +180,28 @@ pub(super) enum GesteRecette {
     /// L'aspect d'une primitive (son étape), sinon de toute la brique ; vide :
     /// aucun.
     Aspect(Option<String>, String),
+    /// Déplier ou replier la liste des aspects d'une primitive (son étape), sinon
+    /// de toute la brique.
+    DeplierAspect(Option<String>),
 }
 
-/// Les liens des aspects (« aucun » d'abord), celui en place entre crochets ; un
-/// toucher rend l'aspect choisi (vide : aucun).
-fn liens_aspects(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String)], actuel: &str) -> Option<String> {
-    let l: Vec<String> = std::iter::once((String::new(), "aucun".to_string())).chain(aspects.iter().cloned()).map(|(i, nom)| if i == actuel { format!("[{nom}]") } else { nom }).collect();
-    let k = cx.liens(b, id, &l.iter().map(|x| x.as_str()).collect::<Vec<_>>())?;
-    Some(if k == 0 { String::new() } else { aspects[k - 1].0.clone() })
+/// Le sélecteur d'aspect : « Aspect : <nom> » et sa pastille, une ligne qui déplie
+/// ou replie la liste des aspects (« aucun » d'abord, celui en place entre
+/// crochets). Rend `Some(None)` au toucher de la ligne, `Some(Some(id))` à celui
+/// d'un aspect de la liste (vide : aucun).
+fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String, Color)], actuel: &str, ouvert: bool) -> Option<Option<String>> {
+    let (nom, couleur) = aspects.iter().find(|a| a.0 == actuel).map_or(("aucun".to_string(), GRIS_NEUTRE), |a| (a.1.clone(), a.2));
+    let mut touche = None;
+    if cx.row_info(b, sub_id(id, 0), &format!("Aspect : {nom}"), Some(couleur), "", ouvert) {
+        touche = Some(None);
+    }
+    if ouvert {
+        let l: Vec<String> = std::iter::once("aucun".to_string()).chain(aspects.iter().map(|a| a.1.clone())).enumerate().map(|(k, nom)| if (k == 0 && actuel.is_empty()) || (k > 0 && aspects[k - 1].0 == actuel) { format!("[{nom}]") } else { nom }).collect();
+        if let Some(k) = cx.liens(b, sub_id(id, 1), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            touche = Some(Some(if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
+        }
+    }
+    touche
 }
 
 pub(super) struct Chose {
@@ -453,7 +467,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String)]) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -481,9 +495,10 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
     }
     // L'aspect d'une primitive
     if matches!(s.partie, Partie::Operande(_)) && et.renvois.is_empty() && !aspects.is_empty() {
-        cx.note(b, "Aspect (une soustraction imprime celui de son outil) :");
-        if let Some(x) = liens_aspects(cx, b, sub_id(ATELIER, f as usize * 16 + 9), aspects, &et.aspect) {
-            *geste = Some(GesteRecette::Aspect(Some(et.id.clone()), x));
+        match selecteur_aspect(cx, b, sub_id(ATELIER, f as usize * 16 + 9), aspects, &et.aspect, aspect_ouvert == Some(et.id.as_str())) {
+            Some(Some(x)) => *geste = Some(GesteRecette::Aspect(Some(et.id.clone()), x)),
+            Some(None) => *geste = Some(GesteRecette::DeplierAspect(Some(et.id.clone()))),
+            None => {}
         }
     }
     // Le chanfrein de la jonction : un paramètre de l'union qui ajoute la ligne
@@ -651,8 +666,25 @@ impl App {
     /// Le mode Recette d'une cellule : les choses de la brique en colonnes, la
     /// racine en dernier ; toucher une ligne la choisit et ouvre sous elle ses
     /// champs et ses gestes.
+    /// Déplie la liste des aspects de l'étape `etape` du verse `vi` ("" : la
+    /// brique), ou la replie si elle l'était.
+    fn deplier_aspect(&mut self, vi: usize, etape: String) {
+        let k = (vi, etape);
+        self.aspect_deplie = if self.aspect_deplie.as_ref() == Some(&k) { None } else { Some(k) };
+    }
+
     pub(super) fn contenu_recette(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
         let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
+        // Le rendu et les diagnostics de la brique, comme dans le catalogue : le
+        // niveau 0 de la copie de travail ; les niveaux 1 à 3, ceux en cache de la
+        // brique enregistrée, quand la copie ne s'en écarte pas
+        let diagnostics = self.verses[vi].edition.as_ref().map(|e| {
+            let m = self.modifiee(e);
+            let br = if m { None } else { self.brique_par_id(&e.brique.id).cloned() }.unwrap_or_else(|| e.brique.clone());
+            (br, self.rendus.get(&e.cle()).cloned(), m)
+        });
+        let diagnostics = diagnostics.map(|(br, rendu, m)| (self.lignes_diagnostics(&br, rendu, !m), m && br.csg.is_some()));
+        let mut deplier = None;
         let mut b = cx.body(sub_id(RECETTE, f as usize), r, &self.scrolls);
         let (Some((choses, hors)), Some(e)) = (self.lire_recettes(vi), self.verses[vi].edition.as_ref()) else {
             cx.section(&mut b, "RECETTE");
@@ -664,7 +696,7 @@ impl App {
         let menu = self.menu_recette.clone();
         let Some(a) = e.brique.csg.as_ref() else { return };
         cx.section(&mut b, &format!("RECETTE · {}", e.brique.nom.to_uppercase()));
-        let etat = if e.revision == 0 { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
+        let etat = if !self.modifiee(e) { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let mut note = format!("{} chose{} · {etat} ; la couronne marque la racine.", choses.len(), if choses.len() > 1 { "s" } else { "" });
         let libres = choses.iter().filter(|c| c.libre).count();
         if libres > 0 {
@@ -674,13 +706,28 @@ impl App {
             note += &format!(" {hors} étape{} hors de l'arbre (voir Étapes).", if hors > 1 { "s" } else { "" });
         }
         cx.note(&mut b, &note);
-        let action = liens_copie(cx, &mut b, sub_id(ACTIONS_RECETTE, f as usize), e, self.abandon);
+        let action = liens_copie(cx, &mut b, sub_id(ACTIONS_RECETTE, f as usize), e, self.abandon, self.modifiee(e));
+        if let Some(((notes, lignes), modifiee)) = &diagnostics {
+            for x in notes {
+                cx.note(&mut b, x);
+            }
+            deplier = dessiner_diagnostics(cx, &mut b, sub_id(DEPLIER_DIAGNOSTIC, 100_000 + f as usize), lignes, &self.deplies);
+            if *modifiee {
+                cx.note(&mut b, "Niveaux de détail 1 à 3 : recalculés après l'enregistrement.");
+            }
+        }
         // L'aspect de toute la brique
-        let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
+        let aspects: Vec<(String, String, Color)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone(), a.couleur)).collect()).unwrap_or_default();
+        // Celui dont la liste est dépliée, dans ce verse : "" pour la brique
+        let aspect_ouvert = self.aspect_deplie.as_ref().filter(|x| x.0 == vi).map(|x| x.1.clone());
         let mut aspect_brique = None;
+        let mut deplier_aspect = None;
         if !aspects.is_empty() {
-            cx.note(&mut b, "Aspect de la brique (ses faces sans aspect propre) :");
-            aspect_brique = liens_aspects(cx, &mut b, sub_id(ACTIONS_RECETTE, 1000 + f as usize), &aspects, &e.brique.aspect);
+            match selecteur_aspect(cx, &mut b, sub_id(ACTIONS_RECETTE, 1000 + f as usize), &aspects, &e.brique.aspect, aspect_ouvert.as_deref() == Some("")) {
+                Some(Some(x)) => aspect_brique = Some(x),
+                Some(None) => deplier_aspect = Some(String::new()),
+                None => {}
+            }
         }
         if let Some(x) = &self.avis_modeleur {
             cx.note(&mut b, x);
@@ -743,7 +790,7 @@ impl App {
                 }
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects);
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref());
                 }
                 // Les lignes, puis le trait orange de la chose
                 let y_trait = y;
@@ -771,7 +818,7 @@ impl App {
                     }
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects);
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref());
                     }
                 }
                 if y > y_trait {
@@ -783,11 +830,21 @@ impl App {
         }
         b.y = y_rangee;
         cx.body_end(b, &mut self.scrolls);
+        if let Some(k) = deplier {
+            if !self.deplies.remove(&k) {
+                self.deplies.insert(k);
+            }
+        }
         if let Some(a) = action {
             self.action_copie(vi, a);
         }
+        if let Some(x) = deplier_aspect {
+            self.active = f;
+            self.deplier_aspect(vi, x);
+        }
         if let Some(x) = aspect_brique {
             self.active = f;
+            self.aspect_deplie = None;
             if let Err(x) = self.changer_aspect(vi, None, &x) {
                 self.avis_modeleur = Some(x);
             }
@@ -948,8 +1005,10 @@ impl App {
                 self.menu_recette = None;
             }
             GesteRecette::Aspect(etape, aspect) => {
+                self.aspect_deplie = None;
                 self.changer_aspect(vi, etape.as_deref(), &aspect)?;
             }
+            GesteRecette::DeplierAspect(etape) => self.deplier_aspect(vi, etape.unwrap_or_default()),
             GesteRecette::Dupliquer => {
                 let id = titre()?;
                 let mut copie = None;

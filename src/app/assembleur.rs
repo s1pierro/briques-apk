@@ -664,7 +664,7 @@ impl App {
     /// verse gardent leur vue.
     pub(super) fn vers_brouillon(&mut self, vi: usize) -> Result<(), String> {
         let v = self.verses.get(vi).ok_or("verse introuvable")?;
-        if v.edition.as_ref().is_some_and(|e| e.revision > 0) {
+        if v.edition.as_ref().is_some_and(|e| self.modifiee(e)) {
             return Err(format!("La brique du verse « {} » a une copie de travail modifiée : enregistre-la ou abandonne-la d'abord.", v.nom));
         }
         if v.a_charger.is_some() {
