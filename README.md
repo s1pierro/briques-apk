@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-0.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v0.70.1/briques-0.70.1.apk)
+**Télécharger :** [briques-1.00.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.00.1/briques-1.00.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -49,7 +49,7 @@ session à l'autre.
 
 Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
 chanfreinés ou arrondis, cône, cube arrondi, transition d'une ellipse à un
-rectangle, maillage importé), opérations (union, soustraction, intersection), répétitions, chacune
+rectangle, maillage importé), opérations (union, soustraction, intersection, exclusion), répétitions, chacune
 avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
 les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
 droit, ou congé arrondi avec plusieurs segments, posé sur les faces (même
@@ -74,26 +74,31 @@ niveau se déplie d'un toucher ; « Diagnostic » est en rouge s'il relève une
 anomalie.
 
 Le mode Recette, expérimental, présente le même arbre autrement : chaque
-« chose » est une suite de lignes (**+** ajoute, **−** retire, **&** garde
-l'intersection), suivies des déplacements, rotations, mises à l'échelle et
-répétitions qui s'appliquent à tout ce qui précède. La racine, marquée d'une
-couronne, vient en dernier. Toucher une ligne la choisit, elle seule, et ouvre
-sous elle ses champs (paramètres, x y z, × n et pas) et ses gestes : changer
-le signe d'une ligne, la retirer, et, sous le titre d'une chose, ajouter à sa
-fin une primitive ou une autre chose (+ − &), un déplacement, une rotation,
-une mise à l'échelle ou une répétition. La chose garde son nom. Sous une
-ligne ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
-précède. *Monter* et *Descendre* changent l'ordre des lignes d'une chose
-quand l'échange garde un sens (une soustraction ne commence pas une chose).
+« chose » est une suite d'étapes (**+** ajoute, **−** retire, **&** garde
+l'intersection, **‖** garde l'exclusion, ce qui n'est que dans l'un ou l'autre),
+suivies des déplacements, rotations, mises à l'échelle et répétitions qui
+s'appliquent à tout ce qui précède. La racine, marquée d'une couronne, vient en
+dernier ; l'en-tête permet de renommer la brique. Toucher une étape la choisit,
+elle seule, et ouvre sous elle ses champs (paramètres, x y z, × n et pas) et ses
+gestes : un sélecteur de quatre signes change l'opération, et une ligne
+*Insérer* avant et après l'étape choisie (*Ajouter* après la dernière) y place
+une primitive ou une autre chose (+ − & ‖), une transformation ou une
+répétition. Toucher le titre d'une chose permet de la renommer, et ses icônes la
+copient, la prennent pour racine ou, libre, la suppriment ; une ligne *Ajouter*
+suit alors sa dernière étape. Le nom d'une chose est indépendant de celui de sa
+première primitive. Un œil devant une étape qui emploie une chose y mène ; sous
+le titre, la liste de ses emplois mène à chaque chose qui l'emploie. Sous une
+étape ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
+précède. *Monter* et *Descendre* changent l'ordre des étapes d'une chose quand
+l'échange garde un sens (une soustraction ne commence pas une chose).
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
-en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »,
-dont la première ligne garde le nom générique de sa primitive) ; l'ajouter à
-une autre chose l'intègre à la brique, et retirer la ligne qui l'utilise la
-détache, libre à nouveau, sans rien perdre. Seul *Supprimer la chose*, sur une
-chose libre, l'enlève vraiment, après confirmation. *Prendre pour racine*,
-sous le titre d'une chose, en fait la brique entière ; *Dupliquer la chose*
-en fait une copie libre et indépendante, choses qu'elle utilise comprises.
+en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n ») ;
+l'ajouter à une autre chose l'intègre à la brique, et retirer l'étape qui
+l'utilise la détache, libre à nouveau, sans rien perdre. Seule la corbeille,
+sur une chose libre, l'enlève vraiment, après confirmation. Prendre une chose
+pour racine en fait la brique entière ; la copier en fait une copie libre et
+indépendante, choses qu'elle utilise comprises.
 
 Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.
@@ -154,7 +159,7 @@ une brique devient ainsi une primitive figée, plus légère, d'une autre.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
-outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union donne
+outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union, une intersection ou une exclusion donne
 aux faces sans aspect celui de la chose à laquelle elles s'unissent ; l'aspect de
 la brique, s'il est posé, couvre ses faces restées neutres. Une brique ne porte
 plus de couleur : elle référence un aspect de la bibliothèque. Ils se

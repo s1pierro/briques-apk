@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 
 /// Les opérations booléennes.
-pub const BOOLEENS: [&str; 3] = ["union", "subtract", "intersect"];
+pub const BOOLEENS: [&str; 4] = ["union", "subtract", "intersect", "xor"];
 
 /// Les primitives, dans l'ordre de l'interface.
 pub const PRIMITIVES: [&str; 6] = ["cube", "cylinder", "cone", "sphere", "roundedBox", "transition"];
@@ -28,6 +28,7 @@ pub fn libelle(genre: &str) -> &'static str {
         "union" => "Union",
         "subtract" => "Soustraire",
         "intersect" => "Intersection",
+        "xor" => "Exclusion",
         "repeat" => "Répétition",
         "maillage" => "Maillage",
         "procedure" => "Procédure",

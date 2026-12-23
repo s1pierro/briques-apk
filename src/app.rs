@@ -56,7 +56,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 11] = [
@@ -274,6 +274,7 @@ fn role(parent: &str, cle: &str) -> String {
         ("subtract", "b") => "retire",
         ("union", _) => "ajoute",
         ("intersect", _) => "garde",
+        ("xor", _) => "exclut",
         ("repeat", _) => "motif",
         _ => cle,
     }
@@ -733,6 +734,7 @@ fn genre_fr(g: &str) -> &str {
         "union" => "union",
         "subtract" => "soustraction",
         "intersect" => "intersection",
+        "xor" => "exclusion",
         "repeat" => "répétition",
         "maillage" => "maillage",
         "procedure" => "procédure",
@@ -1135,7 +1137,7 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                         let mut communes = Vec::new();
                         let mut identiques = false;
                         let et = arbre.etapes.iter().find(|x| &x.id == id);
-                        if let Some(et) = et.filter(|x| matches!(x.genre.as_str(), "union" | "subtract" | "intersect")) {
+                        if let Some(et) = et.filter(|x| matches!(x.genre.as_str(), "union" | "subtract" | "intersect" | "xor")) {
                             let renvoi = |k: &str| et.renvois.iter().find(|r| r.0 == k).and_then(|r| volume(&r.1));
                             if let (Some(a), Some(b)) = (renvoi("a"), renvoi("b")) {
                                 communes = diagnostic::faces_communes(a, b);
@@ -2537,9 +2539,9 @@ impl App {
                 }
                 Some(Menu::Combiner) => {
                     cx.note(&mut b, &format!("Envelopper « {nom} » dans :"));
-                    match cx.liens(&mut b, sid(2), &["Union", "Soustraction", "Intersection", "Répétition", "Fermer"]) {
-                        Some(i) if i < 3 => geste = Some(Geste::Menu(Some(Menu::Operande(structure::BOOLEENS[i].into())))),
-                        Some(3) => geste = Some(Geste::Repeter),
+                    match cx.liens(&mut b, sid(2), &["Union", "Soustraction", "Intersection", "Exclusion", "Répétition", "Fermer"]) {
+                        Some(i) if i < 4 => geste = Some(Geste::Menu(Some(Menu::Operande(structure::BOOLEENS[i].into())))),
+                        Some(4) => geste = Some(Geste::Repeter),
                         Some(_) => geste = Some(Geste::Menu(None)),
                         None => {}
                     }
@@ -5081,6 +5083,7 @@ impl App {
                         "union" => "union",
                         "soustraction" => "subtract",
                         "intersection" => "intersect",
+                        "exclusion" => "xor",
                         "repetition" => "repeat",
                         _ => return Err(format!("opération inconnue : {x}")),
                     }
@@ -5092,7 +5095,7 @@ impl App {
                 };
                 let g = match m[0].as_str() {
                     "combiner" => {
-                        let o = op(m.get(1).ok_or("combiner <union|soustraction|intersection|repetition> [cube|cylindre|cone|sphere|boite|transition|n]")?)?;
+                        let o = op(m.get(1).ok_or("combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n]")?)?;
                         if o == "repeat" {
                             Geste::Repeter
                         } else {
@@ -5109,7 +5112,7 @@ impl App {
                             Geste::Combiner(o, autre)
                         }
                     }
-                    "operation" => Geste::Operation(op(m.get(1).ok_or("operation <union|soustraction|intersection>")?)?),
+                    "operation" => Geste::Operation(op(m.get(1).ok_or("operation <union|soustraction|intersection|exclusion>")?)?),
                     "echanger" => Geste::Echanger,
                     "renvoi" => Geste::Renvoi(m.get(1).ok_or("renvoi <a|b|src> <n>")?.clone(), numero(m.get(2).ok_or("renvoi <a|b|src> <n>")?)?),
                     "supprimer" => Geste::Supprimer,

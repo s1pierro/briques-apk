@@ -795,6 +795,21 @@ impl Eval<'_> {
                 },
                 _ => None,
             },
+            // Le OU exclusif : (a − b) ∪ (b − a), ce qui est dans l'une ou l'autre
+            // mais pas dans les deux
+            "xor" => match assortir(self.renvoi(i, "a"), self.renvoi(i, "b")) {
+                (Some(Some(a)), Some(Some(b))) => {
+                    let ab = self.operer(e, a.clone(), &b, Op::Difference);
+                    let ba = self.operer(e, b, &a, Op::Difference);
+                    match (ab, ba) {
+                        (Some(x), Some(y)) => self.operer(e, x, &y, Op::Union),
+                        (x, y) => x.or(y),
+                    }
+                }
+                (Some(a), Some(b)) => a.or(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => None,
+            },
             "repeat" => match self.renvoi(i, "src") {
                 Some(Some(base)) => {
                     let fois = n("n", 2.0).round().max(1.0) as usize;

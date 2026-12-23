@@ -31,6 +31,7 @@ const NOUVELLE_CHOSE: Id = id("nouvelle-chose");
 const VERT: Color = [0x3C, 0xB4, 0x5A, 255];
 const ROUGE: Color = [0xE0, 0x46, 0x46, 255];
 const VIOLET: Color = [0xA0, 0x60, 0xE8, 255];
+const CYAN: Color = [0x2C, 0xB5, 0xB0, 255];
 const BLEU: Color = [0x4A, 0x8C, 0xF0, 255];
 const ORANGE: Color = [0xF0, 0x8C, 0x1E, 255];
 /// Les surligneurs des pastilles : primitives, procédures (les choses en orange),
@@ -44,6 +45,8 @@ pub(super) enum Signe {
     Ajoute,
     Retire,
     Garde,
+    /// Le OU exclusif.
+    Exclut,
 }
 
 impl Signe {
@@ -51,6 +54,7 @@ impl Signe {
         match genre {
             "subtract" => Signe::Retire,
             "intersect" => Signe::Garde,
+            "xor" => Signe::Exclut,
             _ => Signe::Ajoute,
         }
     }
@@ -60,6 +64,7 @@ impl Signe {
             Signe::Ajoute => "union",
             Signe::Retire => "subtract",
             Signe::Garde => "intersect",
+            Signe::Exclut => "xor",
         }
     }
     /// Pour le pilote : + - &.
@@ -68,7 +73,8 @@ impl Signe {
             "+" => Ok(Signe::Ajoute),
             "-" | "−" => Ok(Signe::Retire),
             "&" => Ok(Signe::Garde),
-            _ => Err(format!("« {s} » : un signe + - ou &")),
+            "^" | "|" | "‖" => Ok(Signe::Exclut),
+            _ => Err(format!("« {s} » : un signe + - & ou ^")),
         }
     }
     fn texte(self) -> &'static str {
@@ -76,6 +82,7 @@ impl Signe {
             Signe::Ajoute => "+",
             Signe::Retire => "−",
             Signe::Garde => "&",
+            Signe::Exclut => "‖",
         }
     }
     fn couleur(self) -> Color {
@@ -83,6 +90,7 @@ impl Signe {
             Signe::Ajoute => VERT,
             Signe::Retire => ROUGE,
             Signe::Garde => VIOLET,
+            Signe::Exclut => CYAN,
         }
     }
     fn icone(self) -> Icon {
@@ -90,6 +98,7 @@ impl Signe {
             Signe::Ajoute => Icon::SignePlus,
             Signe::Retire => Icon::SigneMoins,
             Signe::Garde => Icon::SigneEt,
+            Signe::Exclut => Icon::SigneOu,
         }
     }
 }
@@ -246,7 +255,7 @@ fn ligne_icone(cx: &mut Cx, b: &mut Body, id: Id, texte: &str, icone: Icon, coul
 fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbre, choses: &[Chose], haut: &str, bibliotheque: &[crate::procedure::Procedure]) -> (Option<Option<Depli>>, Option<Quoi>) {
     let lien = |k: usize| sub_id(id, k);
     let (mut depli, mut quoi) = (None, None);
-    for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection")].into_iter().enumerate() {
+    for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection"), (Signe::Exclut, "Exclusion")].into_iter().enumerate() {
         let o = ouvert == Some(Depli::Signe(sg));
         if ligne_icone(cx, b, lien(10 + k), t, sg.icone(), sg.couleur(), o) {
             depli = Some(if o { None } else { Some(Depli::Signe(sg)) });
@@ -287,7 +296,7 @@ fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbr
     }
     // Les transformations, repliées derrière une ligne
     let o = ouvert == Some(Depli::Transformer);
-    if ligne_icone(cx, b, lien(13), "Transformation", Icon::Deplacer, BLEU, o) {
+    if ligne_icone(cx, b, lien(20), "Transformation", Icon::Deplacer, BLEU, o) {
         depli = Some(if o { None } else { Some(Depli::Transformer) });
     }
     if o {
@@ -295,7 +304,7 @@ fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbr
             quoi = Some(Quoi::Transformation(k));
         }
     }
-    if ligne_icone(cx, b, lien(14), "Répéter", Icon::Repeter, BLEU, false) {
+    if ligne_icone(cx, b, lien(21), "Répéter", Icon::Repeter, BLEU, false) {
         quoi = Some(Quoi::Repetition);
     }
     (depli, quoi)
@@ -350,6 +359,34 @@ fn rangee_ajout(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), ou: Ou, f
     let bas = b.y + 2.0 * dp;
     (b.x, b.w, b.y) = garde;
     bas
+}
+
+/// Le sélecteur de signe d'une ligne : + − & ‖ en rangée, le signe en place
+/// entre crochets d'accent. Rend le signe touché, s'il n'est pas déjà en place.
+fn selecteur_signe(cx: &mut Cx, b: &mut Body, id: Id, actuel: Option<Signe>) -> Option<Signe> {
+    let (dp, c) = (cx.dp, cx.couleurs());
+    let (h, w) = (44.0 * dp, 52.0 * dp);
+    let mut touche = None;
+    for (k, sg) in [Signe::Ajoute, Signe::Retire, Signe::Garde, Signe::Exclut].into_iter().enumerate() {
+        let cell = Rect::new(b.x + k as f32 * w, b.y, w, h);
+        let k_id = sub_id(id, k);
+        let presse = cx.ui.pressed(k_id);
+        cx.icon(Rect::new(cell.cx() - 13.0 * dp, cell.cy() - 13.0 * dp, 26.0 * dp, 26.0 * dp), sg.icone(), if presse { c.accent } else { c.texte });
+        if actuel == Some(sg) {
+            // [ ] autour du signe en place
+            let (g, d, haut, bas, bec, ep) = (cell.x + 7.0 * dp, cell.right() - 7.0 * dp, cell.y + 5.0 * dp, cell.bottom() - 5.0 * dp, 7.0 * dp, 2.5 * dp);
+            for (x, s) in [(g, 1.0), (d, -1.0)] {
+                cx.dl.line([x, haut], [x, bas], ep, c.accent);
+                cx.dl.line([x, haut], [x + s * bec, haut], ep, c.accent);
+                cx.dl.line([x, bas], [x + s * bec, bas], ep, c.accent);
+            }
+        }
+        if cx.ui.click(k_id, cell, Some(b.id())) && actuel != Some(sg) {
+            touche = Some(sg);
+        }
+    }
+    b.y += h + 4.0 * dp;
+    touche
 }
 
 fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, String, Color)], actuel: &str, ouvert: bool, serre: bool) -> Option<Option<String>> {
@@ -417,7 +454,7 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
             let a = self.a;
             let e = &a.etapes[i];
             match e.genre.as_str() {
-                "union" | "subtract" | "intersect" => {
+                "union" | "subtract" | "intersect" | "xor" => {
                     if let Some(x) = self.renvoi(i, "a") {
                         self.base(x, lignes);
                     }
@@ -539,7 +576,7 @@ fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> R
             return Err("seule une forme s'échange avec le départ : une chose s'y déroulerait".into());
         }
         match (&pas[0], &pas[1]) {
-            (Pas::Depart(d), Pas::Operation(o, b)) if matches!(a.etape(o).map(|e| e.genre.as_str()), Some("union" | "intersect")) => {
+            (Pas::Depart(d), Pas::Operation(o, b)) if matches!(a.etape(o).map(|e| e.genre.as_str()), Some("union" | "intersect" | "xor")) => {
                 let (d, o, b) = (d.clone(), o.clone(), b.clone());
                 pas[0] = Pas::Depart(b);
                 pas[1] = Pas::Operation(o, d);
@@ -819,7 +856,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                     }
                 }
                 if libre {
-                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (Union, Soustraction ou Intersection de l'autre, groupe « chose »), ou prends-la pour racine.");
+                    cx.note(b, "Rien n'utilise cette chose : ajoute-la à une autre (une opération de l'autre, groupe « chose »), ou prends-la pour racine.");
                 }
             }
             Partie::Operande(par) => {
@@ -829,10 +866,8 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                         Some(Ligne::Primitive { signe, .. } | Ligne::Chose { signe, .. }) => Some(*signe),
                         _ => None,
                     };
-                    for (t, sg) in [("En +", Signe::Ajoute), ("En −", Signe::Retire), ("En &", Signe::Garde)] {
-                        if actuel != Some(sg) {
-                            l.push((t, GesteRecette::Signe(sg)));
-                        }
+                    if let Some(sg) = selecteur_signe(cx, b, lien(8), actuel) {
+                        *geste = Some(GesteRecette::Signe(sg));
                     }
                 }
                 for (t, m) in [("Monter", true), ("Descendre", false)] {
@@ -923,7 +958,29 @@ impl App {
         let sel = self.choix_recette(vi).cloned();
         let menu = self.menu_recette.clone();
         let Some(a) = e.brique.csg.as_ref() else { return };
-        cx.section(&mut b, &format!("RECETTE · {}", e.brique.nom.to_uppercase()));
+        cx.section(&mut b, "RECETTE");
+        // Le nom de la brique, comme dans le Modeleur
+        let mut nouvelle_brique: Option<Saisie> = None;
+        {
+            let (dp, pale) = (cx.dp, cx.couleurs().pale);
+            let h = (cx.commande() * 0.8).round();
+            let xl = b.x + 70.0 * dp;
+            let y = b.y + 2.0 * dp;
+            cx.text_at(b.x, y + h / 2.0, "brique", 13.5, pale);
+            let rc = Rect::new(xl, y, b.x + b.w - xl, h);
+            let cle = sub_id(NOM_BRIQUE, f as usize);
+            match self.saisie.as_mut().filter(|s| s.cle == cle) {
+                Some(s) => clavier::champ_dans(cx, &b, rc, cle, "", &mut s.ed, &mut self.clavier, s.erreur, false),
+                None => {
+                    let mut ed = Edition::new(&e.brique.nom);
+                    clavier::champ_dans(cx, &b, rc, cle, "", &mut ed, &mut self.clavier, false, false);
+                    if self.clavier.cible == Some(cle) && self.saisie.as_ref().is_none_or(|s| s.cle != cle) {
+                        nouvelle_brique = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::NomBrique, ed, erreur: false });
+                    }
+                }
+            }
+            b.y = y + h + 6.0 * dp;
+        }
         let etat = if !self.modifiee(e) { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let mut note = format!("{} chose{} · {etat} ; la couronne marque la racine.", choses.len(), if choses.len() > 1 { "s" } else { "" });
         let libres = choses.iter().filter(|c| c.libre).count();
@@ -991,7 +1048,7 @@ impl App {
         let ncol = (((b.w + ecart) / (240.0 * dp + ecart)).floor() as usize).clamp(1, choses.len().max(1));
         let lc = (b.w - ecart * (ncol as f32 - 1.0)) / ncol as f32;
         let (h_titre, h_ligne) = (40.0 * dp, 46.0 * dp);
-        let mut nouvelle: Option<Saisie> = None;
+        let mut nouvelle: Option<Saisie> = nouvelle_brique;
         // La ligne choisie et son atelier (haut, bas), à amener à l'écran après un geste
         let mut bloc: Option<(f32, f32)> = None;
         let mut y_rangee = b.y + 8.0 * dp;

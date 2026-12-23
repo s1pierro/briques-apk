@@ -144,6 +144,8 @@ pub enum Icon {
     SignePlus,
     SigneMoins,
     SigneEt,
+    /// Le OU exclusif : deux barres.
+    SigneOu,
     Deplacer,
     Tourner,
     Echelle,
@@ -441,6 +443,7 @@ impl Cx<'_> {
             Icon::SignePlus => self.trace_svg(S1P_PLUS, r, t, color),
             Icon::SigneMoins => self.trace_svg(S1P_MOINS, r, t, color),
             Icon::SigneEt => self.trace_svg(S1P_ET, r, t, color),
+            Icon::SigneOu => self.trace_svg("M9 4.5V19.5 M15 4.5V19.5", r, t, color),
             Icon::Deplacer => self.trace_svg(S1P_DEPLACER, r, t, color),
             Icon::Tourner => self.trace_svg(S1P_TOURNER, r, t, color),
             Icon::Echelle => self.trace_svg(S1P_ECHELLE, r, t, color),

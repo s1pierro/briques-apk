@@ -86,6 +86,11 @@ Les paramètres d'une étape sont ses clés libres : un nombre est un paramètre
 tourner (degrés), mettre à l'échelle. Une brique sans `racine` n'a pas de
 géométrie : elle est importée (ses slots servent) mais pas dessinée.
 
+Les opérations booléennes `union`, `subtract`, `intersect` et `xor` renvoient
+à leurs opérandes `a` et `b`. `xor` (le OU exclusif, depuis Briques 1.00) garde
+ce qui est dans a ou dans b mais pas dans les deux : (a − b) ∪ (b − a). Une
+version antérieure ne lit pas une brique qui l'emploie.
+
 Une étape `genre = maillage` montre un maillage importé, gardé dans la brique
 et désigné par `maillage = <id>` ; seuls les maillages qu'une étape montre sont
 écrits. Indices de faces comptés depuis 1, comme dans un OBJ ; le maillage est
@@ -147,7 +152,8 @@ manque ; le fichier `.couleurs-converties` marque la conversion faite. Une
     brillance = 0.85
 
 La brillance va de 0 (mat) à 1 (poli). Les faces naissent avec l'aspect de leur
-chose, ou neutres (la couleur de la brique). À l'union et à l'intersection, les
+chose, ou neutres (la couleur de la brique). À l'union, à l'intersection et à
+l'exclusion, les
 faces neutres d'une opérande prennent l'aspect qui couvre la plus grande surface
 de l'autre ; à la soustraction, un outil sans aspect prend celui de la pièce,
 un outil qui en a un l'imprime ; les congés et chanfreins de jonction prennent

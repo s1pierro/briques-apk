@@ -64,7 +64,7 @@ pub fn aspects_de(a: &Arbre) -> Vec<String> {
 
 /// Les genres d'étape : ceux de rBang (`csg-utils.js`), et `maillage`, un maillage
 /// importé (fichier OBJ) gardé dans la brique.
-pub const GENRES: [&str; 12] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "transition", "union", "subtract", "intersect", "repeat", "maillage", "procedure"];
+pub const GENRES: [&str; 13] = ["cube", "sphere", "cylinder", "cone", "roundedBox", "transition", "union", "subtract", "intersect", "xor", "repeat", "maillage", "procedure"];
 
 /// Un maillage importé, fermé et bien orienté (vérifié à l'import, `import`) :
 /// une primitive figée, la même à tous les niveaux de détail.
