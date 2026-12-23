@@ -946,7 +946,7 @@ impl Stock {
     }
 
     pub fn enregistrer_reseau(&self, r: &crate::reseau::Reseau) -> Result<PathBuf, String> {
-        enregistrer(&self.dossier_reseaux(), &r.id, crate::reseau::EXT, &crate::reseau::ecrire(r))
+        enregistrer(&self.dossier_reseaux(), &r.id, crate::reseau::EXT, &crate::reseau::ecrire_fichier(r))
     }
 
     /// Met le fichier du réseau `id` à la corbeille ; renvoie où il est.

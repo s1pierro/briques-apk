@@ -386,8 +386,9 @@ Un profil peut porter un calque (1.70), une photo du dossier `calques`
     calque = 586 245 1350 -1.5 0.5 booster-profil.jpg
 
 soit le centre de la photo (x y, mm), sa largeur (mm ; la hauteur suit les
-proportions de l'image), son angle (degrés, sens direct), son opacité (0 à 1)
-et le nom du fichier, qui peut contenir des espaces. Le calque n'appartient
+proportions de l'image), son angle (degrés, sens direct), son opacité (0 à 1),
+le mot `miroir` si la photo est retournée (1.80, facultatif), et le nom du
+fichier, qui peut contenir des espaces. Le calque n'appartient
 qu'au fichier du profil : il ne fait pas partie de sa géométrie, n'est pas
 copié dans les briques et ne compte pas dans les empreintes de calcul.
 
@@ -411,6 +412,22 @@ tubulure à venir (0 ou absent : onglet vif). `arete = a b` relie deux sommets
 par leur nom ; ce qui suit les deux noms est réservé (une section le long de
 l'arête, plus tard) et gardé tel quel. Au premier lancement, sans dossier
 `reseaux`, sont écrits : `rs-coude` et `rs-collecteur`.
+
+Un réseau peut porter une photo par plan de vue (1.80), posée en calque dans
+les vues d'axe de l'éditeur :
+
+    calque = xy 586 245 1350 -1.5 0.5 booster-cote.jpg
+    calque = xz 0 0 900 0 0.75 miroir booster-dessus.jpg
+
+Le premier mot est le plan : `xy` (côté, vu depuis +Z : u = x, v = y), `xz`
+(dessus, vu d'en haut : u = x, v = −z) ou `zy` (face, vu depuis +X : u = −z,
+v = y). La suite est celle du calque d'un profil, en coordonnées (u, v) du
+plan. Comme pour les profils, les calques n'appartiennent qu'au fichier du
+réseau : ni les procédures ni les empreintes de calcul ne les voient.
+
+Dans espace.txt, une cellule Réseau en vue d'axe garde `vue = plan u v k`
+(le point du plan au centre de la vue, en mm, et l'échelle en pixels par mm) ;
+sans cette ligne, elle est en 3D.
 
 ## Dans l'espace
 

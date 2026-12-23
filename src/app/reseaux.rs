@@ -5,9 +5,15 @@
 //! sommet choisi, toujours aimanté sur la grille. Sous la vue : les champs de ce
 //! qui est choisi et les gestes (Prolonger, Relier à…, Couper, Supprimer). On
 //! modifie une copie de travail, qu'on enregistre ou abandonne.
+//!
+//! Chaque cellule Réseau a sa vue (1.80) : la 3D (caméra libre, ou placée en
+//! isométrie), ou une vue d'axe orthogonale (côté XY, dessus XZ, face ZY) où
+//! un doigt déplace la vue, deux la zooment, et où un sommet glisse dans le
+//! plan. Chaque plan peut recevoir une photo en calque, calée comme celle des
+//! profils, gardée dans le fichier du réseau.
 
 use super::*;
-use crate::reseau::{distance, net, Reseau, P3};
+use crate::reseau::{distance, net, Plan, Reseau, P3};
 
 const CHAMPS_RESEAU: Id = id("champs-reseau");
 const CORPS_RESEAU: Id = id("corps-reseau");
@@ -34,6 +40,15 @@ pub(super) enum ChoixReseau {
     Arete(usize),
 }
 
+/// La vue d'axe d'une cellule Réseau : son plan, le point du plan au centre
+/// de la vue (mm) et l'échelle (pixels par mm).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct VueAxe {
+    pub plan: Plan,
+    pub centre: [f64; 2],
+    pub k: f64,
+}
+
 /// Ce que le doigt a pris en se posant.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Prise {
@@ -41,6 +56,8 @@ enum Prise {
     Fleche(usize),
     Sommet(usize),
     Arete(usize),
+    /// Un point du calage du calque (A : 0, B : 1).
+    Calage(usize),
     /// Rien : un toucher bref ne choisit plus rien, un glisser tourne la vue.
     Vide,
 }
@@ -60,6 +77,8 @@ pub(super) struct DoigtReseau {
     ppmm: f32,
     /// À plat : l'écart entre le point visé sous le doigt et le sommet (mm).
     decalage: P3,
+    /// Sa dernière place (pour glisser un calque).
+    dernier: (f32, f32),
 }
 
 /// Un geste du mode Réseau ou du panneau.
@@ -75,6 +94,11 @@ enum GesteReseau {
     Recadrer,
     Enregistrer,
     Abandonner,
+    /// La vue de la cellule : 3D (aucun plan) ou une vue d'axe.
+    Vue(Option<Plan>),
+    /// La 3D, la caméra en isométrie.
+    Iso,
+    Calque(calques::GesteCalque),
 }
 
 /// La vue (en haut) et les réglages (en bas) d'une cellule Réseau.
@@ -104,22 +128,46 @@ fn role(d: usize) -> &'static str {
     }
 }
 
-/// La projection d'une cellule Réseau : mm → écran.
+/// La projection d'une cellule Réseau : mm → écran, en perspective par la
+/// caméra, ou orthogonale dans une vue d'axe.
 struct Projo {
     mvp: Mat4,
     zone: Rect,
     /// La direction de l'œil vue du point visé (unitaire).
     oeil: [f32; 3],
+    axe: Option<VueAxe>,
 }
 
 impl Projo {
-    fn new(cam: &Camera, zone: Rect) -> Projo {
+    fn new(cam: &Camera, zone: Rect, axe: Option<VueAxe>) -> Projo {
         let (_, mvp, _) = vue(cam, zone);
         let (sy, cy, sp, cp) = (cam.yaw.sin(), cam.yaw.cos(), cam.pitch.sin(), cam.pitch.cos());
-        Projo { mvp, zone, oeil: [sy * cp, sp, cy * cp] }
+        let oeil = match axe {
+            Some(a) => {
+                let mut o = [0.0; 3];
+                o[a.plan.profondeur()] = 1.0;
+                o
+            }
+            None => [sy * cp, sp, cy * cp],
+        };
+        Projo { mvp, zone, oeil, axe }
+    }
+
+    /// Un point (u, v) du plan d'une vue d'axe, à l'écran.
+    fn ecran_uv(&self, a: &VueAxe, uv: [f64; 2]) -> [f32; 2] {
+        [self.zone.cx() + ((uv[0] - a.centre[0]) * a.k) as f32, self.zone.cy() - ((uv[1] - a.centre[1]) * a.k) as f32]
+    }
+
+    /// Le point (u, v) du plan sous l'écran (x, y), dans une vue d'axe.
+    fn plan_en(&self, x: f32, y: f32) -> Option<[f64; 2]> {
+        let a = self.axe?;
+        Some([a.centre[0] + (x - self.zone.cx()) as f64 / a.k, a.centre[1] - (y - self.zone.cy()) as f64 / a.k])
     }
 
     fn ecran(&self, p: P3) -> Option<[f32; 2]> {
+        if let Some(a) = &self.axe {
+            return Some(self.ecran_uv(a, a.plan.uv(p)));
+        }
         let q = p.map(|x| (x * ECHELLE) as f32);
         let m = &self.mvp;
         let x = m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12];
@@ -207,6 +255,9 @@ impl App {
         if !self.valider_saisie() {
             self.saisie = None;
         }
+        self.reseau_calage = None;
+        self.reseau_deplacer = false;
+        self.reseau_calque_liste = None;
         self.reseau_copie = match &id {
             Some(id) => Some(CopieReseau { reseau: self.catalogue.as_ref().and_then(|c| c.reseaux.iter().find(|r| &r.id == id)).map(|r| r.as_ref().clone()).ok_or(format!("réseau inconnu : {id}"))?, modifie: false }),
             None => None,
@@ -222,7 +273,8 @@ impl App {
         let c = self.reseau_copie.as_mut().ok_or("aucun réseau choisi")?;
         let mut r = c.reseau.clone();
         let x = f(&mut r)?;
-        if r != c.reseau {
+        // L'égalité des réseaux ignore les calques : ils comptent ici
+        if r != c.reseau || r.calques != c.reseau.calques {
             c.reseau = r;
             c.modifie = true;
         }
@@ -368,6 +420,10 @@ impl App {
                     Ok(())
                 })
             }
+            Champ::CalageReseau => {
+                let d = lire_nombre(&t)?;
+                self.appliquer_calage_reseau(d)
+            }
             _ => Ok(()),
         }
     }
@@ -376,7 +432,7 @@ impl App {
         if !self.valider_saisie() {
             self.saisie = None;
         }
-        if !matches!(g, GesteReseau::Relier(_) | GesteReseau::Pas(_) | GesteReseau::Recadrer) {
+        if !matches!(g, GesteReseau::Relier(_) | GesteReseau::Pas(_) | GesteReseau::Recadrer | GesteReseau::Vue(_) | GesteReseau::Iso | GesteReseau::Calque(_)) {
             self.reseau_relier = None;
         }
         match g {
@@ -407,12 +463,144 @@ impl App {
             GesteReseau::Recadrer => self.cadrer_reseau(f),
             GesteReseau::Enregistrer => return self.enregistrer_reseau().map(Some),
             GesteReseau::Abandonner => self.abandonner_reseau()?,
+            GesteReseau::Vue(plan) => {
+                if let Some(c) = self.cellules.get_mut(&f) {
+                    c.vue_axe = plan.map(|plan| VueAxe { plan, centre: [0.0; 2], k: 1.0 });
+                }
+                if plan.is_some() {
+                    self.cadrer_reseau(f);
+                }
+                self.reseau_calage = None;
+            }
+            GesteReseau::Iso => {
+                if let Some(c) = self.cellules.get_mut(&f) {
+                    c.vue_axe = None;
+                    c.cam.yaw = std::f32::consts::FRAC_PI_4;
+                    c.cam.pitch = (1.0f32 / 3.0f32.sqrt()).asin();
+                }
+                self.reseau_calage = None;
+            }
+            GesteReseau::Calque(g) => self.geste_calque_reseau(f, g)?,
         }
         Ok(None)
     }
 
+    /// La vue d'axe de la cellule `f`, si elle est en mode Réseau.
+    pub(super) fn vue_axe(&self, f: CelluleId) -> Option<VueAxe> {
+        (self.mode(f) == MODE_RESEAU).then(|| self.cellules.get(&f).and_then(|c| c.vue_axe)).flatten()
+    }
+
+    /// La vue (en haut) de la cellule `f`, telle que placée à l'image dernière.
+    fn zone_reseau(&self, f: CelluleId) -> Option<Rect> {
+        self.surface.placees().iter().find(|p| p.id == f).map(|p| zones_reseau(p.contenu).0)
+    }
+
+    /// Cadre la vue d'axe de la cellule `f` sur la boîte `min`–`max` du plan.
+    fn cadrer_axe(&mut self, f: CelluleId, min: [f64; 2], max: [f64; 2], marge: f64) {
+        let zone = self.zone_reseau(f).unwrap_or(Rect::new(0.0, 0.0, 400.0, 300.0));
+        if let Some(a) = self.cellules.get_mut(&f).and_then(|c| c.vue_axe.as_mut()) {
+            a.centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+            let (dx, dy) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
+            a.k = ((zone.w as f64 / dx).min(zone.h as f64 / dy) * marge).clamp(1e-3, 1e4);
+        }
+    }
+
+    /// Un geste de la rubrique Calque, dans la vue d'axe de la cellule `f`.
+    fn geste_calque_reseau(&mut self, f: CelluleId, g: calques::GesteCalque) -> Result<(), String> {
+        use calques::GesteCalque as G;
+        let a = self.vue_axe(f).ok_or("le calque se pose dans une vue d'axe")?;
+        let plan = a.plan;
+        let modifier = |s: &mut App, m: &dyn Fn(&mut crate::calque::Calque)| {
+            s.modifier_reseau_copie(|r| {
+                let mut c = r.calque(plan).cloned().ok_or("aucun calque dans ce plan")?;
+                m(&mut c);
+                r.poser_calque(plan, Some(c));
+                Ok(())
+            })
+        };
+        match g {
+            G::Liste(x) => self.reseau_calque_liste = if x { Some(self.lister_calques()?) } else { None },
+            G::Choisir(nom) => {
+                self.oublier_echec(&nom);
+                let zone = self.zone_reseau(f).unwrap_or(Rect::new(0.0, 0.0, 400.0, 300.0));
+                let largeur = (zone.w as f64 / a.k * 0.9).max(1e-3);
+                self.modifier_reseau_copie(|r| {
+                    let c = match r.calque(plan).cloned() {
+                        Some(c) => crate::calque::Calque { fichier: nom.clone(), ..c },
+                        None => crate::calque::Calque { fichier: nom.clone(), centre: a.centre, largeur, angle: 0.0, opacite: 0.5, miroir: false },
+                    };
+                    r.poser_calque(plan, Some(c));
+                    Ok(())
+                })?;
+                self.reseau_calque_liste = None;
+                self.reseau_calque_masque = false;
+                self.demander_photo(&nom);
+            }
+            G::Retirer => {
+                self.modifier_reseau_copie(|r| {
+                    r.poser_calque(plan, None);
+                    Ok(())
+                })?;
+                self.reseau_calage = None;
+                self.reseau_deplacer = false;
+            }
+            G::Opacite(x) => modifier(self, &|c| c.opacite = x)?,
+            G::Masquer(x) => self.reseau_calque_masque = x,
+            G::Tourner => modifier(self, &|c| c.angle = crate::calque::angle_net(c.angle + 90.0))?,
+            G::Miroir => modifier(self, &|c| c.retourner())?,
+            G::Cadrer => {
+                let c = self.reseau_copie.as_ref().and_then(|c| c.reseau.calque(plan).cloned()).ok_or("aucun calque dans ce plan")?;
+                let ph = self.photo_de(&c.fichier).ok_or("photo pas encore lue")?;
+                let (min, max) = calques::boite_plan(&c.coins(ph.w as f64, ph.h as f64)).ok_or("photo vide")?;
+                self.cadrer_axe(f, min, max, 0.95);
+            }
+            G::Caler(x) => {
+                self.reseau_calage = x.then(|| (plan, Vec::new()));
+                self.reseau_deplacer = false;
+                self.reseau_calque_masque = false;
+            }
+            G::Horizontale(x) => self.calage_horizontale = x,
+            G::Origine(x) => self.calage_origine = x,
+            G::Deplacer(x) => {
+                self.reseau_deplacer = x;
+                if x {
+                    self.reseau_calage = None;
+                    self.reseau_calque_masque = false;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Cale le calque du plan du calage en cours : A et B posés, `d` leur
+    /// distance réelle en mm. Les vues d'axe de ce plan suivent la photo.
+    fn appliquer_calage_reseau(&mut self, d: f64) -> Result<(), String> {
+        let (plan, pts) = self.reseau_calage.clone().filter(|c| c.1.len() == 2).ok_or("placer d'abord les points A et B sur la photo")?;
+        let rc = crate::calque::Recalage::new(pts[0], pts[1], d, self.calage_horizontale, self.calage_origine)?;
+        self.modifier_reseau_copie(|r| {
+            let c = r.calque(plan).cloned().ok_or("aucun calque dans ce plan")?;
+            r.poser_calque(plan, Some(c.caler(&rc)));
+            Ok(())
+        })?;
+        for c in self.cellules.values_mut() {
+            if let Some(a) = c.vue_axe.as_mut().filter(|a| a.plan == plan) {
+                a.centre = rc.appliquer(a.centre);
+                a.k = (a.k / rc.facteur).clamp(1e-3, 1e4);
+            }
+        }
+        self.reseau_calage = None;
+        Ok(())
+    }
+
     /// Cadre la cellule `f` sur le réseau choisi (sur ±20 mm s'il est vide).
     pub(super) fn cadrer_reseau(&mut self, f: CelluleId) {
+        if let Some(a) = self.vue_axe(f) {
+            let uv: Vec<[f64; 2]> = self.reseau_copie.as_ref().map(|c| c.reseau.sommets.iter().map(|s| a.plan.uv(s.p)).collect()).unwrap_or_default();
+            let (min, max) = calques::boite_plan(&uv).unwrap_or(([-20.0; 2], [20.0; 2]));
+            let m = ((max[0] - min[0]).max(max[1] - min[1]) * 0.1).max(10.0);
+            self.cadrer_axe(f, [min[0] - m, min[1] - m], [max[0] + m, max[1] + m], 1.0);
+            return;
+        }
         let (min, max) = self.reseau_copie.as_ref().and_then(|c| c.reseau.boite()).unwrap_or(([-20.0; 3], [20.0; 3]));
         let centre: [f32; 3] = std::array::from_fn(|i| ((min[i] + max[i]) / 2.0 * ECHELLE) as f32);
         let rayon = ((0..3).map(|i| (max[i] - min[i]) / 2.0).map(|x| x * x).sum::<f64>().sqrt().max(10.0) * ECHELLE) as f32;
@@ -440,9 +628,19 @@ impl App {
     /// Ce qu'un doigt posé en (x, y) prendrait dans la vue de la cellule `f`.
     fn prise_en(&self, f: CelluleId, zone: Rect, x: f32, y: f32, dp: f32) -> Option<(Prise, [f32; 2], f32)> {
         let r = &self.reseau_copie.as_ref()?.reseau;
-        let pj = Projo::new(&self.cellules.get(&f)?.cam, zone);
+        let axe = self.vue_axe(f);
+        let pj = Projo::new(&self.cellules.get(&f)?.cam, zone, axe);
         let q = [x, y];
         let d = |e: [f32; 2]| (e[0] - x).hypot(e[1] - y);
+        // Pendant un calage, ses points A et B
+        if let (Some(a), Some((plan, l))) = (axe, &self.reseau_calage) {
+            if a.plan == *plan {
+                if let Some(i) = l.iter().position(|uv| d(pj.ecran_uv(&a, *uv)) < 18.0 * dp) {
+                    return Some((Prise::Calage(i), [0.0; 2], 0.0));
+                }
+                return Some((Prise::Vide, [0.0; 2], 0.0));
+            }
+        }
         if let Ok(i) = self.sommet_choisi() {
             for (k, pointe, u, ppmm) in pj.fleches(r.sommets[i].p, 60.0 * dp) {
                 if d(pointe) < 22.0 * dp {
@@ -462,6 +660,16 @@ impl App {
             .filter(|x| x.1 < 12.0 * dp)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         Some((arete.map_or(Prise::Vide, |a| Prise::Arete(a.0)), [0.0; 2], 0.0))
+    }
+
+    /// Le point visé sous le doigt (x, y) pour déplacer un sommet parti de
+    /// `depart` : dans une vue d'axe, le point du plan à sa profondeur ; en 3D,
+    /// sur le plan horizontal de sa hauteur.
+    fn vise(&self, f: CelluleId, zone: Rect, x: f32, y: f32, depart: P3) -> Option<P3> {
+        match self.vue_axe(f) {
+            Some(a) => Projo::new(&self.cellules.get(&f)?.cam, zone, Some(a)).plan_en(x, y).map(|uv| a.plan.poser(depart, uv)),
+            None => self.a_plat(f, zone, x, y, depart[1]),
+        }
     }
 
     /// Le point visé à plat sous le doigt (x, y) : sur le plan horizontal de
@@ -495,26 +703,58 @@ impl App {
                 .and_then(|i| self.reseau_copie.as_ref().map(|c| c.reseau.sommets[i].p))
                 .unwrap_or([0.0; 3]);
                 let decalage = match prise {
-                    Prise::Sommet(_) => self.a_plat(f, zone, x, y, depart[1]).map_or([0.0; 3], |v| std::array::from_fn(|i| v[i] - depart[i])),
+                    Prise::Sommet(_) => self.vise(f, zone, x, y, depart).map_or([0.0; 3], |v| std::array::from_fn(|i| v[i] - depart[i])),
                     _ => [0.0; 3],
                 };
                 cx.ui.capturer(doigt, DOIGT_RESEAU);
                 self.active = f;
-                self.reseau_doigt = Some(DoigtReseau { f, zone, prise, x0: x, y0: y, depart, u, ppmm, decalage });
+                self.reseau_doigt = Some(DoigtReseau { f, zone, prise, x0: x, y0: y, depart, u, ppmm, decalage, dernier: (x, y) });
             }
         }
-        let Some(g) = self.reseau_doigt.take() else { return };
-        if let Some((_, _, glisse)) = cx.ui.lache(DOIGT_RESEAU) {
+        let Some(mut g) = self.reseau_doigt.take() else { return };
+        if let Some((x, y, glisse)) = cx.ui.lache(DOIGT_RESEAU) {
             if !glisse {
-                self.toucher_reseau(g.prise);
+                self.toucher_reseau(g.f, g.zone, g.prise, x, y);
             }
             return;
         }
         let Some(d) = cx.ui.suivi(DOIGT_RESEAU) else { return };
-        let deplace = matches!(g.prise, Prise::Sommet(_) | Prise::Fleche(_));
+        let axe = self.vue_axe(g.f);
+        // Dans une vue d'axe, « Déplacer » : le vide glisse la photo du plan
+        let calque = axe.filter(|a| self.reseau_deplacer && matches!(g.prise, Prise::Vide) && self.reseau_copie.as_ref().is_some_and(|c| c.reseau.calque(a.plan).is_some()));
+        let deplace = matches!(g.prise, Prise::Sommet(_) | Prise::Fleche(_) | Prise::Calage(_)) || calque.is_some();
         // Un glisser hors d'un sommet, ou un second doigt : c'est pour la vue
-        if !deplace && (d.moved || cx.ui.doigts() > 1) {
+        // (la photo qu'on glisse laisse aussi deux doigts zoomer)
+        let rendre = if calque.is_some() { cx.ui.doigts() > 1 } else { !deplace && (d.moved || cx.ui.doigts() > 1) };
+        if rendre {
             cx.ui.rendre(DOIGT_RESEAU);
+            return;
+        }
+        if let (Some(a), true) = (calque, d.moved) {
+            let (du, dv) = ((d.x - g.dernier.0) as f64 / a.k, -(d.y - g.dernier.1) as f64 / a.k);
+            let plan = a.plan;
+            let _ = self.modifier_reseau_copie(|r| {
+                if let Some(mut c) = r.calque(plan).cloned() {
+                    c.centre = [c.centre[0] + du, c.centre[1] + dv];
+                    r.poser_calque(plan, Some(c));
+                }
+                Ok(())
+            });
+            g.dernier = (d.x, d.y);
+            self.reseau_doigt = Some(g);
+            return;
+        }
+        if let (Prise::Calage(i), Some(a), true) = (g.prise, axe, d.moved) {
+            if let Some(uv) = Projo::new(&self.cellules.get(&g.f).map(|c| c.cam).unwrap_or(HOME), g.zone, Some(a)).plan_en(d.x, d.y) {
+                if let Some(q) = self.reseau_calage.as_mut().and_then(|c| c.1.get_mut(i)) {
+                    *q = uv;
+                }
+            }
+            self.reseau_doigt = Some(g);
+            return;
+        }
+        if matches!(g.prise, Prise::Calage(_)) {
+            self.reseau_doigt = Some(g);
             return;
         }
         if deplace && d.moved {
@@ -541,7 +781,11 @@ impl App {
                     q[k] = sur_grille(g.depart[k] + t as f64, pas);
                     Some(q)
                 }
-                _ => self.a_plat(g.f, g.zone, d.x, d.y, g.depart[1]).map(|v| [sur_grille(v[0] - g.decalage[0], pas), g.depart[1], sur_grille(v[2] - g.decalage[2], pas)]),
+                _ => {
+                    // La profondeur (vue d'axe) ou la hauteur (3D) ne change pas
+                    let fixe = axe.map_or(1, |a| a.plan.profondeur());
+                    self.vise(g.f, g.zone, d.x, d.y, g.depart).map(|v| std::array::from_fn(|k| if k == fixe { g.depart[k] } else { sur_grille(v[k] - g.decalage[k], pas) }))
+                }
             };
             if let Some(q) = q {
                 let _ = self.modifier_reseau_copie(|r| {
@@ -555,8 +799,20 @@ impl App {
         self.reseau_doigt = Some(g);
     }
 
-    /// Un toucher bref dans la vue : choisir (ou relier au sommet en attente).
-    fn toucher_reseau(&mut self, prise: Prise) {
+    /// Un toucher bref en (x, y) dans la vue de la cellule `f` : un point du
+    /// calage en cours, sinon choisir (ou relier au sommet en attente).
+    fn toucher_reseau(&mut self, f: CelluleId, zone: Rect, prise: Prise, x: f32, y: f32) {
+        if let (Some(a), Some((plan, _))) = (self.vue_axe(f), &self.reseau_calage) {
+            if a.plan == *plan {
+                let cam = self.cellules.get(&f).map_or(HOME, |c| c.cam);
+                if let Some(uv) = Projo::new(&cam, zone, Some(a)).plan_en(x, y) {
+                    if let Some(l) = self.reseau_calage.as_mut().map(|c| &mut c.1).filter(|l| l.len() < 2 && !matches!(prise, Prise::Calage(_))) {
+                        l.push(uv);
+                    }
+                }
+                return;
+            }
+        }
         if !self.valider_saisie() {
             self.saisie = None;
         }
@@ -575,7 +831,7 @@ impl App {
                 self.reseau_relier = None;
                 self.reseau_choix = None;
             }
-            Prise::Fleche(_) => {}
+            Prise::Fleche(_) | Prise::Calage(_) => {}
         }
     }
 
@@ -607,23 +863,14 @@ impl App {
             return;
         };
         let Some(cam) = self.cellules.get(&f).map(|x| x.cam) else { return };
-        let pj = Projo::new(&cam, zone);
+        let axe = self.vue_axe(f);
+        let pj = Projo::new(&cam, zone, axe);
         cx.clip(Some(zone));
-        // Le sol : la grille du pas choisi (dix fois plus large si elle serait trop
-        // serrée), autour du réseau
         let (min, max) = r.boite().unwrap_or(([-20.0; 3], [20.0; 3]));
-        let mut g = self.reseau_pas;
-        let etendue = (max[0] - min[0]).max(max[2] - min[2]).max(40.0);
-        while etendue / g > 40.0 {
-            g *= 10.0;
-        }
-        let marge = etendue * 0.25;
-        let (x0, x1) = (((min[0] - marge) / g).floor() as i64, ((max[0] + marge) / g).ceil() as i64);
-        let (z0, z1) = (((min[2] - marge) / g).floor() as i64, ((max[2] + marge) / g).ceil() as i64);
         let sol = avec_alpha(col.ligne, 0.9);
         let trait3 = |cx: &mut Cx, a: P3, b: P3, epais: f32, teinte: Color| {
             // Découpé, pour que la perspective reste juste près de l'œil
-            let n = 8;
+            let n = if axe.is_some() { 1 } else { 8 };
             for s in 0..n {
                 let t0 = s as f64 / n as f64;
                 let t1 = (s + 1) as f64 / n as f64;
@@ -634,27 +881,79 @@ impl App {
                 }
             }
         };
-        for i in x0..=x1 {
-            let x = i as f64 * g;
-            trait3(cx, [x, 0.0, z0 as f64 * g], [x, 0.0, z1 as f64 * g], 1.0 * dp, sol);
-        }
-        for k in z0..=z1 {
-            let z = k as f64 * g;
-            trait3(cx, [x0 as f64 * g, 0.0, z], [x1 as f64 * g, 0.0, z], 1.0 * dp, sol);
-        }
-        // Les axes à l'origine
-        let l = (etendue * 0.5).max(5.0 * g);
-        for (k, teinte) in COULEURS_AXES.iter().enumerate() {
-            let mut b = [0.0; 3];
-            b[k] = l;
-            trait3(cx, [0.0; 3], b, 1.5 * dp, avec_alpha(*teinte, 0.7));
-        }
-        // L'aplomb des sommets qui ne sont pas au sol
-        for s in &r.sommets {
-            if s.p[1].abs() > 1e-9 {
-                if let (Some(a), Some(b)) = (pj.ecran(s.p), pj.ecran([s.p[0], 0.0, s.p[2]])) {
-                    tirets(cx, a, b, 1.0 * dp, 4.0 * dp, col.pale);
-                    disque(cx, b, 2.0 * dp, col.pale);
+        let etendue = (max[0] - min[0]).max(max[2] - min[2]).max(40.0);
+        if let Some(a) = axe {
+            // Vue d'axe : le calque du plan, puis la grille qui couvre la vue
+            if let Some(cq) = r.calque(a.plan).cloned() {
+                self.demander_photo(&cq.fichier);
+                if let Some(ph) = self.photo_de(&cq.fichier).filter(|_| !self.reseau_calque_masque) {
+                    cx.dl.photo(ph.num, cq.coins(ph.w as f64, ph.h as f64).map(|uv| pj.ecran_uv(&a, uv)), cq.opacite as f32);
+                }
+            }
+            let mut g = self.reseau_pas;
+            while g * a.k < 10.0 * dp as f64 {
+                g *= 10.0;
+            }
+            let (bg, hd) = (pj.plan_en(zone.x, zone.bottom()).unwrap_or_default(), pj.plan_en(zone.right(), zone.y).unwrap_or_default());
+            for k in 0..2 {
+                let (i0, i1) = ((bg[k] / g).floor() as i64, (hd[k] / g).ceil() as i64);
+                if i1 - i0 > 400 {
+                    continue;
+                }
+                for i in i0..=i1 {
+                    let v = i as f64 * g;
+                    let (epais, teinte) = if i == 0 { (1.5 * dp, col.pale) } else { (1.0 * dp, sol) };
+                    if k == 0 {
+                        let x = pj.ecran_uv(&a, [v, 0.0])[0];
+                        cx.dl.line([x, zone.y], [x, zone.bottom()], epais, teinte);
+                    } else {
+                        let y = pj.ecran_uv(&a, [0.0, v])[1];
+                        cx.dl.line([zone.x, y], [zone.right(), y], epais, teinte);
+                    }
+                }
+            }
+            // Les deux axes du plan, depuis l'origine
+            let l = (etendue * 0.5).max(5.0 * g);
+            for (k, teinte) in COULEURS_AXES.iter().enumerate() {
+                if k != a.plan.profondeur() {
+                    let mut b = [0.0; 3];
+                    b[k] = l;
+                    trait3(cx, [0.0; 3], b, 1.5 * dp, avec_alpha(*teinte, 0.7));
+                }
+            }
+            cx.text_at(zone.x + 6.0 * dp, zone.bottom() - 20.0 * dp, &format!("{} · {}", a.plan.nom(), a.plan.code().to_uppercase()), 11.5, col.pale);
+        } else {
+            // Le sol : la grille du pas choisi (dix fois plus large si elle serait
+            // trop serrée), autour du réseau
+            let mut g = self.reseau_pas;
+            while etendue / g > 40.0 {
+                g *= 10.0;
+            }
+            let marge = etendue * 0.25;
+            let (x0, x1) = (((min[0] - marge) / g).floor() as i64, ((max[0] + marge) / g).ceil() as i64);
+            let (z0, z1) = (((min[2] - marge) / g).floor() as i64, ((max[2] + marge) / g).ceil() as i64);
+            for i in x0..=x1 {
+                let x = i as f64 * g;
+                trait3(cx, [x, 0.0, z0 as f64 * g], [x, 0.0, z1 as f64 * g], 1.0 * dp, sol);
+            }
+            for k in z0..=z1 {
+                let z = k as f64 * g;
+                trait3(cx, [x0 as f64 * g, 0.0, z], [x1 as f64 * g, 0.0, z], 1.0 * dp, sol);
+            }
+            // Les axes à l'origine
+            let l = (etendue * 0.5).max(5.0 * g);
+            for (k, teinte) in COULEURS_AXES.iter().enumerate() {
+                let mut b = [0.0; 3];
+                b[k] = l;
+                trait3(cx, [0.0; 3], b, 1.5 * dp, avec_alpha(*teinte, 0.7));
+            }
+            // L'aplomb des sommets qui ne sont pas au sol
+            for s in &r.sommets {
+                if s.p[1].abs() > 1e-9 {
+                    if let (Some(a), Some(b)) = (pj.ecran(s.p), pj.ecran([s.p[0], 0.0, s.p[2]])) {
+                        tirets(cx, a, b, 1.0 * dp, 4.0 * dp, col.pale);
+                        disque(cx, b, 2.0 * dp, col.pale);
+                    }
                 }
             }
         }
@@ -692,6 +991,21 @@ impl App {
                         cx.dl.line(pointe, [pointe[0] - u[0] * a + sgn * u[1] * w, pointe[1] - u[1] * a - sgn * u[0] * w], 3.0 * dp, teinte);
                     }
                     disque(cx, pointe, 9.0 * dp, avec_alpha(teinte, 0.35));
+                }
+            }
+        }
+        // Les points A et B du calage, dans la vue de son plan
+        if let (Some(a), Some((plan, calage))) = (axe, &self.reseau_calage) {
+            if a.plan == *plan {
+                if calage.len() == 2 {
+                    cx.dl.line(pj.ecran_uv(&a, calage[0]), pj.ecran_uv(&a, calage[1]), 1.5 * dp, col.accent);
+                }
+                for (i, q) in calage.iter().enumerate() {
+                    let e = pj.ecran_uv(&a, *q);
+                    let rr = 9.0 * dp;
+                    cx.dl.line([e[0] - rr, e[1]], [e[0] + rr, e[1]], 2.0 * dp, col.accent);
+                    cx.dl.line([e[0], e[1] - rr], [e[0], e[1] + rr], 2.0 * dp, col.accent);
+                    cx.text_at(e[0] + 6.0 * dp, e[1] - 14.0 * dp, if i == 0 { "A" } else { "B" }, 13.0, col.accent);
                 }
             }
         }
@@ -756,10 +1070,39 @@ impl App {
                 }
             }
             _ => {
-                cx.note(&mut b, "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir.");
+                cx.note(&mut b, if axe.is_some() { "Toucher un sommet pour le choisir, le glisser dans le plan ou par ses flèches ; une arête pour la choisir." } else { "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir." });
                 if cx.liens(&mut b, lien(4), &["Nouveau sommet"]).is_some() {
                     geste = Some(GesteReseau::NouveauSommet);
                 }
+            }
+        }
+        // La vue de la cellule
+        let vues: [(&str, bool); 5] = [("3D", axe.is_none()), ("Iso", false), ("Côté", axe.is_some_and(|a| a.plan == Plan::XY)), ("Dessus", axe.is_some_and(|a| a.plan == Plan::XZ)), ("Face", axe.is_some_and(|a| a.plan == Plan::ZY))];
+        let t: Vec<String> = vues.iter().map(|(n, x)| if *x { format!("[{n}]") } else { n.to_string() }).collect();
+        cx.note(&mut b, "Vue :");
+        match cx.liens(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            Some(0) => geste = Some(GesteReseau::Vue(None)),
+            Some(1) => geste = Some(GesteReseau::Iso),
+            Some(k) => geste = Some(GesteReseau::Vue(Some(Plan::TOUS[k - 2]))),
+            None => {}
+        }
+        // Le calque du plan, dans une vue d'axe
+        if let Some(a) = axe {
+            let cq = r.calque(a.plan);
+            let lecture = cq.and_then(|c| self.lecture_calque(&c.fichier));
+            let calage = self.reseau_calage.as_ref().filter(|c| c.0 == a.plan).map(|c| c.1.clone());
+            let etat = calques::EtatCalque {
+                calque: cq,
+                lecture,
+                calage: calage.as_deref(),
+                horizontale: self.calage_horizontale,
+                origine: self.calage_origine,
+                deplacer: self.reseau_deplacer,
+                masque: self.reseau_calque_masque,
+                liste: self.reseau_calque_liste.as_deref(),
+            };
+            if let Some(g) = calques::corps_calque(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| lien(20 + k), champs(3), Champ::CalageReseau, &r.id, etat) {
+                geste = Some(GesteReseau::Calque(g));
             }
         }
         cx.note(&mut b, "Grille, en mm :");
@@ -885,6 +1228,25 @@ impl App {
             l.push(format!("  à relier : {}", a.nom));
         }
         l.push(format!("  grille {} mm", fr(self.reseau_pas)));
+        for (p, cq) in &r.calques {
+            let lu = match self.photo_de(&cq.fichier) {
+                Some(ph) => format!("lu {} × {} px", ph.w, ph.h),
+                None => self.lecture_calque(&cq.fichier).unwrap_or_default(),
+            };
+            l.push(format!("  calque {} {} : centre {} {}, largeur {}, angle {}°, opacité {}{} ({lu})", p.code(), cq.fichier, fr(cq.centre[0]), fr(cq.centre[1]), fr(cq.largeur), fr(cq.angle), fr(cq.opacite), if cq.miroir { ", miroir" } else { "" }));
+        }
+        if let Some((p, pts)) = &self.reseau_calage {
+            l.push(format!("  calage {} : {} point(s) posé(s)", p.code(), pts.len()));
+        }
+        // Les vues des cellules Réseau
+        let mut ids: Vec<CelluleId> = self.cellules.keys().copied().filter(|f| self.mode(*f) == MODE_RESEAU).collect();
+        ids.sort();
+        for f in ids {
+            l.push(match self.vue_axe(f) {
+                Some(a) => format!("  cellule {f} : vue {} centre {} {} échelle {} px/mm", a.plan.code(), fr((a.centre[0] * 100.0).round() / 100.0), fr((a.centre[1] * 100.0).round() / 100.0), fr((a.k * 1000.0).round() / 1000.0)),
+                None => format!("  cellule {f} : vue 3d"),
+            });
+        }
         l.join("\n")
     }
 
@@ -988,6 +1350,81 @@ impl App {
                 self.reseau_pas = x;
                 Ok(format!("grille de {} mm", fr(x)))
             }
+            "reseau-vue" => {
+                // reseau-vue <3d|iso|xy|xz|zy> [cu cv k] : la vue de la cellule active
+                let f = self.active;
+                if self.mode(f) != MODE_RESEAU {
+                    return Err("la cellule active n'est pas en mode Réseau".into());
+                }
+                let quoi = m.get(1).map(|x| x.as_str()).ok_or("reseau-vue <3d|iso|xy|xz|zy> [cu cv k]")?;
+                let g = match quoi {
+                    "3d" => GesteReseau::Vue(None),
+                    "iso" => GesteReseau::Iso,
+                    p => GesteReseau::Vue(Some(Plan::de_code(p).ok_or("reseau-vue <3d|iso|xy|xz|zy> [cu cv k]")?)),
+                };
+                self.geste_reseau(f, g)?;
+                if m.len() >= 5 {
+                    let (cu, cv, k) = (nombre(2)?, nombre(3)?, nombre(4)?);
+                    if k <= 0.0 {
+                        return Err("une échelle positive (px/mm)".into());
+                    }
+                    if let Some(a) = self.cellules.get_mut(&f).and_then(|c| c.vue_axe.as_mut()) {
+                        a.centre = [cu, cv];
+                        a.k = k.clamp(1e-3, 1e4);
+                    }
+                }
+                Ok(self.etat_reseau())
+            }
+            "reseau-calques" => self.lister_calques().map(|l| if l.is_empty() { "aucune photo dans Briques/calques".into() } else { l.join("\n") }),
+            "reseau-calque" | "reseau-calque-opacite" | "reseau-calque-place" | "reseau-calque-miroir" | "reseau-caler" | "reseau-calque-masquer" => {
+                // Dans la vue d'axe de la cellule active
+                use calques::GesteCalque as G;
+                let f = self.active;
+                let a = self.vue_axe(f).ok_or("la cellule active n'est pas dans une vue d'axe (reseau-vue xy|xz|zy)")?;
+                match m[0].as_str() {
+                    "reseau-calque" => {
+                        let g = if reste == "aucun" { G::Retirer } else { G::Choisir(reste.clone()) };
+                        if reste.is_empty() {
+                            return Err("reseau-calque <fichier|aucun>".into());
+                        }
+                        if reste != "aucun" && !self.lister_calques()?.contains(&reste) {
+                            return Err(format!("pas de photo {reste} dans Briques/calques"));
+                        }
+                        self.geste_calque_reseau(f, g)?;
+                    }
+                    "reseau-calque-opacite" => {
+                        let x = nombre(1)?;
+                        self.geste_calque_reseau(f, G::Opacite((x / 100.0).clamp(0.0, 1.0)))?;
+                    }
+                    "reseau-calque-miroir" => self.geste_calque_reseau(f, G::Miroir)?,
+                    "reseau-calque-masquer" => self.reseau_calque_masque = reste != "non",
+                    "reseau-calque-place" => {
+                        // reseau-calque-place cu cv largeur angle
+                        let (cu, cv, l, an) = (nombre(1)?, nombre(2)?, nombre(3)?, nombre(4)?);
+                        if l <= 0.0 {
+                            return Err("une largeur positive".into());
+                        }
+                        let plan = a.plan;
+                        self.modifier_reseau_copie(|r| {
+                            let mut c = r.calque(plan).cloned().ok_or("aucun calque dans ce plan")?;
+                            c.centre = [cu, cv];
+                            c.largeur = l;
+                            c.angle = crate::calque::angle_net(an);
+                            r.poser_calque(plan, Some(c));
+                            Ok(())
+                        })?;
+                    }
+                    _ => {
+                        // reseau-caler au av bu bv distance [h] [o] (coordonnées du plan, mm)
+                        let (au, av, bu, bv, d) = (nombre(1)?, nombre(2)?, nombre(3)?, nombre(4)?, nombre(5)?);
+                        self.calage_horizontale = m.iter().skip(6).any(|x| x == "h");
+                        self.calage_origine = m.iter().skip(6).any(|x| x == "o");
+                        self.reseau_calage = Some((a.plan, vec![[au, av], [bu, bv]]));
+                        self.appliquer_calage_reseau(d)?;
+                    }
+                }
+                Ok(self.etat_reseau())
+            }
             "reseau-ecran" => {
                 // Les sommets et les flèches à l'écran, dans la cellule active
                 let f = self.active;
@@ -997,7 +1434,7 @@ impl App {
                 let zone = self.surface.placees().iter().find(|p| p.id == f).map(|p| zones_reseau(p.contenu).0).ok_or("cellule non placée")?;
                 let cam = self.cellules.get(&f).map(|c| c.cam).ok_or("cellule inconnue")?;
                 let r = &self.reseau_copie.as_ref().ok_or("aucun réseau choisi")?.reseau;
-                let pj = Projo::new(&cam, zone);
+                let pj = Projo::new(&cam, zone, self.vue_axe(f));
                 let mut l = vec![format!("vue {} {} {} {}", zone.x.round(), zone.y.round(), zone.w.round(), zone.h.round())];
                 for s in &r.sommets {
                     l.push(pj.ecran(s.p).map_or(format!("{} derrière l'œil", s.nom), |e| format!("{} {} {}", s.nom, e[0].round(), e[1].round())));

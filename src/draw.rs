@@ -59,6 +59,8 @@ pub struct Cmd {
     pub first: usize,
     pub count: usize,
     pub clip: Option<Rect>,
+    /// La photo que ses quadrilatères de photo montrent (son numéro ; 0 : aucune).
+    pub photo: u64,
 }
 
 #[derive(Default)]
@@ -80,10 +82,20 @@ impl DrawList {
     }
 
     fn push(&mut self, q: [Vertex; 4]) {
+        self.push_photo(q, 0);
+    }
+
+    /// Une tranche ne montre qu'une photo : une autre en ouvre une nouvelle.
+    fn push_photo(&mut self, q: [Vertex; 4], photo: u64) {
         let clip = self.clip;
         match self.cmds.last_mut() {
-            Some(c) if c.clip == clip => c.count += 6,
-            _ => self.cmds.push(Cmd { first: self.vertices.len(), count: 6, clip }),
+            Some(c) if c.clip == clip && (photo == 0 || c.photo == 0 || c.photo == photo) => {
+                c.count += 6;
+                if photo != 0 {
+                    c.photo = photo;
+                }
+            }
+            _ => self.cmds.push(Cmd { first: self.vertices.len(), count: 6, clip, photo }),
         }
         self.vertices.extend_from_slice(&[q[0], q[1], q[2], q[2], q[1], q[3]]);
     }
@@ -159,14 +171,14 @@ impl DrawList {
         self.push([v(b[0] - e, b[1] - e), v(b[2] + e, b[1] - e), v(b[0] - e, b[3] + e), v(b[2] + e, b[3] + e)]);
     }
 
-    /// La photo chargée par le rendu (`Renderer::charger_photo`), posée sur le
-    /// quadrilatère `coins` (haut gauche, haut droit, bas gauche, bas droit), à
-    /// l'opacité `alpha`.
-    pub fn photo(&mut self, coins: [[f32; 2]; 4], alpha: f32) {
+    /// La photo numéro `num` chargée par le rendu (`Renderer::charger_photos`),
+    /// posée sur le quadrilatère `coins` (haut gauche, haut droit, bas gauche, bas
+    /// droit), à l'opacité `alpha`.
+    pub fn photo(&mut self, num: u64, coins: [[f32; 2]; 4], alpha: f32) {
         let color = [255, 255, 255, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
         let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let v = |i: usize| Vertex { pos: coins[i], local: [0.0, 0.0], shape: [0.0, 0.0, -3.0, 0.0], uv: uv[i], color };
-        self.push([v(0), v(1), v(2), v(3)]);
+        self.push_photo([v(0), v(1), v(2), v(3)], num);
     }
 
     pub fn glyph(&mut self, r: Rect, uv0: [f32; 2], uv1: [f32; 2], color: Color) {

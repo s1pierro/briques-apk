@@ -21,6 +21,7 @@
 //! profil fermé revient à son départ (par un segment droit si son dernier point
 //! n'y est pas).
 
+pub use crate::calque::{angle_net, Calque, Recalage};
 use crate::stock::{self, Document, Section};
 
 pub const EXT: &str = "profil";
@@ -69,105 +70,6 @@ impl PartialEq for Profil {
     }
 }
 
-/// Une photo de `Briques/calques` posée sous un profil : son centre (mm), sa
-/// largeur (mm ; la hauteur suit les proportions de l'image), son angle (degrés,
-/// sens direct) et son opacité (0 à 1).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Calque {
-    pub fichier: String,
-    pub centre: P,
-    pub largeur: f64,
-    pub angle: f64,
-    pub opacite: f64,
-}
-
-impl Calque {
-    /// Les coins d'une image de `w` × `h` pixels posée selon le calque : haut
-    /// gauche, haut droit, bas gauche, bas droit (en mm, y vers le haut).
-    pub fn coins(&self, w: f64, h: f64) -> [P; 4] {
-        let (l, ht) = (self.largeur / 2.0, self.largeur * h / w.max(1.0) / 2.0);
-        let (s, c) = self.angle.to_radians().sin_cos();
-        let r = |x: f64, y: f64| [self.centre[0] + x * c - y * s, self.centre[1] + x * s + y * c];
-        [r(-l, ht), r(l, ht), r(-l, -ht), r(l, -ht)]
-    }
-
-    /// Le calque recalé par `r` (voir `Recalage`).
-    pub fn caler(&self, r: &Recalage) -> Calque {
-        let mut n = self.clone();
-        n.largeur *= r.facteur;
-        n.centre = r.appliquer(self.centre);
-        n.angle = angle_net(n.angle + r.angle.to_degrees());
-        n
-    }
-
-    /// La ligne `calque = x y largeur angle opacité fichier`.
-    pub fn ligne(&self) -> String {
-        format!("{} {} {} {} {} {}", nb(self.centre[0]), nb(self.centre[1]), nb(self.largeur), nb(self.angle), nb(self.opacite), self.fichier)
-    }
-
-    pub fn de_ligne(v: &str) -> Result<Calque, String> {
-        let mut it = v.trim().splitn(6, ' ');
-        let mut n = [0.0; 5];
-        for x in &mut n {
-            *x = it.next().and_then(|t| t.parse::<f64>().ok()).filter(|x| x.is_finite()).ok_or("calque : x y largeur angle opacité fichier")?;
-        }
-        let fichier = it.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or("calque sans fichier")?;
-        if n[2] <= 0.0 {
-            return Err("calque : largeur positive attendue".into());
-        }
-        Ok(Calque { fichier, centre: [n[0], n[1]], largeur: n[2], angle: n[3], opacite: n[4].clamp(0.0, 1.0) })
-    }
-}
-
-/// Le calage d'un calque : les points `a` et `b` (en mm, tels qu'on les voit
-/// sur la photo) distants de `d` mm en réalité. `a` reste en place, tout
-/// s'agrandit autour de lui du `facteur` ; avec `horizontale`, tout tourne
-/// autour de `a` de l'`angle` (radians, le plus petit) qui met `ab` à
-/// l'horizontale ; avec `origine`, `a` vient ensuite sur l'origine.
-#[derive(Clone, Copy, Debug)]
-pub struct Recalage {
-    pub a: P,
-    pub facteur: f64,
-    pub angle: f64,
-    pub origine: bool,
-}
-
-impl Recalage {
-    pub fn new(a: P, b: P, d: f64, horizontale: bool, origine: bool) -> Result<Recalage, String> {
-        let ab = (b[0] - a[0]).hypot(b[1] - a[1]);
-        if ab < 1e-9 {
-            return Err("les points A et B sont confondus".into());
-        }
-        if !(d > 0.0 && d.is_finite()) {
-            return Err("une distance positive, en mm".into());
-        }
-        let mut t = 0.0;
-        if horizontale {
-            t = -(b[1] - a[1]).atan2(b[0] - a[0]);
-            if t > std::f64::consts::FRAC_PI_2 {
-                t -= std::f64::consts::PI;
-            } else if t < -std::f64::consts::FRAC_PI_2 {
-                t += std::f64::consts::PI;
-            }
-        }
-        Ok(Recalage { a, facteur: d / ab, angle: t, origine })
-    }
-
-    /// Où va le point `q` du plan.
-    pub fn appliquer(&self, q: P) -> P {
-        let (s, c) = self.angle.sin_cos();
-        let v = [(q[0] - self.a[0]) * self.facteur, (q[1] - self.a[1]) * self.facteur];
-        let r = [v[0] * c - v[1] * s, v[0] * s + v[1] * c];
-        if self.origine { r } else { [self.a[0] + r[0], self.a[1] + r[1]] }
-    }
-}
-
-/// Un angle ramené dans ]-180, 180].
-pub fn angle_net(a: f64) -> f64 {
-    let a = a.rem_euclid(360.0);
-    if a > 180.0 { a - 360.0 } else { a }
-}
-
 /// Un nombre au plus court, sans « -0 ».
 fn nb(x: f64) -> String {
     let x = if x == 0.0 { 0.0 } else { x };
@@ -179,6 +81,25 @@ fn nombres(v: &str) -> Result<Vec<f64>, String> {
 }
 
 impl Profil {
+    /// Décale tout le contour de `v` (mm).
+    pub fn decaler(&mut self, v: P) {
+        let d = |q: &mut P| {
+            q[0] = net(q[0] + v[0]);
+            q[1] = net(q[1] + v[1]);
+        };
+        d(&mut self.depart);
+        for g in &mut self.segments {
+            match g {
+                Segment::Ligne(p) => d(p),
+                Segment::Courbe(c1, c2, p) => {
+                    d(c1);
+                    d(c2);
+                    d(p);
+                }
+            }
+        }
+    }
+
     /// Le point `k` du contour : 0 le départ, `i + 1` la fin du segment `i`.
     pub fn point(&self, k: usize) -> Option<P> {
         if k == 0 {
@@ -609,6 +530,27 @@ pub fn ellipse(id: &str, nom: &str, rx: f64, ry: f64) -> Profil {
         ],
         calque: None,
     }
+}
+
+/// Un polygone régulier centré de `n` côtés inscrit dans le cercle de diamètre
+/// `d`, le côté du bas horizontal.
+pub fn polygone(id: &str, nom: &str, n: usize, d: f64) -> Profil {
+    let n = n.max(3);
+    let r = d / 2.0;
+    let pi = std::f64::consts::PI;
+    let sommet = |k: usize| {
+        let t = -pi / 2.0 - pi / n as f64 + 2.0 * pi * k as f64 / n as f64;
+        [net(r * t.cos()), net(r * t.sin())]
+    };
+    let depart = sommet(0);
+    let mut segments: Vec<Segment> = (1..n).map(|k| Segment::Ligne(sommet(k))).collect();
+    segments.push(Segment::Ligne(depart));
+    Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments, calque: None }
+}
+
+/// Un nombre sans reste de calcul (au milliardième de mm) ni « -0 ».
+fn net(x: f64) -> f64 {
+    (x * 1e9).round() / 1e9 + 0.0
 }
 
 /// Les profils de départ, écrits quand le dossier n'existe pas encore.

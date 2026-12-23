@@ -303,9 +303,7 @@ fn render_loop() -> Result<(), String> {
                 espace = None;
             }
         }
-        if let Some(p) = app.photo() {
-            render.charger_photo(p.num, p.w, p.h, &p.rgba);
-        }
+        render.charger_photos(&app.photos().iter().map(|p| (p.num, p.w, p.h, p.rgba.as_slice())).collect::<Vec<_>>());
         render.draw(w, h, &scene, &dl, &mut text);
         crate::pilote::apres_dessin(w as usize, h as usize, || render.lire_pixels(w as usize, h as usize));
         egl.swap();

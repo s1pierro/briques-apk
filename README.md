@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.70.1/briques-1.70.1.apk)
+**Télécharger :** [briques-1.90.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.90.1/briques-1.90.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -217,12 +217,15 @@ profil à un autre le long de Y, tronçons droits aux deux bouts, sommets gardé
 et sans torsion). La brique garde la copie des profils qu'elle utilise, et la Recette
 propose « Mettre à jour le profil » quand la bibliothèque en a changé. À côté
 d'une cellule Profil, l'Aperçu suit le profil pendant qu'on le retouche.
-Dans l'éditeur, un doigt déplace la vue et deux la zooment. Une photo du
+Dans l'éditeur, un doigt déplace la vue et deux la zooment. La rubrique
+Forme remplace le contour par une forme cotée : cercle (diamètre), ellipse,
+rectangle (avec rayon d'angle), oblong, polygone régulier (côtés, diamètre),
+centrée sur l'origine, sur le centre de la vue ou sur un point donné. Une photo du
 dossier `Briques/calques` se pose en calque sous le profil : on la cale en
 touchant deux points dont on donne la distance réelle (avec, au choix, ces deux
 points remis à l'horizontale et le premier sur l'origine), puis on règle son
-opacité, on la déplace, on la tourne ; son réglage reste dans le fichier du
-profil.
+opacité, on la déplace, on la tourne, on la retourne (Miroir) ; son réglage
+reste dans le fichier du profil.
 
 **Réseaux.** Un réseau est un ensemble de sommets 3D reliés par des arêtes, en
 millimètres, chaque sommet avec un rayon de cintrage ; il servira de chemin aux
@@ -232,6 +235,12 @@ et sommets (les bouts libres en carré) ; on glisse un sommet à plat, ou le lon
 d'un axe par les flèches X, Y, Z du sommet choisi, aimanté sur la grille ;
 Prolonger ajoute un sommet un pas plus loin dans le prolongement, Relier à…,
 Couper l'arête, Supprimer ; champs pour le nom, la place et le cintrage.
+Chaque cellule Réseau choisit sa vue : 3D, Iso (la caméra en isométrie), ou
+une vue d'axe orthogonale, Côté (XY), Dessus (XZ) ou Face (ZY), où un doigt
+déplace la vue, deux la zooment, et où un sommet glisse dans le plan ; en
+partageant la cellule on compose plusieurs vues d'un même réseau. Chaque plan
+reçoit sa photo en calque, calée et réglée comme celle des profils, gardée
+dans le fichier du réseau.
 Une procédure reçoit un réseau par un paramètre `reseau` ; la procédure de
 départ « Tubulure » y balaie un profil (`tubulure`, `balayer`) : coudes cintrés
 ou en onglet, passage et piquages aux nœuds, rotule là où aucune paire

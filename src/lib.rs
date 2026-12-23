@@ -37,6 +37,7 @@ pub mod procedure;
 pub mod profil;
 pub mod reseau;
 pub mod tubulure;
+pub mod calque;
 pub mod modele;
 pub mod reglages;
 pub mod renderer;

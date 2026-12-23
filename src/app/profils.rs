@@ -65,8 +65,6 @@ fn toile_profil(c: Rect, dp: f32) -> Rect {
     Rect::new(c.x, c.y, c.w, haut)
 }
 
-/// Les opacités proposées pour le calque.
-const OPACITES: [f64; 4] = [0.25, 0.5, 0.75, 1.0];
 
 /// Les pas de grille proposés, en mm.
 const PAS: [f64; 6] = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
@@ -81,20 +79,108 @@ enum GesteProfil {
     Recadrer,
     Enregistrer,
     Abandonner,
-    /// Ouvrir ou fermer la liste des photos.
-    ListeCalques(bool),
-    ChoisirCalque(String),
-    RetirerCalque,
-    Opacite(f64),
-    Masquer(bool),
-    /// Un quart de tour dans le sens direct, autour du centre de la photo.
-    Tourner,
-    CadrerCalque,
-    /// Commencer (vrai) ou annuler le calage.
-    Caler(bool),
-    Horizontale(bool),
-    Origine(bool),
-    Deplacer(bool),
+    Calque(calques::GesteCalque),
+    /// Ouvrir (ou fermer) la rubrique d'une forme.
+    Forme(Option<Forme>),
+    /// Le centre de la forme : celui de la vue, ou l'origine.
+    CentreForme(bool),
+    /// Remplacer le contour par la forme.
+    Remplacer,
+}
+
+/// Les formes cotées qui remplacent le contour d'un profil (1.90).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Forme {
+    Cercle,
+    Ellipse,
+    Rectangle,
+    Oblong,
+    Polygone,
+}
+
+impl Forme {
+    const TOUTES: [Forme; 5] = [Forme::Cercle, Forme::Ellipse, Forme::Rectangle, Forme::Oblong, Forme::Polygone];
+
+    fn nom(self) -> &'static str {
+        match self {
+            Forme::Cercle => "Cercle",
+            Forme::Ellipse => "Ellipse",
+            Forme::Rectangle => "Rectangle",
+            Forme::Oblong => "Oblong",
+            Forme::Polygone => "Polygone",
+        }
+    }
+
+    fn de_nom(t: &str) -> Option<Forme> {
+        Forme::TOUTES.into_iter().find(|f| f.nom().eq_ignore_ascii_case(t))
+    }
+
+    /// Le libellé de ses cotes, et leur nombre.
+    fn cotes(self) -> (&'static str, usize) {
+        match self {
+            Forme::Cercle => ("Ø", 1),
+            Forme::Ellipse | Forme::Oblong => ("l × h", 2),
+            Forme::Rectangle => ("l × h × r", 3),
+            Forme::Polygone => ("côtés · Ø", 2),
+        }
+    }
+}
+
+/// Une forme en cours de réglage : ses cotes (mm ; le nombre de côtés d'un
+/// polygone) et son centre.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct FormeProfil {
+    forme: Forme,
+    v: [f64; 3],
+    centre: P,
+}
+
+impl FormeProfil {
+    /// Une forme aux cotes de la boîte du profil `p`.
+    fn pour(forme: Forme, p: &Profil) -> FormeProfil {
+        let (min, max) = p.boite();
+        let arrondi = |x: f64| if x.is_finite() && x > 1e-6 { (x * 100.0).round() / 100.0 } else { 20.0 };
+        let (w, h) = (arrondi(max[0] - min[0]), arrondi(max[1] - min[1]));
+        let v = match forme {
+            Forme::Cercle => [w.max(h), 0.0, 0.0],
+            Forme::Ellipse | Forme::Oblong => [w, h, 0.0],
+            Forme::Rectangle => [w, h, 0.0],
+            Forme::Polygone => [6.0, w.max(h), 0.0],
+        };
+        FormeProfil { forme, v, centre: [0.0; 2] }
+    }
+
+    /// Le contour de la forme (id et nom vides).
+    fn contour(&self) -> Result<Profil, String> {
+        let [a, b, c] = self.v;
+        let positif = |x: f64, quoi: &str| if x > 0.0 && x.is_finite() { Ok(x) } else { Err(format!("{quoi} : un nombre positif")) };
+        let mut p = match self.forme {
+            Forme::Cercle => {
+                let d = positif(a, "diamètre")?;
+                crate::profil::ellipse("", "", d / 2.0, d / 2.0)
+            }
+            Forme::Ellipse => crate::profil::ellipse("", "", positif(a, "largeur")? / 2.0, positif(b, "hauteur")? / 2.0),
+            Forme::Rectangle => {
+                let (l, h) = (positif(a, "largeur")?, positif(b, "hauteur")?);
+                if !(c >= 0.0) {
+                    return Err("rayon : positif ou nul".into());
+                }
+                crate::profil::rectangle("", "", l, h, c.min(l / 2.0).min(h / 2.0))
+            }
+            Forme::Oblong => {
+                let (l, h) = (positif(a, "largeur")?, positif(b, "hauteur")?);
+                crate::profil::rectangle("", "", l, h, l.min(h) / 2.0)
+            }
+            Forme::Polygone => {
+                if a.fract() != 0.0 || !(3.0..=64.0).contains(&a) {
+                    return Err("côtés : un entier de 3 à 64".into());
+                }
+                crate::profil::polygone("", "", a as usize, positif(b, "diamètre")?)
+            }
+        };
+        p.decaler(self.centre);
+        Ok(p)
+    }
 }
 
 /// `x` sur la grille de pas `pas`, sans reste de calcul ni « -0 ».
@@ -326,6 +412,7 @@ impl App {
             None => None,
         };
         self.profil_choix = None;
+        self.profil_forme = None;
         self.jeter_profil = false;
         Ok(())
     }
@@ -468,6 +555,18 @@ impl App {
                 let d = lire_nombre(t)?;
                 self.appliquer_calage(d)
             }
+            Champ::FormeProfil(k) => {
+                let x = lire_nombre(t)?;
+                let mut fp = self.profil_forme.ok_or("aucune forme")?;
+                match k {
+                    0..=2 => fp.v[*k] = x,
+                    _ => fp.centre[(k - 3).min(1)] = x,
+                }
+                // Une cote qui ne donne pas de forme est refusée à la saisie
+                fp.contour()?;
+                self.profil_forme = Some(fp);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -503,14 +602,50 @@ impl App {
             }
             GesteProfil::Enregistrer => return self.enregistrer_profil().map(Some),
             GesteProfil::Abandonner => self.abandonner_profil()?,
-            GesteProfil::ListeCalques(x) => {
-                self.calque_liste = if x { Some(self.lister_calques()?) } else { None };
+            GesteProfil::Calque(c) => self.geste_calque_profil(f, c)?,
+            GesteProfil::Forme(x) => {
+                let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
+                self.profil_forme = x.map(|forme| match self.profil_forme {
+                    // Le centre reste d'une forme à l'autre
+                    Some(fp) => FormeProfil { forme, centre: fp.centre, ..FormeProfil::pour(forme, &p) },
+                    None => FormeProfil::pour(forme, &p),
+                });
             }
-            GesteProfil::ChoisirCalque(nom) => {
+            GesteProfil::CentreForme(vue) => {
+                let c = if vue { self.profil_vues.get(&f).map_or([0.0; 2], |v| v.centre) } else { [0.0; 2] };
+                if let Some(fp) = self.profil_forme.as_mut() {
+                    fp.centre = c.map(|x| (x * 100.0).round() / 100.0 + 0.0);
+                }
+            }
+            GesteProfil::Remplacer => self.remplacer_contour()?,
+        }
+        Ok(None)
+    }
+
+    /// Remplace le contour du profil choisi par la forme en réglage ; le nom,
+    /// l'id et le calque restent.
+    fn remplacer_contour(&mut self) -> Result<(), String> {
+        let n = self.profil_forme.ok_or("aucune forme")?.contour()?;
+        self.modifier_copie(|p| {
+            p.depart = n.depart;
+            p.segments = n.segments;
+            p.ferme = true;
+            Ok(())
+        })?;
+        self.profil_choix = None;
+        Ok(())
+    }
+
+    /// Un geste de la rubrique Calque de l'éditeur de profil.
+    fn geste_calque_profil(&mut self, f: CelluleId, g: calques::GesteCalque) -> Result<(), String> {
+        use calques::GesteCalque as G;
+        match g {
+            G::Liste(x) => self.calque_liste = if x { Some(self.lister_calques()?) } else { None },
+            G::Choisir(nom) => {
                 self.poser_calque(f, &nom)?;
                 self.calque_liste = None;
             }
-            GesteProfil::RetirerCalque => {
+            G::Retirer => {
                 self.modifier_copie(|p| {
                     p.calque = None;
                     Ok(())
@@ -518,18 +653,19 @@ impl App {
                 self.profil_calage = None;
                 self.profil_deplacer = false;
             }
-            GesteProfil::Opacite(x) => self.modifier_calque(|c| c.opacite = x)?,
-            GesteProfil::Masquer(x) => self.calque_masque = x,
-            GesteProfil::Tourner => self.modifier_calque(|c| c.angle = crate::profil::angle_net(c.angle + 90.0))?,
-            GesteProfil::CadrerCalque => self.cadrer_calque(f)?,
-            GesteProfil::Caler(x) => {
+            G::Opacite(x) => self.modifier_calque(|c| c.opacite = x)?,
+            G::Masquer(x) => self.calque_masque = x,
+            G::Tourner => self.modifier_calque(|c| c.angle = crate::profil::angle_net(c.angle + 90.0))?,
+            G::Miroir => self.modifier_calque(|c| c.retourner())?,
+            G::Cadrer => self.cadrer_calque(f)?,
+            G::Caler(x) => {
                 self.profil_calage = x.then(Vec::new);
                 self.profil_deplacer = false;
                 self.calque_masque = false;
             }
-            GesteProfil::Horizontale(x) => self.calage_horizontale = x,
-            GesteProfil::Origine(x) => self.calage_origine = x,
-            GesteProfil::Deplacer(x) => {
+            G::Horizontale(x) => self.calage_horizontale = x,
+            G::Origine(x) => self.calage_origine = x,
+            G::Deplacer(x) => {
                 self.profil_deplacer = x;
                 if x {
                     self.profil_calage = None;
@@ -537,27 +673,19 @@ impl App {
                 }
             }
         }
-        Ok(None)
-    }
-
-    /// Les photos du dossier des calques.
-    fn lister_calques(&self) -> Result<Vec<String>, String> {
-        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
-        Stock::new(dossier).calques()
+        Ok(())
     }
 
     /// Pose la photo `nom` en calque sous le profil choisi : centrée sur la vue
     /// de la cellule `f`, de la largeur qu'on y voit (un ancien calque garde sa
     /// place et sa taille).
     fn poser_calque(&mut self, f: CelluleId, nom: &str) -> Result<(), String> {
-        if self.calque_echec.as_ref().is_some_and(|e| e.0 == nom) {
-            self.calque_echec = None;
-        }
+        self.oublier_echec(nom);
         let (centre, largeur) = self.profil_vues.get(&f).map_or(([0.0; 2], 100.0), |v| (v.centre, (v.toile.w as f64 / v.k * 0.9).max(1e-3)));
         self.modifier_copie(|p| {
             p.calque = Some(match p.calque.take() {
                 Some(c) => crate::profil::Calque { fichier: nom.to_string(), ..c },
-                None => crate::profil::Calque { fichier: nom.to_string(), centre, largeur, angle: 0.0, opacite: 0.5 },
+                None => crate::profil::Calque { fichier: nom.to_string(), centre, largeur, angle: 0.0, opacite: 0.5, miroir: false },
             });
             Ok(())
         })?;
@@ -577,55 +705,13 @@ impl App {
     /// Cadre la photo du calque dans la toile de la cellule `f`.
     fn cadrer_calque(&mut self, f: CelluleId) -> Result<(), String> {
         let c = self.profil_copie.as_ref().and_then(|c| c.profil.calque.clone()).ok_or("aucun calque")?;
-        let ph = self.calque_photo.clone().filter(|ph| ph.fichier == c.fichier).ok_or("photo pas encore lue")?;
-        let coins = c.coins(ph.w as f64, ph.h as f64);
-        let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for q in coins {
-            for i in 0..2 {
-                min[i] = min[i].min(q[i]);
-                max[i] = max[i].max(q[i]);
-            }
-        }
+        let ph = self.photo_de(&c.fichier).ok_or("photo pas encore lue")?;
+        let (min, max) = calques::boite_plan(&c.coins(ph.w as f64, ph.h as f64)).ok_or("photo vide")?;
         let v = self.profil_vues.get_mut(&f).ok_or("pas de vue")?;
         let t = v.toile;
         v.centre = milieu(min, max);
         v.k = ((t.w as f64 / (max[0] - min[0]).max(1e-6)).min(t.h as f64 / (max[1] - min[1]).max(1e-6)) * 0.95).clamp(1e-3, 1e4);
         Ok(())
-    }
-
-    /// Demande la lecture de la photo `nom` si elle n'est ni lue, ni en échec,
-    /// ni déjà demandée : la boucle de rendu la lit avant l'image suivante.
-    fn demander_photo(&mut self, nom: &str) {
-        if self.calque_photo.as_ref().is_some_and(|p| p.fichier == nom) || self.calque_echec.as_ref().is_some_and(|e| e.0 == nom) || self.calque_demande.as_ref().is_some_and(|d| d.0 == nom) {
-            return;
-        }
-        let Some(d) = self.dossier.clone() else { return };
-        self.calque_demande = Some((nom.to_string(), Stock::new(d).dossier_calques().join(nom)));
-        self.image_de_plus = true;
-    }
-
-    /// Le chemin de la photo à lire, s'il y en a une de demandée.
-    pub fn calque_a_lire(&self) -> Option<PathBuf> {
-        self.calque_demande.as_ref().map(|d| d.1.clone())
-    }
-
-    /// La photo demandée, lue (largeur, hauteur, RGBA) ou non.
-    pub fn calque_lu(&mut self, r: Option<(usize, usize, Vec<u8>)>) {
-        let Some((fichier, _)) = self.calque_demande.take() else { return };
-        match r {
-            Some((w, h, rgba)) => {
-                let num = self.calque_photo.as_ref().map_or(0, |p| p.num) + 1;
-                self.calque_photo = Some(Arc::new(Photo { fichier, w, h, rgba, num }));
-                self.calque_echec = None;
-            }
-            None => self.calque_echec = Some((fichier, "photo absente ou illisible".into())),
-        }
-        self.image_de_plus = true;
-    }
-
-    /// La photo lue, pour la texture du rendu.
-    pub fn photo(&self) -> Option<&Photo> {
-        self.calque_photo.as_deref()
     }
 
     /// Cale le calque : A et B posés, `d` leur distance réelle en mm. La vue des
@@ -765,8 +851,8 @@ impl App {
         // Le calque, sous la grille et le profil
         if let Some(cq) = p.calque.clone() {
             self.demander_photo(&cq.fichier);
-            if let Some(ph) = self.calque_photo.as_ref().filter(|ph| ph.fichier == cq.fichier && !self.calque_masque) {
-                cx.dl.photo(cq.coins(ph.w as f64, ph.h as f64).map(ecran), cq.opacite as f32);
+            if let Some(ph) = self.photo_de(&cq.fichier).filter(|_| !self.calque_masque) {
+                cx.dl.photo(ph.num, cq.coins(ph.w as f64, ph.h as f64).map(ecran), cq.opacite as f32);
             }
         }
         // La grille : le pas choisi, ou dix fois plus quand il serait trop serré
@@ -958,83 +1044,44 @@ impl App {
         if cx.liens(&mut b, lien(5), &["Recadrer"]).is_some() {
             geste = Some(GesteProfil::Recadrer);
         }
-        // Le calque
-        match p.calque.clone() {
-            None => {
-                if self.calque_liste.is_none() && cx.liens(&mut b, lien(10), &["Calque…"]).is_some() {
-                    geste = Some(GesteProfil::ListeCalques(true));
-                }
+        // Les formes cotées
+        let forme = self.profil_forme;
+        cx.note(&mut b, "Forme :");
+        let t: Vec<String> = Forme::TOUTES.iter().map(|x| if forme.is_some_and(|fp| fp.forme == *x) { format!("[{}]", x.nom()) } else { x.nom().to_string() }).collect();
+        if let Some(k) = cx.liens(&mut b, lien(30), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            let x = Forme::TOUTES[k];
+            geste = Some(GesteProfil::Forme((forme.map(|fp| fp.forme) != Some(x)).then_some(x)));
+        }
+        if let Some(fp) = forme {
+            let (libelle, n) = fp.forme.cotes();
+            let valeurs = (0..n).map(|k| (Champ::FormeProfil(k), fr(fp.v[k]))).collect();
+            rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(4), libelle, valeurs, 0, &p.id);
+            rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(5), "centre x y", vec![(Champ::FormeProfil(3), fr(fp.centre[0])), (Champ::FormeProfil(4), fr(fp.centre[1]))], 0, &p.id);
+            match cx.liens(&mut b, lien(31), &["Centre de la vue", "Origine"]) {
+                Some(0) => geste = Some(GesteProfil::CentreForme(true)),
+                Some(_) => geste = Some(GesteProfil::CentreForme(false)),
+                None => {}
             }
-            Some(cq) => {
-                cx.note(&mut b, &format!("Calque : {} · {} mm de large", cq.fichier, fr((cq.largeur * 10.0).round() / 10.0)));
-                if let Some(e) = self.calque_echec.as_ref().filter(|e| e.0 == cq.fichier) {
-                    cx.note(&mut b, &format!("{} : {}.", e.0, e.1));
-                } else if self.calque_demande.is_some() {
-                    cx.note(&mut b, "Lecture de la photo…");
-                }
-                match self.profil_calage.as_ref().map(|l| l.len()) {
-                    Some(n) if n < 2 => {
-                        cx.note(&mut b, if n == 0 { "Calage : toucher le point A sur la photo." } else { "Calage : toucher le point B." });
-                        if cx.liens(&mut b, lien(11), &["Annuler le calage"]).is_some() {
-                            geste = Some(GesteProfil::Caler(false));
-                        }
-                    }
-                    Some(_) => {
-                        let l = self.profil_calage.clone().unwrap_or_default();
-                        let vu = (l[1][0] - l[0][0]).hypot(l[1][1] - l[0][1]);
-                        cx.note(&mut b, "A et B se glissent au doigt. Leur distance réelle :");
-                        rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(3), "en mm", vec![(Champ::Calage, fr((vu * 100.0).round() / 100.0))], 0, &p.id);
-                        let t = [if self.calage_horizontale { "[A–B horizontal]" } else { "A–B horizontal" }, if self.calage_origine { "[A sur l'origine]" } else { "A sur l'origine" }];
-                        match cx.liens(&mut b, lien(12), &t) {
-                            Some(0) => geste = Some(GesteProfil::Horizontale(!self.calage_horizontale)),
-                            Some(_) => geste = Some(GesteProfil::Origine(!self.calage_origine)),
-                            None => {}
-                        }
-                        if cx.liens(&mut b, lien(13), &["Annuler le calage"]).is_some() {
-                            geste = Some(GesteProfil::Caler(false));
-                        }
-                    }
-                    None => {
-                        let t: Vec<String> = OPACITES.iter().map(|x| {
-                            let s = format!("{} %", (x * 100.0).round());
-                            if (x - cq.opacite).abs() < 1e-9 { format!("[{s}]") } else { s }
-                        }).collect();
-                        if let Some(k) = cx.liens(&mut b, lien(14), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-                            geste = Some(GesteProfil::Opacite(OPACITES[k]));
-                        }
-                        let deplacer = if self.profil_deplacer { "[Déplacer]" } else { "Déplacer" };
-                        match cx.liens(&mut b, lien(15), &["Caler", deplacer, "Tourner d'un quart"]) {
-                            Some(0) => geste = Some(GesteProfil::Caler(true)),
-                            Some(1) => geste = Some(GesteProfil::Deplacer(!self.profil_deplacer)),
-                            Some(_) => geste = Some(GesteProfil::Tourner),
-                            None => {}
-                        }
-                        match cx.liens(&mut b, lien(16), &[if self.calque_masque { "Montrer" } else { "Masquer" }, "Cadrer", "Changer…", "Retirer"]) {
-                            Some(0) => geste = Some(GesteProfil::Masquer(!self.calque_masque)),
-                            Some(1) => geste = Some(GesteProfil::CadrerCalque),
-                            Some(2) => geste = Some(GesteProfil::ListeCalques(self.calque_liste.is_none())),
-                            Some(_) => geste = Some(GesteProfil::RetirerCalque),
-                            None => {}
-                        }
-                        if self.profil_deplacer {
-                            cx.note(&mut b, "Un doigt glisse la photo ; deux doigts gardent la vue.");
-                        }
-                    }
-                }
+            match cx.liens(&mut b, lien(32), &["Remplacer le contour", "Fermer"]) {
+                Some(0) => geste = Some(GesteProfil::Remplacer),
+                Some(_) => geste = Some(GesteProfil::Forme(None)),
+                None => {}
             }
         }
-        if let Some(l) = self.calque_liste.clone() {
-            if l.is_empty() {
-                cx.note(&mut b, "Aucune photo : déposer des images (jpg, png, webp) dans Briques/calques.");
-            } else {
-                cx.note(&mut b, "Photos de Briques/calques :");
-                if let Some(k) = cx.liens(&mut b, lien(17), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-                    geste = Some(GesteProfil::ChoisirCalque(l[k].clone()));
-                }
-            }
-            if cx.liens(&mut b, lien(18), &["Fermer la liste"]).is_some() {
-                geste = Some(GesteProfil::ListeCalques(false));
-            }
+        // Le calque
+        let lecture = p.calque.as_ref().and_then(|c| self.lecture_calque(&c.fichier));
+        let etat = calques::EtatCalque {
+            calque: p.calque.as_ref(),
+            lecture,
+            calage: self.profil_calage.as_deref(),
+            horizontale: self.calage_horizontale,
+            origine: self.calage_origine,
+            deplacer: self.profil_deplacer,
+            masque: self.calque_masque,
+            liste: self.calque_liste.as_deref(),
+        };
+        if let Some(g) = calques::corps_calque(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| lien(10 + k), champs(3), Champ::Calage, &p.id, etat) {
+            geste = Some(GesteProfil::Calque(g));
         }
         if modifie {
             match cx.liens(&mut b, lien(6), &["Enregistrer", "Abandonner"]) {
@@ -1170,12 +1217,11 @@ impl App {
                     }
                     l.push(format!("  choisi : {:?}", s.profil_choix));
                     if let Some(c) = &p.calque {
-                        let lu = match (&s.calque_photo, &s.calque_echec) {
-                            (Some(ph), _) if ph.fichier == c.fichier => format!("lu {} × {} px", ph.w, ph.h),
-                            (_, Some(e)) if e.0 == c.fichier => e.1.clone(),
-                            _ => "pas encore lu".into(),
+                        let lu = match s.photo_de(&c.fichier) {
+                            Some(ph) => format!("lu {} × {} px", ph.w, ph.h),
+                            None => s.lecture_calque(&c.fichier).unwrap_or_default(),
                         };
-                        l.push(format!("  calque {} : centre {} {}, largeur {}, angle {}°, opacité {} ({lu}){}", c.fichier, fr(c.centre[0]), fr(c.centre[1]), fr(c.largeur), fr(c.angle), fr(c.opacite), if s.calque_masque { ", masqué" } else { "" }));
+                        l.push(format!("  calque {} : centre {} {}, largeur {}, angle {}°, opacité {}{} ({lu}){}", c.fichier, fr(c.centre[0]), fr(c.centre[1]), fr(c.largeur), fr(c.angle), fr(c.opacite), if c.miroir { ", miroir" } else { "" }, if s.calque_masque { ", masqué" } else { "" }));
                     }
                     if let Some(a) = &s.profil_calage {
                         l.push(format!("  calage : {}", a.iter().map(|q| format!("{} {}", fr(q[0]), fr(q[1]))).collect::<Vec<_>>().join(" ; ")));
@@ -1290,7 +1336,7 @@ impl App {
             "profil-calque" => {
                 // profil-calque [aucun|<fichier>] : retirer ou poser une photo
                 if reste == "aucun" {
-                    self.geste_profil(self.active, GesteProfil::RetirerCalque)?;
+                    self.geste_profil(self.active, GesteProfil::Calque(calques::GesteCalque::Retirer))?;
                 } else if !reste.is_empty() {
                     if !self.lister_calques()?.contains(&reste) {
                         return Err(format!("pas de photo {reste} dans Briques/calques"));
@@ -1302,6 +1348,10 @@ impl App {
             "profil-calque-opacite" => {
                 let x = lire_nombre(&reste)?;
                 self.modifier_calque(|c| c.opacite = (x / 100.0).clamp(0.0, 1.0))?;
+                Ok(etat(self))
+            }
+            "profil-calque-miroir" => {
+                self.modifier_calque(|c| c.retourner())?;
                 Ok(etat(self))
             }
             "profil-calque-place" => {
@@ -1328,6 +1378,25 @@ impl App {
                 let r = self.appliquer_calage(d);
                 self.profil_calage = None;
                 r?;
+                Ok(etat(self))
+            }
+            "profil-forme" => {
+                // profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy]
+                let usage = "profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy]";
+                let forme = m.get(1).and_then(|x| Forme::de_nom(x)).ok_or(usage)?;
+                let n = forme.cotes().1;
+                let v: Vec<f64> = m[2..].iter().map(|x| lire_nombre(x)).collect::<Result<_, _>>()?;
+                if v.len() != n && v.len() != n + 2 {
+                    return Err(usage.into());
+                }
+                let mut fp = FormeProfil { forme, v: [0.0; 3], centre: [0.0; 2] };
+                fp.v[..n].copy_from_slice(&v[..n]);
+                if v.len() == n + 2 {
+                    fp.centre = [v[n], v[n + 1]];
+                }
+                fp.contour()?;
+                self.profil_forme = Some(fp);
+                self.remplacer_contour()?;
                 Ok(etat(self))
             }
             "profil-vue" => {

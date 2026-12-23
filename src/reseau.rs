@@ -19,6 +19,11 @@
 //! Les cotes sont en millimètres, Y vertical. Une arête désigne ses deux bouts
 //! par leur nom ; ce qui suit ces deux noms est réservé (une section le long de
 //! l'arête, plus tard) et gardé tel quel.
+//!
+//! Le fichier peut garder une photo par plan de vue (1.80), posée en calque
+//! dans les vues d'axe de l'éditeur : `calque = xy x y largeur angle opacité
+//! [miroir] fichier` (plans `xy` côté, `xz` dessus, `zy` face). Ces calques ne
+//! font pas partie du réseau : ni les briques ni les calculs ne les voient.
 
 use crate::stock::{self, Document, Section};
 
@@ -43,12 +48,83 @@ pub struct Arete {
     pub suite: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Reseau {
     pub id: String,
     pub nom: String,
     pub sommets: Vec<Sommet>,
     pub aretes: Vec<Arete>,
+    /// Les photos posées dans les vues d'axe, une par plan au plus.
+    pub calques: Vec<(Plan, crate::calque::Calque)>,
+}
+
+/// Deux réseaux sont égaux par leurs sommets, leurs arêtes et leur nom : les
+/// calques n'en font pas partie.
+impl PartialEq for Reseau {
+    fn eq(&self, o: &Reseau) -> bool {
+        self.id == o.id && self.nom == o.nom && self.sommets == o.sommets && self.aretes == o.aretes
+    }
+}
+
+/// Le plan d'une vue d'axe, et ses coordonnées (u à droite, v en haut à
+/// l'écran) : côté XY (u = x, v = y, vu depuis +Z), dessus XZ (u = x, v = -z,
+/// vu d'en haut), face ZY (u = -z, v = y, vu depuis +X).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    XY,
+    XZ,
+    ZY,
+}
+
+impl Plan {
+    pub const TOUS: [Plan; 3] = [Plan::XY, Plan::XZ, Plan::ZY];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Plan::XY => "xy",
+            Plan::XZ => "xz",
+            Plan::ZY => "zy",
+        }
+    }
+
+    pub fn de_code(t: &str) -> Option<Plan> {
+        Plan::TOUS.into_iter().find(|p| p.code() == t)
+    }
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Plan::XY => "Côté",
+            Plan::XZ => "Dessus",
+            Plan::ZY => "Face",
+        }
+    }
+
+    /// L'axe de la profondeur (vers l'œil).
+    pub fn profondeur(self) -> usize {
+        match self {
+            Plan::XY => 2,
+            Plan::XZ => 1,
+            Plan::ZY => 0,
+        }
+    }
+
+    /// Les coordonnées (u, v) du point `p`.
+    pub fn uv(self, p: P3) -> [f64; 2] {
+        match self {
+            Plan::XY => [p[0], p[1]],
+            Plan::XZ => [p[0], -p[2]],
+            Plan::ZY => [-p[2], p[1]],
+        }
+    }
+
+    /// Le point de coordonnées `uv`, à la profondeur de `p`.
+    pub fn poser(self, p: P3, uv: [f64; 2]) -> P3 {
+        match self {
+            Plan::XY => [uv[0], uv[1], p[2]],
+            Plan::XZ => [uv[0], p[1], -uv[1]],
+            Plan::ZY => [p[0], uv[1], -uv[0]],
+        }
+    }
 }
 
 /// Un nombre au plus court, sans « -0 ».
@@ -72,7 +148,7 @@ pub fn distance(a: P3, b: P3) -> f64 {
 
 impl Reseau {
     pub fn vide(id: &str, nom: &str) -> Reseau {
-        Reseau { id: id.into(), nom: nom.into(), sommets: Vec::new(), aretes: Vec::new() }
+        Reseau { id: id.into(), nom: nom.into(), sommets: Vec::new(), aretes: Vec::new(), calques: Vec::new() }
     }
 
     /// Le rang du sommet nommé `nom`.
@@ -254,6 +330,20 @@ impl Reseau {
         Ok(())
     }
 
+    /// Le calque du plan `plan`.
+    pub fn calque(&self, plan: Plan) -> Option<&crate::calque::Calque> {
+        self.calques.iter().find(|c| c.0 == plan).map(|c| &c.1)
+    }
+
+    /// Pose (ou retire) le calque du plan `plan`.
+    pub fn poser_calque(&mut self, plan: Plan, c: Option<crate::calque::Calque>) {
+        self.calques.retain(|x| x.0 != plan);
+        if let Some(c) = c {
+            self.calques.push((plan, c));
+            self.calques.sort_by_key(|x| Plan::TOUS.iter().position(|p| *p == x.0));
+        }
+    }
+
     /// Les clés du réseau (sans son id) dans une section.
     pub fn ecrire_cles(&self, s: &mut Section) {
         s.mettre("nom", &self.nom);
@@ -313,11 +403,33 @@ pub fn ecrire(r: &Reseau) -> String {
     stock::ecrire(&d)
 }
 
+/// Le fichier d'un réseau de la bibliothèque : son texte et ses calques.
+pub fn ecrire_fichier(r: &Reseau) -> String {
+    let mut d = Document::new(EXT);
+    d.sections[0].mettre("id", &r.id);
+    r.ecrire_cles(&mut d.sections[0]);
+    for (p, c) in &r.calques {
+        d.sections[0].mettre("calque", format!("{} {}", p.code(), c.ligne()));
+    }
+    stock::ecrire(&d)
+}
+
 pub fn lire(texte: &str) -> Result<Reseau, String> {
     let d = stock::lire(texte)?;
     d.verifier(EXT)?;
     let id = d.tete().get("id").filter(|x| !x.is_empty()).ok_or("réseau sans id")?;
-    Reseau::de_section(id, d.tete())
+    let mut r = Reseau::de_section(id, d.tete())?;
+    // Un calque illisible est oublié, le réseau reste
+    for (k, v) in &d.tete().cles {
+        if k == "calque" {
+            if let Some((p, reste)) = v.trim().split_once(' ') {
+                if let (Some(p), Ok(c)) = (Plan::de_code(p), crate::calque::Calque::de_ligne(reste)) {
+                    r.poser_calque(p, Some(c));
+                }
+            }
+        }
+    }
+    Ok(r)
 }
 
 /// Un réseau fait d'un chemin de sommets (x y z, cintrage), reliés dans l'ordre.

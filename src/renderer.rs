@@ -6,6 +6,7 @@ use crate::draw::{DrawList, Rect, Vertex};
 use crate::gles::GlApi;
 use crate::text::{Text, ATLAS};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::ffi::{c_char, c_void, CString};
 use std::mem::{offset_of, size_of};
@@ -169,9 +170,10 @@ pub struct Renderer {
     ui_vao: u32,
     ui_vbo: u32,
     atlas: u32,
-    /// La photo du calque (unité de texture 1) et le numéro de celle chargée.
-    photo: u32,
-    photo_num: std::cell::Cell<u64>,
+    /// Les photos des calques (lues sur l'unité de texture 1), par numéro, et
+    /// une texture vide pour les tranches qui n'en montrent pas.
+    photos: RefCell<HashMap<u64, u32>>,
+    photo_vide: u32,
     cube_program: u32,
     u_mvp: i32,
     u_color: i32,
@@ -270,11 +272,11 @@ impl Renderer {
                 (gl.glTexParameteri)(TEXTURE_2D, k, v);
             }
 
-            // La photo : une texture vide jusqu'au premier calque, lue sur l'unité 1
-            let mut photo = 0;
-            (gl.glGenTextures)(1, &mut photo);
+            // Les photos, lues sur l'unité 1 ; d'abord une texture vide
+            let mut photo_vide = 0;
+            (gl.glGenTextures)(1, &mut photo_vide);
             (gl.glActiveTexture)(0x84C1);
-            (gl.glBindTexture)(TEXTURE_2D, photo);
+            (gl.glBindTexture)(TEXTURE_2D, photo_vide);
             (gl.glTexImage2D)(TEXTURE_2D, 0, 0x8058, 1, 1, 0, 0x1908, UBYTE, [0u8; 4].as_ptr() as *const c_void);
             for (k, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
                 (gl.glTexParameteri)(TEXTURE_2D, k, v);
@@ -298,24 +300,40 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, photo, photo_num: std::cell::Cell::new(0), cube_program, u_mvp, u_color, u_mix, u_eclairage, u_alpha, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, photos: RefCell::new(HashMap::new()), photo_vide, cube_program, u_mvp, u_color, u_mix, u_eclairage, u_alpha, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
     }
 
-    /// Charge la photo `num` (RGBA, de haut en bas) si ce n'est pas déjà fait.
-    pub fn charger_photo(&self, num: u64, w: usize, h: usize, rgba: &[u8]) {
-        if self.photo_num.get() == num || rgba.len() < w * h * 4 {
-            return;
-        }
+    /// Charge les photos (numéro, largeur, hauteur, RGBA de haut en bas) qui ne
+    /// le sont pas encore, et libère celles qui ne sont plus dans la liste.
+    pub fn charger_photos(&self, liste: &[(u64, usize, usize, &[u8])]) {
         let gl = &self.gl;
+        let mut photos = self.photos.borrow_mut();
         unsafe {
-            (gl.glActiveTexture)(0x84C1);
-            (gl.glBindTexture)(TEXTURE_2D, self.photo);
-            (gl.glPixelStorei)(0x0CF5, 1);
-            (gl.glTexImage2D)(TEXTURE_2D, 0, 0x8058, w as i32, h as i32, 0, 0x1908, UBYTE, rgba.as_ptr() as *const c_void);
+            photos.retain(|num, tex| {
+                let garder = liste.iter().any(|p| p.0 == *num);
+                if !garder {
+                    (gl.glDeleteTextures)(1, tex);
+                }
+                garder
+            });
+            for &(num, w, h, rgba) in liste {
+                if photos.contains_key(&num) || rgba.len() < w * h * 4 {
+                    continue;
+                }
+                let mut tex = 0;
+                (gl.glGenTextures)(1, &mut tex);
+                (gl.glActiveTexture)(0x84C1);
+                (gl.glBindTexture)(TEXTURE_2D, tex);
+                (gl.glPixelStorei)(0x0CF5, 1);
+                (gl.glTexImage2D)(TEXTURE_2D, 0, 0x8058, w as i32, h as i32, 0, 0x1908, UBYTE, rgba.as_ptr() as *const c_void);
+                for (k, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
+                    (gl.glTexParameteri)(TEXTURE_2D, k, v);
+                }
+                photos.insert(num, tex);
+            }
             (gl.glActiveTexture)(0x84C0);
         }
-        self.photo_num.set(num);
     }
 
     pub fn gl(&self) -> &GlApi {
@@ -458,8 +476,6 @@ impl Renderer {
             (gl.glBlendFunc)(1, 0x0303); // couleurs prémultipliées
             (gl.glUseProgram)(self.ui_program);
             (gl.glUniform2f)(self.u_size, w, h);
-            (gl.glActiveTexture)(0x84C1);
-            (gl.glBindTexture)(TEXTURE_2D, self.photo);
             (gl.glActiveTexture)(0x84C0);
             (gl.glBindTexture)(TEXTURE_2D, self.atlas);
             if text.dirty {
@@ -469,7 +485,15 @@ impl Renderer {
             (gl.glBindVertexArray)(self.ui_vao);
             (gl.glBindBuffer)(ARRAY_BUFFER, self.ui_vbo);
             (gl.glBufferData)(ARRAY_BUFFER, (dl.vertices.len() * size_of::<Vertex>()) as isize, dl.vertices.as_ptr() as *const c_void, 0x88E0);
+            let photos = self.photos.borrow();
+            let mut liee = u64::MAX;
             for c in &dl.cmds {
+                if c.photo != liee {
+                    (gl.glActiveTexture)(0x84C1);
+                    (gl.glBindTexture)(TEXTURE_2D, photos.get(&c.photo).copied().unwrap_or(self.photo_vide));
+                    (gl.glActiveTexture)(0x84C0);
+                    liee = c.photo;
+                }
                 match c.clip {
                     Some(r) => {
                         let (x, y, cw, ch) = Self::gl_rect(r, h);
