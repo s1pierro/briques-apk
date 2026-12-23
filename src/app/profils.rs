@@ -715,11 +715,11 @@ impl App {
         }
     }
 
-    /// Le panneau Profils : la bibliothèque, le nom du profil choisi, ses usages,
-    /// Copier et Supprimer.
+    /// Le panneau Profils et réseaux : la bibliothèque des profils, le nom du
+    /// profil choisi, ses usages, Copier et Supprimer ; puis celle des réseaux.
     pub(super) fn panneau_profils(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         let texte = cx.couleurs().texte;
-        cx.text_at(onglets.x, onglets.cy(), "Profils", 15.0, texte);
+        cx.text_at(onglets.x, onglets.cy(), "Profils et réseaux", 15.0, texte);
         let mut b = cx.body(PANNEAU_PROFILS, corps, &self.scrolls);
         let nouveau = cx.section_lien(&mut b, sub_id(PANNEAU_PROFILS, 1), "PROFILS", "Nouveau");
         if let Some(x) = &self.avis_profils {
@@ -767,6 +767,7 @@ impl App {
                 }
             }
         }
+        self.section_reseaux(cx, &mut b, &mut nouvelle);
         cx.body_end(b, &mut self.scrolls);
         let r = if nouveau {
             self.nouveau_profil().map(|_| None)

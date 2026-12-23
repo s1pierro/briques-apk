@@ -453,6 +453,8 @@ pub struct Catalogue {
     pub procedures: Vec<crate::procedure::Procedure>,
     /// Les profils (`Briques/profils`).
     pub profils: Vec<Arc<crate::profil::Profil>>,
+    /// Les réseaux de sommets et d'arêtes (`Briques/reseaux`).
+    pub reseaux: Vec<Arc<crate::reseau::Reseau>>,
 }
 
 impl Catalogue {
@@ -476,6 +478,9 @@ impl Catalogue {
         c.profils = profils.objets.into_iter().map(Arc::new).collect();
         c.refus.extend(aspects.refus.into_iter().map(|(f, e)| (format!("aspects/{f}"), e)));
         c.refus.extend(profils.refus.into_iter().map(|(f, e)| (format!("profils/{f}"), e)));
+        let reseaux = st.reseaux();
+        c.reseaux = reseaux.objets.into_iter().map(Arc::new).collect();
+        c.refus.extend(reseaux.refus.into_iter().map(|(f, e)| (format!("reseaux/{f}"), e)));
         for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
             c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
         }

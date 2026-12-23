@@ -218,6 +218,15 @@ et sans torsion). La brique garde la copie des profils qu'elle utilise, et la Re
 propose « Mettre à jour le profil » quand la bibliothèque en a changé. À côté
 d'une cellule Profil, l'Aperçu suit le profil pendant qu'on le retouche.
 
+**Réseaux.** Un réseau est un ensemble de sommets 3D reliés par des arêtes, en
+millimètres, chaque sommet avec un rayon de cintrage ; il servira de chemin aux
+tubulures. Sa bibliothèque est dans le panneau **Profils et réseaux** (coude et
+collecteur au départ). Le mode **Réseau** l'édite en 3D : sol quadrillé, arêtes
+et sommets (les bouts libres en carré) ; on glisse un sommet à plat, ou le long
+d'un axe par les flèches X, Y, Z du sommet choisi, aimanté sur la grille ;
+Prolonger ajoute un sommet un pas plus loin dans le prolongement, Relier à…,
+Couper l'arête, Supprimer ; champs pour le nom, la place et le cintrage.
+
 ## Les données
 
 Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :

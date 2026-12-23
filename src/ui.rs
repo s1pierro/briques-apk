@@ -321,6 +321,15 @@ impl Ui {
         }
     }
 
+    /// Rend à l'espace de travail le doigt capturé par `w` : il fait de nouveau
+    /// tourner la vue.
+    pub fn rendre(&mut self, w: Id) {
+        if let Some(p) = self.pointers.iter_mut().find(|p| p.owner == Owner::Capture(w)) {
+            p.owner = Owner::Workspace;
+        }
+        self.drags.remove(&w);
+    }
+
     /// La position du doigt capturé par `w`, tant qu'il est posé.
     pub fn suivi(&self, w: Id) -> Option<Drag> {
         self.drags.get(&w).copied()

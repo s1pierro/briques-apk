@@ -903,6 +903,30 @@ impl Stock {
         lire_dossier(&d, crate::profil::EXT, crate::profil::lire)
     }
 
+    pub fn dossier_reseaux(&self) -> PathBuf {
+        self.racine.join("reseaux")
+    }
+
+    pub fn enregistrer_reseau(&self, r: &crate::reseau::Reseau) -> Result<PathBuf, String> {
+        enregistrer(&self.dossier_reseaux(), &r.id, crate::reseau::EXT, &crate::reseau::ecrire(r))
+    }
+
+    /// Met le fichier du réseau `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_reseau(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_reseaux(), &self.racine.join("corbeille"), id, crate::reseau::EXT)
+    }
+
+    /// Les réseaux ; le dossier et les réseaux de départ sont créés s'il manque.
+    pub fn reseaux(&self) -> Lus<crate::reseau::Reseau> {
+        let d = self.dossier_reseaux();
+        if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+            for r in crate::reseau::de_depart() {
+                let _ = self.enregistrer_reseau(&r);
+            }
+        }
+        lire_dossier(&d, crate::reseau::EXT, crate::reseau::lire)
+    }
+
     pub fn dossier_aspects(&self) -> PathBuf {
         self.racine.join("aspects")
     }

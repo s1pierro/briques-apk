@@ -1,0 +1,1017 @@
+//! Le mode Réseau : l'éditeur 3D du réseau choisi (voir `crate::reseau`), et sa
+//! bibliothèque dans le panneau Profils et réseaux. La vue montre le sol
+//! quadrillé, les arêtes et les sommets ; on glisse un sommet à plat (sur le plan
+//! horizontal de sa hauteur), ou le long d'un axe par les flèches X, Y, Z du
+//! sommet choisi, toujours aimanté sur la grille. Sous la vue : les champs de ce
+//! qui est choisi et les gestes (Prolonger, Relier à…, Couper, Supprimer). On
+//! modifie une copie de travail, qu'on enregistre ou abandonne.
+
+use super::*;
+use crate::reseau::{distance, net, Reseau, P3};
+
+const CHAMPS_RESEAU: Id = id("champs-reseau");
+const CORPS_RESEAU: Id = id("corps-reseau");
+const LIENS_RESEAU: Id = id("liens-reseau");
+const PANNEAU_RESEAUX: Id = id("panneau-reseaux");
+const RECADRER_RESEAU: Id = id("recadrer-reseau");
+/// Le doigt capturé dans la vue d'une cellule Réseau.
+const DOIGT_RESEAU: Id = id("doigt-reseau");
+
+/// Unités de la scène par mm (l'échelle des procédures par défaut).
+const ECHELLE: f64 = 0.01;
+/// Les pas de grille proposés, en mm.
+const PAS: [f64; 5] = [1.0, 5.0, 10.0, 20.0, 50.0];
+
+/// La copie de travail du réseau choisi.
+pub(super) struct CopieReseau {
+    pub reseau: Reseau,
+    pub modifie: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ChoixReseau {
+    Sommet(usize),
+    Arete(usize),
+}
+
+/// Ce que le doigt a pris en se posant.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Prise {
+    /// La flèche d'un axe du sommet choisi.
+    Fleche(usize),
+    Sommet(usize),
+    Arete(usize),
+    /// Rien : un toucher bref ne choisit plus rien, un glisser tourne la vue.
+    Vide,
+}
+
+/// Un doigt posé dans la vue d'une cellule Réseau.
+pub(super) struct DoigtReseau {
+    f: CelluleId,
+    zone: Rect,
+    prise: Prise,
+    /// Où il s'est posé.
+    x0: f32,
+    y0: f32,
+    /// La place du sommet pris, au départ (mm).
+    depart: P3,
+    /// Le long d'une flèche : sa direction à l'écran et ses pixels par mm.
+    u: [f32; 2],
+    ppmm: f32,
+    /// À plat : l'écart entre le point visé sous le doigt et le sommet (mm).
+    decalage: P3,
+}
+
+/// Un geste du mode Réseau ou du panneau.
+enum GesteReseau {
+    Prolonger(usize),
+    Relier(usize),
+    Renoncer,
+    Couper(usize),
+    SupprimerSommet(usize),
+    SupprimerArete(usize),
+    NouveauSommet,
+    Pas(f64),
+    Recadrer,
+    Enregistrer,
+    Abandonner,
+}
+
+/// La vue (en haut) et les réglages (en bas) d'une cellule Réseau.
+pub(super) fn zones_reseau(c: Rect) -> (Rect, Rect) {
+    let haut = (c.h * 0.6).round();
+    (Rect::new(c.x, c.y, c.w, haut), Rect::new(c.x, c.y + haut, c.w, c.h - haut))
+}
+
+/// `x` sur la grille de pas `pas`.
+fn sur_grille(x: f64, pas: f64) -> f64 {
+    net((x / pas).round() * pas)
+}
+
+/// Une ligne de résumé : sommets, arêtes, longueur.
+fn resume(r: &Reseau) -> String {
+    let (n, m) = (r.sommets.len(), r.aretes.len());
+    format!("{n} sommet{} · {m} arête{} · {} mm", if n > 1 { "s" } else { "" }, if m > 1 { "s" } else { "" }, fr(net((r.longueur() * 10.0).round() / 10.0)))
+}
+
+/// Ce que le degré d'un sommet en fera dans une tubulure.
+fn role(d: usize) -> &'static str {
+    match d {
+        0 => "isolé",
+        1 => "bout libre",
+        2 => "coude",
+        _ => "nœud",
+    }
+}
+
+/// La projection d'une cellule Réseau : mm → écran.
+struct Projo {
+    mvp: Mat4,
+    zone: Rect,
+    /// La direction de l'œil vue du point visé (unitaire).
+    oeil: [f32; 3],
+}
+
+impl Projo {
+    fn new(cam: &Camera, zone: Rect) -> Projo {
+        let (_, mvp, _) = vue(cam, zone);
+        let (sy, cy, sp, cp) = (cam.yaw.sin(), cam.yaw.cos(), cam.pitch.sin(), cam.pitch.cos());
+        Projo { mvp, zone, oeil: [sy * cp, sp, cy * cp] }
+    }
+
+    fn ecran(&self, p: P3) -> Option<[f32; 2]> {
+        let q = p.map(|x| (x * ECHELLE) as f32);
+        let m = &self.mvp;
+        let x = m[0] * q[0] + m[4] * q[1] + m[8] * q[2] + m[12];
+        let y = m[1] * q[0] + m[5] * q[1] + m[9] * q[2] + m[13];
+        let w = m[3] * q[0] + m[7] * q[1] + m[11] * q[2] + m[15];
+        let c = self.zone;
+        (w > 0.03).then(|| [c.x + (x / w + 1.0) / 2.0 * c.w, c.y + (1.0 - y / w) / 2.0 * c.h])
+    }
+
+    /// Les flèches du sommet `v` : (axe, pointe, direction à l'écran, pixels par
+    /// mm) ; un axe presque dans l'axe de la vue n'en a pas.
+    fn fleches(&self, v: P3, longueur: f32) -> Vec<(usize, [f32; 2], [f32; 2], f32)> {
+        let Some(e) = self.ecran(v) else { return Vec::new() };
+        let mut l = Vec::new();
+        for k in 0..3 {
+            if self.oeil[k].abs() > 0.96 {
+                continue;
+            }
+            let mut w = v;
+            w[k] += 1.0;
+            let Some(e1) = self.ecran(w) else { continue };
+            let d = [e1[0] - e[0], e1[1] - e[1]];
+            let n = d[0].hypot(d[1]);
+            if n < 1e-4 {
+                continue;
+            }
+            let u = [d[0] / n, d[1] / n];
+            l.push((k, [e[0] + u[0] * longueur, e[1] + u[1] * longueur], u, n));
+        }
+        l
+    }
+}
+
+/// La distance de `q` au segment `a`–`b`, à l'écran.
+fn distance_ecran(q: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx * dx + dy * dy;
+    let t = if l > 0.0 { (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+    (q[0] - a[0] - t * dx).hypot(q[1] - a[1] - t * dy)
+}
+
+fn disque(cx: &mut Cx, e: [f32; 2], r: f32, teinte: Color) {
+    cx.dl.rrect(Rect::new(e[0] - r, e[1] - r, 2.0 * r, 2.0 * r), r, teinte);
+}
+
+fn avec_alpha(c: Color, a: f32) -> Color {
+    [c[0], c[1], c[2], (c[3] as f32 * a) as u8]
+}
+
+/// Un trait de `a` à `b` en tirets.
+fn tirets(cx: &mut Cx, a: [f32; 2], b: [f32; 2], epais: f32, pas: f32, teinte: Color) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx.hypot(dy);
+    let n = ((l / pas) as usize).clamp(1, 200);
+    for i in (0..n).step_by(2) {
+        let (t0, t1) = (i as f32 / n as f32, ((i + 1) as f32 / n as f32).min(1.0));
+        cx.dl.line([a[0] + dx * t0, a[1] + dy * t0], [a[0] + dx * t1, a[1] + dy * t1], epais, teinte);
+    }
+}
+
+impl App {
+    pub(super) fn bibliotheque_reseaux(&self) -> Vec<Arc<Reseau>> {
+        self.catalogue.as_ref().map(|c| c.reseaux.clone()).unwrap_or_default()
+    }
+
+    /// Le réseau `id` tel qu'on le voit : la copie de travail si c'est lui, sinon
+    /// celui de la bibliothèque.
+    #[allow(dead_code)]
+    pub(super) fn reseau_vu(&self, id: &str) -> Option<Arc<Reseau>> {
+        if let Some(c) = self.reseau_copie.as_ref().filter(|c| c.reseau.id == id) {
+            return Some(Arc::new(c.reseau.clone()));
+        }
+        self.catalogue.as_ref()?.reseaux.iter().find(|r| r.id == id).cloned()
+    }
+
+    /// Choisit le réseau `id` (rien : aucun) ; refusé tant que la copie de travail
+    /// d'un autre a des modifications.
+    fn choisir_reseau(&mut self, id: Option<String>) -> Result<(), String> {
+        let actuel = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone());
+        if actuel == id {
+            return Ok(());
+        }
+        if let Some(c) = self.reseau_copie.as_ref().filter(|c| c.modifie) {
+            return Err(format!("« {} » a des modifications : Enregistrer ou Abandonner d'abord", c.reseau.nom));
+        }
+        if !self.valider_saisie() {
+            self.saisie = None;
+        }
+        self.reseau_copie = match &id {
+            Some(id) => Some(CopieReseau { reseau: self.catalogue.as_ref().and_then(|c| c.reseaux.iter().find(|r| &r.id == id)).map(|r| r.as_ref().clone()).ok_or(format!("réseau inconnu : {id}"))?, modifie: false }),
+            None => None,
+        };
+        self.reseau_choix = None;
+        self.reseau_relier = None;
+        self.jeter_reseau = false;
+        Ok(())
+    }
+
+    /// Applique `f` à la copie de travail ; elle est modifiée si le réseau change.
+    fn modifier_reseau_copie<T>(&mut self, f: impl FnOnce(&mut Reseau) -> Result<T, String>) -> Result<T, String> {
+        let c = self.reseau_copie.as_mut().ok_or("aucun réseau choisi")?;
+        let mut r = c.reseau.clone();
+        let x = f(&mut r)?;
+        if r != c.reseau {
+            c.reseau = r;
+            c.modifie = true;
+        }
+        Ok(x)
+    }
+
+    /// Écrit le réseau dans la bibliothèque et l'y remplace.
+    fn garder_reseau(&mut self, r: Reseau) -> Result<(), String> {
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        Stock::new(dossier).enregistrer_reseau(&r)?;
+        let c = self.catalogue.as_mut().ok_or("catalogue non lu")?;
+        let r = Arc::new(r);
+        match c.reseaux.iter_mut().find(|x| x.id == r.id) {
+            Some(x) => *x = r,
+            None => c.reseaux.push(r),
+        }
+        Ok(())
+    }
+
+    fn enregistrer_reseau(&mut self) -> Result<String, String> {
+        let r = self.reseau_copie.as_ref().map(|c| c.reseau.clone()).ok_or("aucun réseau choisi")?;
+        self.garder_reseau(r.clone())?;
+        if let Some(c) = self.reseau_copie.as_mut() {
+            c.modifie = false;
+        }
+        Ok(format!("« {} » enregistré.", r.nom))
+    }
+
+    fn abandonner_reseau(&mut self) -> Result<(), String> {
+        let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
+        let r = self.catalogue.as_ref().and_then(|c| c.reseaux.iter().find(|r| r.id == id)).map(|r| r.as_ref().clone()).ok_or(format!("réseau {id} absent de la bibliothèque"))?;
+        if !self.valider_saisie() {
+            self.saisie = None;
+        }
+        self.reseau_copie = Some(CopieReseau { reseau: r, modifie: false });
+        self.reseau_choix = None;
+        self.reseau_relier = None;
+        Ok(())
+    }
+
+    /// Un nouveau réseau (deux sommets à 40 mm l'un de l'autre), enregistré et
+    /// choisi aussitôt.
+    fn nouveau_reseau(&mut self) -> Result<String, String> {
+        if self.reseau_copie.as_ref().is_some_and(|c| c.modifie) {
+            return Err("le réseau choisi a des modifications : Enregistrer ou Abandonner d'abord".into());
+        }
+        let id = format!("rs-{}", base36(maintenant_ms()));
+        let n = self.catalogue.as_ref().map_or(0, |c| c.reseaux.len()) + 1;
+        let mut r = Reseau::vide(&id, &format!("réseau {n}"));
+        let a = r.ajouter([0.0; 3]);
+        let b = r.ajouter([40.0, 0.0, 0.0]);
+        r.relier(a, b)?;
+        self.garder_reseau(r)?;
+        self.choisir_reseau(Some(id.clone()))?;
+        Ok(id)
+    }
+
+    /// Une copie du réseau choisi, enregistrée et choisie.
+    fn copier_reseau(&mut self) -> Result<String, String> {
+        let c = self.reseau_copie.as_ref().ok_or("aucun réseau choisi")?;
+        if c.modifie {
+            return Err("Enregistrer ou Abandonner les modifications avant de copier".into());
+        }
+        let mut r = c.reseau.clone();
+        r.id = format!("rs-{}", base36(maintenant_ms()));
+        r.nom = format!("{} (copie)", r.nom);
+        let id = r.id.clone();
+        self.garder_reseau(r)?;
+        self.choisir_reseau(Some(id.clone()))?;
+        Ok(id)
+    }
+
+    /// Met le réseau choisi à la corbeille.
+    fn supprimer_reseau(&mut self) -> Result<String, String> {
+        let r = self.reseau_copie.as_ref().map(|c| c.reseau.clone()).ok_or("aucun réseau choisi")?;
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let dest = Stock::new(dossier).jeter_reseau(&r.id)?;
+        if let Some(c) = self.catalogue.as_mut() {
+            c.reseaux.retain(|x| x.id != r.id);
+        }
+        self.reseau_copie = None;
+        self.reseau_choix = None;
+        self.reseau_relier = None;
+        self.jeter_reseau = false;
+        Ok(format!("« {} » mis à la corbeille ({})", r.nom, dest.display()))
+    }
+
+    /// Le sommet choisi.
+    fn sommet_choisi(&self) -> Result<usize, String> {
+        match self.reseau_choix {
+            Some(ChoixReseau::Sommet(i)) if self.reseau_copie.as_ref().is_some_and(|c| i < c.reseau.sommets.len()) => Ok(i),
+            _ => Err("aucun sommet choisi".into()),
+        }
+    }
+
+    /// Un champ du panneau ou du mode Réseau (l'étape de la saisie : l'id du
+    /// réseau).
+    pub(super) fn modifier_reseau(&mut self, id: &str, champ: &Champ, texte: &str) -> Result<(), String> {
+        if self.reseau_copie.as_ref().map(|c| c.reseau.id.as_str()) != Some(id) {
+            return Err("ce réseau n'est plus choisi".into());
+        }
+        let t = texte.trim().to_string();
+        match champ {
+            Champ::NomReseau => {
+                if t.is_empty() {
+                    return Err("un réseau a besoin d'un nom".into());
+                }
+                self.modifier_reseau_copie(|r| {
+                    r.nom = t;
+                    Ok(())
+                })
+            }
+            Champ::NomSommet => {
+                let i = self.sommet_choisi()?;
+                if t.is_empty() || t.contains(char::is_whitespace) {
+                    return Err("un nom de sommet, sans espace".into());
+                }
+                self.modifier_reseau_copie(|r| {
+                    if r.sommet(&t).is_some_and(|j| j != i) {
+                        return Err(format!("un autre sommet se nomme déjà {t}"));
+                    }
+                    r.sommets[i].nom = t;
+                    Ok(())
+                })
+            }
+            Champ::PositionSommet(axe) => {
+                let i = self.sommet_choisi()?;
+                let x = lire_nombre(&t)?;
+                let axe = (*axe).min(2);
+                self.modifier_reseau_copie(|r| {
+                    r.sommets[i].p[axe] = net(x);
+                    Ok(())
+                })
+            }
+            Champ::Cintrage => {
+                let i = self.sommet_choisi()?;
+                let x = lire_nombre(&t)?;
+                if x < 0.0 {
+                    return Err("un rayon de cintrage positif, ou 0 pour un onglet vif".into());
+                }
+                self.modifier_reseau_copie(|r| {
+                    r.sommets[i].cintrage = net(x);
+                    Ok(())
+                })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn geste_reseau(&mut self, f: CelluleId, g: GesteReseau) -> Result<Option<String>, String> {
+        if !self.valider_saisie() {
+            self.saisie = None;
+        }
+        if !matches!(g, GesteReseau::Relier(_) | GesteReseau::Pas(_) | GesteReseau::Recadrer) {
+            self.reseau_relier = None;
+        }
+        match g {
+            GesteReseau::Prolonger(i) => {
+                let pas = self.reseau_pas;
+                let k = self.modifier_reseau_copie(|r| r.prolonger(i, pas))?;
+                self.reseau_choix = Some(ChoixReseau::Sommet(k));
+            }
+            GesteReseau::Relier(i) => self.reseau_relier = Some(i),
+            GesteReseau::Renoncer => {}
+            GesteReseau::Couper(j) => {
+                let k = self.modifier_reseau_copie(|r| r.couper(j))?;
+                self.reseau_choix = Some(ChoixReseau::Sommet(k));
+            }
+            GesteReseau::SupprimerSommet(i) => {
+                self.modifier_reseau_copie(|r| r.supprimer_sommet(i))?;
+                self.reseau_choix = None;
+            }
+            GesteReseau::SupprimerArete(j) => {
+                self.modifier_reseau_copie(|r| r.supprimer_arete(j))?;
+                self.reseau_choix = None;
+            }
+            GesteReseau::NouveauSommet => {
+                let k = self.modifier_reseau_copie(|r| Ok(r.ajouter([0.0; 3])))?;
+                self.reseau_choix = Some(ChoixReseau::Sommet(k));
+            }
+            GesteReseau::Pas(x) => self.reseau_pas = x,
+            GesteReseau::Recadrer => self.cadrer_reseau(f),
+            GesteReseau::Enregistrer => return self.enregistrer_reseau().map(Some),
+            GesteReseau::Abandonner => self.abandonner_reseau()?,
+        }
+        Ok(None)
+    }
+
+    /// Cadre la cellule `f` sur le réseau choisi (sur ±20 mm s'il est vide).
+    pub(super) fn cadrer_reseau(&mut self, f: CelluleId) {
+        let (min, max) = self.reseau_copie.as_ref().and_then(|c| c.reseau.boite()).unwrap_or(([-20.0; 3], [20.0; 3]));
+        let centre: [f32; 3] = std::array::from_fn(|i| ((min[i] + max[i]) / 2.0 * ECHELLE) as f32);
+        let rayon = ((0..3).map(|i| (max[i] - min[i]) / 2.0).map(|x| x * x).sum::<f64>().sqrt().max(10.0) * ECHELLE) as f32;
+        let zone = self.surface.placees().iter().find(|p| p.id == f).map(|p| zones_reseau(p.contenu).0);
+        let rapport = zone.map_or(1.0, |z| z.w / z.h.max(1.0));
+        let demi_v = FOV.to_radians() / 2.0;
+        let demi = demi_v.min((demi_v.tan() * rapport).atan());
+        let cam = Camera { dist: (rayon / demi.sin() * 1.25).clamp(DIST.0, DIST.1), target: centre, ..HOME };
+        if let Some(c) = self.cellules.get_mut(&f) {
+            c.cam = cam;
+        }
+    }
+
+    /// Une cellule Réseau se cadre une fois sur chaque réseau choisi.
+    pub(super) fn cadrer_cellule_reseau(&mut self, f: CelluleId) {
+        let contenu = self.reseau_copie.as_ref().map(|c| format!("reseau:{}", c.reseau.id));
+        if contenu.is_some() && self.cellules.get(&f).is_some_and(|c| c.cadree != contenu) {
+            if let Some(c) = self.cellules.get_mut(&f) {
+                c.cadree = contenu;
+            }
+            self.cadrer_reseau(f);
+        }
+    }
+
+    /// Ce qu'un doigt posé en (x, y) prendrait dans la vue de la cellule `f`.
+    fn prise_en(&self, f: CelluleId, zone: Rect, x: f32, y: f32, dp: f32) -> Option<(Prise, [f32; 2], f32)> {
+        let r = &self.reseau_copie.as_ref()?.reseau;
+        let pj = Projo::new(&self.cellules.get(&f)?.cam, zone);
+        let q = [x, y];
+        let d = |e: [f32; 2]| (e[0] - x).hypot(e[1] - y);
+        if let Ok(i) = self.sommet_choisi() {
+            for (k, pointe, u, ppmm) in pj.fleches(r.sommets[i].p, 60.0 * dp) {
+                if d(pointe) < 22.0 * dp {
+                    return Some((Prise::Fleche(k), u, ppmm));
+                }
+            }
+        }
+        let proche = r.sommets.iter().enumerate().filter_map(|(i, s)| pj.ecran(s.p).map(|e| (i, d(e)))).filter(|x| x.1 < 18.0 * dp).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = proche {
+            return Some((Prise::Sommet(i), [0.0; 2], 0.0));
+        }
+        let arete = r
+            .aretes
+            .iter()
+            .enumerate()
+            .filter_map(|(j, e)| Some((j, distance_ecran(q, pj.ecran(r.sommets.get(e.a)?.p)?, pj.ecran(r.sommets.get(e.b)?.p)?))))
+            .filter(|x| x.1 < 12.0 * dp)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        Some((arete.map_or(Prise::Vide, |a| Prise::Arete(a.0)), [0.0; 2], 0.0))
+    }
+
+    /// Le point visé à plat sous le doigt (x, y) : sur le plan horizontal de
+    /// hauteur `h` (mm).
+    fn a_plat(&self, f: CelluleId, zone: Rect, x: f32, y: f32, h: f64) -> Option<P3> {
+        let cam = &self.cellules.get(&f)?.cam;
+        let (o, d) = super::assembleur::rayon(cam, zone, x, y);
+        if d[1].abs() < 1e-3 {
+            return None;
+        }
+        let t = (h * ECHELLE - o[1]) / d[1];
+        (t > 0.0).then(|| std::array::from_fn(|i| (o[i] + d[i] * t) / ECHELLE))
+    }
+
+    /// Les doigts des cellules Réseau : un doigt posé sur un sommet ou une flèche
+    /// est capturé pour le déplacer ; sur une arête ou dans le vide, il l'est le
+    /// temps de savoir si c'est un toucher bref (qui choisit), sinon il est rendu
+    /// à la vue, qu'il fait tourner.
+    pub(super) fn gestes_reseau(&mut self, cx: &mut Cx, zones: &[(CelluleId, Rect)], neufs: &[(i32, f32, f32)]) {
+        let dp = cx.dp;
+        if self.reseau_doigt.is_none() && cx.ui.doigts() == 1 {
+            for &(doigt, x, y) in neufs {
+                let Some(&(f, c)) = zones.iter().find(|(f, c)| self.mode(*f) == MODE_RESEAU && zones_reseau(*c).0.contains(x, y)) else { continue };
+                let zone = zones_reseau(c).0;
+                let Some((prise, u, ppmm)) = self.prise_en(f, zone, x, y, dp) else { continue };
+                let depart = match prise {
+                    Prise::Fleche(_) => self.sommet_choisi().ok(),
+                    Prise::Sommet(i) => Some(i),
+                    _ => None,
+                }
+                .and_then(|i| self.reseau_copie.as_ref().map(|c| c.reseau.sommets[i].p))
+                .unwrap_or([0.0; 3]);
+                let decalage = match prise {
+                    Prise::Sommet(_) => self.a_plat(f, zone, x, y, depart[1]).map_or([0.0; 3], |v| std::array::from_fn(|i| v[i] - depart[i])),
+                    _ => [0.0; 3],
+                };
+                cx.ui.capturer(doigt, DOIGT_RESEAU);
+                self.active = f;
+                self.reseau_doigt = Some(DoigtReseau { f, zone, prise, x0: x, y0: y, depart, u, ppmm, decalage });
+            }
+        }
+        let Some(g) = self.reseau_doigt.take() else { return };
+        if let Some((_, _, glisse)) = cx.ui.lache(DOIGT_RESEAU) {
+            if !glisse {
+                self.toucher_reseau(g.prise);
+            }
+            return;
+        }
+        let Some(d) = cx.ui.suivi(DOIGT_RESEAU) else { return };
+        let deplace = matches!(g.prise, Prise::Sommet(_) | Prise::Fleche(_));
+        // Un glisser hors d'un sommet, ou un second doigt : c'est pour la vue
+        if !deplace && (d.moved || cx.ui.doigts() > 1) {
+            cx.ui.rendre(DOIGT_RESEAU);
+            return;
+        }
+        if deplace && d.moved {
+            let i = match g.prise {
+                Prise::Sommet(i) => i,
+                _ => match self.sommet_choisi() {
+                    Ok(i) => i,
+                    Err(_) => return,
+                },
+            };
+            if self.reseau_choix != Some(ChoixReseau::Sommet(i)) || self.saisie.is_some() {
+                if !self.valider_saisie() {
+                    self.saisie = None;
+                }
+                self.saisie = None;
+            }
+            self.reseau_choix = Some(ChoixReseau::Sommet(i));
+            self.reseau_relier = None;
+            let pas = self.reseau_pas;
+            let q = match g.prise {
+                Prise::Fleche(k) => {
+                    let t = ((d.x - g.x0) * g.u[0] + (d.y - g.y0) * g.u[1]) / g.ppmm.max(1e-6);
+                    let mut q = g.depart;
+                    q[k] = sur_grille(g.depart[k] + t as f64, pas);
+                    Some(q)
+                }
+                _ => self.a_plat(g.f, g.zone, d.x, d.y, g.depart[1]).map(|v| [sur_grille(v[0] - g.decalage[0], pas), g.depart[1], sur_grille(v[2] - g.decalage[2], pas)]),
+            };
+            if let Some(q) = q {
+                let _ = self.modifier_reseau_copie(|r| {
+                    if let Some(s) = r.sommets.get_mut(i) {
+                        s.p = q;
+                    }
+                    Ok(())
+                });
+            }
+        }
+        self.reseau_doigt = Some(g);
+    }
+
+    /// Un toucher bref dans la vue : choisir (ou relier au sommet en attente).
+    fn toucher_reseau(&mut self, prise: Prise) {
+        if !self.valider_saisie() {
+            self.saisie = None;
+        }
+        match prise {
+            Prise::Sommet(i) => {
+                if let Some(a) = self.reseau_relier.take().filter(|a| *a != i) {
+                    self.avis_reseaux = self.modifier_reseau_copie(|r| r.relier(a, i)).err();
+                }
+                self.reseau_choix = Some(ChoixReseau::Sommet(i));
+            }
+            Prise::Arete(j) => {
+                self.reseau_relier = None;
+                self.reseau_choix = Some(ChoixReseau::Arete(j));
+            }
+            Prise::Vide => {
+                self.reseau_relier = None;
+                self.reseau_choix = None;
+            }
+            Prise::Fleche(_) => {}
+        }
+    }
+
+    /// Le mode Réseau de la cellule `f` : la vue 3D (dessinée par-dessus le rendu
+    /// vide de la cellule), puis les réglages de ce qui est choisi.
+    pub(super) fn contenu_reseau(&mut self, cx: &mut Cx, f: CelluleId, c: Rect) {
+        let dp = cx.dp;
+        self.reseau_dp = dp;
+        let col = cx.couleurs();
+        let (zone, corps) = zones_reseau(c);
+        let Some(r) = self.reseau_copie.as_ref().map(|c| c.reseau.clone()) else {
+            let mut b = cx.body(sub_id(CORPS_RESEAU, f as usize), c, &self.scrolls);
+            cx.section(&mut b, "RÉSEAU");
+            if let Some(x) = &self.avis_reseaux {
+                cx.note(&mut b, x);
+            }
+            cx.note(&mut b, "Aucun réseau choisi : en toucher un ci-dessous ou dans le panneau Profils et réseaux.");
+            let mut choix = None;
+            for (i, x) in self.bibliotheque_reseaux().iter().enumerate() {
+                if cx.row_info(&mut b, sub_id(LIENS_RESEAU, f as usize * 10_000 + 100 + i), &x.nom, None, &resume(x), false) {
+                    choix = Some(x.id.clone());
+                }
+            }
+            cx.body_end(b, &mut self.scrolls);
+            if let Some(id) = choix {
+                self.active = f;
+                self.avis_reseaux = self.choisir_reseau(Some(id)).err();
+            }
+            return;
+        };
+        let Some(cam) = self.cellules.get(&f).map(|x| x.cam) else { return };
+        let pj = Projo::new(&cam, zone);
+        cx.clip(Some(zone));
+        // Le sol : la grille du pas choisi (dix fois plus large si elle serait trop
+        // serrée), autour du réseau
+        let (min, max) = r.boite().unwrap_or(([-20.0; 3], [20.0; 3]));
+        let mut g = self.reseau_pas;
+        let etendue = (max[0] - min[0]).max(max[2] - min[2]).max(40.0);
+        while etendue / g > 40.0 {
+            g *= 10.0;
+        }
+        let marge = etendue * 0.25;
+        let (x0, x1) = (((min[0] - marge) / g).floor() as i64, ((max[0] + marge) / g).ceil() as i64);
+        let (z0, z1) = (((min[2] - marge) / g).floor() as i64, ((max[2] + marge) / g).ceil() as i64);
+        let sol = avec_alpha(col.ligne, 0.9);
+        let trait3 = |cx: &mut Cx, a: P3, b: P3, epais: f32, teinte: Color| {
+            // Découpé, pour que la perspective reste juste près de l'œil
+            let n = 8;
+            for s in 0..n {
+                let t0 = s as f64 / n as f64;
+                let t1 = (s + 1) as f64 / n as f64;
+                let p0: P3 = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t0);
+                let p1: P3 = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t1);
+                if let (Some(e0), Some(e1)) = (pj.ecran(p0), pj.ecran(p1)) {
+                    cx.dl.line(e0, e1, epais, teinte);
+                }
+            }
+        };
+        for i in x0..=x1 {
+            let x = i as f64 * g;
+            trait3(cx, [x, 0.0, z0 as f64 * g], [x, 0.0, z1 as f64 * g], 1.0 * dp, sol);
+        }
+        for k in z0..=z1 {
+            let z = k as f64 * g;
+            trait3(cx, [x0 as f64 * g, 0.0, z], [x1 as f64 * g, 0.0, z], 1.0 * dp, sol);
+        }
+        // Les axes à l'origine
+        let l = (etendue * 0.5).max(5.0 * g);
+        for (k, teinte) in COULEURS_AXES.iter().enumerate() {
+            let mut b = [0.0; 3];
+            b[k] = l;
+            trait3(cx, [0.0; 3], b, 1.5 * dp, avec_alpha(*teinte, 0.7));
+        }
+        // L'aplomb des sommets qui ne sont pas au sol
+        for s in &r.sommets {
+            if s.p[1].abs() > 1e-9 {
+                if let (Some(a), Some(b)) = (pj.ecran(s.p), pj.ecran([s.p[0], 0.0, s.p[2]])) {
+                    tirets(cx, a, b, 1.0 * dp, 4.0 * dp, col.pale);
+                    disque(cx, b, 2.0 * dp, col.pale);
+                }
+            }
+        }
+        // Les arêtes, la choisie en accent
+        let choix = self.reseau_choix;
+        for (j, e) in r.aretes.iter().enumerate() {
+            let (Some(a), Some(b)) = (r.sommets.get(e.a), r.sommets.get(e.b)) else { continue };
+            let sel = choix == Some(ChoixReseau::Arete(j));
+            trait3(cx, a.p, b.p, if sel { 4.0 * dp } else { 2.5 * dp }, if sel { col.accent } else { col.texte });
+        }
+        // Les sommets et leur nom (avec le rayon de cintrage)
+        for (i, s) in r.sommets.iter().enumerate() {
+            let Some(e) = pj.ecran(s.p) else { continue };
+            let sel = choix == Some(ChoixReseau::Sommet(i));
+            let attente = self.reseau_relier == Some(i);
+            let rayon = if sel { 7.0 * dp } else { 5.0 * dp };
+            let teinte = if sel || attente { col.accent } else { col.texte };
+            if r.degre(i) == 1 {
+                // Un bout libre : un carré
+                cx.dl.rrect(Rect::new(e[0] - rayon, e[1] - rayon, 2.0 * rayon, 2.0 * rayon), 1.5 * dp, teinte);
+            } else {
+                disque(cx, e, rayon, teinte);
+            }
+            let nom = if s.cintrage > 0.0 { format!("{} · r{}", s.nom, fr(s.cintrage)) } else { s.nom.clone() };
+            cx.text_at(e[0] + rayon + 4.0 * dp, e[1] - 9.0 * dp, &nom, 11.5, if sel { col.accent } else { col.pale });
+        }
+        // Les flèches du sommet choisi
+        if let Ok(i) = self.sommet_choisi() {
+            if let Some(e) = pj.ecran(r.sommets[i].p) {
+                for (k, pointe, u, _) in pj.fleches(r.sommets[i].p, 60.0 * dp) {
+                    let teinte = COULEURS_AXES[k];
+                    cx.dl.line(e, pointe, 3.0 * dp, teinte);
+                    let (a, w) = (10.0 * dp, 5.0 * dp);
+                    for sgn in [-1.0, 1.0] {
+                        cx.dl.line(pointe, [pointe[0] - u[0] * a + sgn * u[1] * w, pointe[1] - u[1] * a - sgn * u[0] * w], 3.0 * dp, teinte);
+                    }
+                    disque(cx, pointe, 9.0 * dp, avec_alpha(teinte, 0.35));
+                }
+            }
+        }
+        cx.clip(None);
+        // Recadrer, dans le coin haut droit de la vue
+        let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
+        let mut geste: Option<GesteReseau> = None;
+        if zone.h > h + 2.0 * m && zone.w > h + 2.0 * m && cx.icone_discrete(sub_id(RECADRER_RESEAU, f as usize), coin(zone, 0, h, m), Icon::Cadrer) {
+            self.active = f;
+            geste = Some(GesteReseau::Recadrer);
+        }
+
+        // Les réglages, sous la vue
+        let mut b = cx.body(sub_id(CORPS_RESEAU, f as usize), corps, &self.scrolls);
+        let modifie = self.reseau_copie.as_ref().is_some_and(|c| c.modifie);
+        let lien = |k: usize| sub_id(LIENS_RESEAU, f as usize * 10_000 + k);
+        cx.section(&mut b, if modifie { "RÉSEAU (MODIFIÉ)" } else { "RÉSEAU" });
+        cx.note(&mut b, &format!("{} : {}", r.nom, resume(&r)));
+        if let Some(x) = &self.avis_reseaux {
+            cx.note(&mut b, x);
+        }
+        let defauts = r.defauts();
+        if !defauts.is_empty() {
+            let n = defauts.len();
+            let mut t = defauts.into_iter().take(3).collect::<Vec<_>>().join(" ; ");
+            if n > 3 {
+                t.push_str(&format!(" ; et {} autre{}", n - 3, if n > 4 { "s" } else { "" }));
+            }
+            cx.note(&mut b, &format!("À reprendre : {t}."));
+        }
+        let mut nouvelle: Option<Saisie> = None;
+        let champs = |rg: usize| move |j: usize| sub_id(CHAMPS_RESEAU, (f as usize * 8 + rg) * 4 + j);
+        if let Some(a) = self.reseau_relier.and_then(|a| r.sommets.get(a)) {
+            cx.note(&mut b, &format!("Toucher dans la vue le sommet à relier à {}.", a.nom));
+            if cx.liens(&mut b, lien(1), &["Renoncer"]).is_some() {
+                geste = Some(GesteReseau::Renoncer);
+            }
+        }
+        match self.reseau_choix {
+            Some(ChoixReseau::Sommet(i)) if i < r.sommets.len() => {
+                let s = &r.sommets[i];
+                let d = r.degre(i);
+                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(0), "sommet", vec![(Champ::NomSommet, s.nom.clone())], 0, &r.id);
+                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(1), "x y z", vec![(Champ::PositionSommet(0), fr(s.p[0])), (Champ::PositionSommet(1), fr(s.p[1])), (Champ::PositionSommet(2), fr(s.p[2]))], 0, &r.id);
+                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(2), "cintrage", vec![(Champ::Cintrage, fr(s.cintrage))], 0, &r.id);
+                cx.note(&mut b, &format!("Degré {d} : {}{}", role(d), if d == 2 && s.cintrage == 0.0 { ", onglet vif" } else { "" }));
+                match cx.liens(&mut b, lien(2), &["Prolonger", "Relier à…", "Supprimer"]) {
+                    Some(0) => geste = Some(GesteReseau::Prolonger(i)),
+                    Some(1) => geste = Some(GesteReseau::Relier(i)),
+                    Some(_) => geste = Some(GesteReseau::SupprimerSommet(i)),
+                    None => {}
+                }
+            }
+            Some(ChoixReseau::Arete(j)) if j < r.aretes.len() => {
+                let e = &r.aretes[j];
+                let (a, bb) = (&r.sommets[e.a], &r.sommets[e.b]);
+                cx.note(&mut b, &format!("Arête {} : {} – {}, {} mm", j + 1, a.nom, bb.nom, fr(net((distance(a.p, bb.p) * 100.0).round() / 100.0))));
+                match cx.liens(&mut b, lien(3), &["Couper l'arête", "Supprimer l'arête"]) {
+                    Some(0) => geste = Some(GesteReseau::Couper(j)),
+                    Some(_) => geste = Some(GesteReseau::SupprimerArete(j)),
+                    None => {}
+                }
+            }
+            _ => {
+                cx.note(&mut b, "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir.");
+                if cx.liens(&mut b, lien(4), &["Nouveau sommet"]).is_some() {
+                    geste = Some(GesteReseau::NouveauSommet);
+                }
+            }
+        }
+        cx.note(&mut b, "Grille, en mm :");
+        let t: Vec<String> = PAS.iter().map(|x| if (x - self.reseau_pas).abs() < 1e-12 { format!("[{}]", fr(*x)) } else { fr(*x) }).collect();
+        if let Some(k) = cx.liens(&mut b, lien(5), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            geste = Some(GesteReseau::Pas(PAS[k]));
+        }
+        if modifie {
+            match cx.liens(&mut b, lien(6), &["Enregistrer", "Abandonner"]) {
+                Some(0) => geste = Some(GesteReseau::Enregistrer),
+                Some(_) => geste = Some(GesteReseau::Abandonner),
+                None => {}
+            }
+        }
+        cx.body_end(b, &mut self.scrolls);
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.active = f;
+            self.avis_reseaux = None;
+            self.saisie = Some(n);
+        }
+        if let Some(g) = geste {
+            self.active = f;
+            match self.geste_reseau(f, g) {
+                Ok(m) => self.avis_reseaux = m,
+                Err(x) => self.avis_reseaux = Some(x),
+            }
+        }
+    }
+
+    /// La section Réseaux du panneau Profils et réseaux : la bibliothèque, le nom
+    /// du réseau choisi, Copier et Supprimer.
+    pub(super) fn section_reseaux(&mut self, cx: &mut Cx, b: &mut Body, nouvelle: &mut Option<Saisie>) {
+        let nouveau = cx.section_lien(b, sub_id(PANNEAU_RESEAUX, 1), "RÉSEAUX", "Nouveau");
+        if let Some(x) = &self.avis_reseaux {
+            cx.note(b, x);
+        }
+        let liste = self.bibliotheque_reseaux();
+        if liste.is_empty() {
+            cx.note(b, "Aucun réseau dans Briques/reseaux.");
+        }
+        let mut choix: Option<Option<String>> = None;
+        // 0 : copier, 1 : demander la corbeille, 2 : confirmer, 3 : renoncer
+        let mut geste: Option<usize> = None;
+        let choisi = self.reseau_copie.as_ref().map(|c| (c.reseau.clone(), c.modifie));
+        for (i, x) in liste.iter().enumerate() {
+            let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
+            let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
+            let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
+            if cx.row_info(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, None, &info, est) {
+                choix = Some(if est { None } else { Some(x.id.clone()) });
+            }
+            if !est {
+                continue;
+            }
+            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, |k| sub_id(CHAMPS_RESEAU, 1_000_000 + k), "nom", vec![(Champ::NomReseau, vu.nom.clone())], 0, &x.id);
+            cx.note(b, &format!("Briques/reseaux/{}.{}", x.id, crate::reseau::EXT));
+            if self.jeter_reseau {
+                cx.note(b, "Mettre ce réseau à la corbeille ?");
+                match cx.liens(b, sub_id(PANNEAU_RESEAUX, 4), &["Confirmer la suppression", "Fermer"]) {
+                    Some(0) => geste = Some(2),
+                    Some(_) => geste = Some(3),
+                    None => {}
+                }
+            } else {
+                match cx.liens(b, sub_id(PANNEAU_RESEAUX, 5), &["Copier", "Supprimer le réseau"]) {
+                    Some(0) => geste = Some(0),
+                    Some(_) => geste = Some(1),
+                    None => {}
+                }
+            }
+        }
+        let r = if nouveau {
+            self.nouveau_reseau().map(|_| None)
+        } else if let Some(c) = choix {
+            self.choisir_reseau(c).map(|_| None)
+        } else {
+            match geste {
+                Some(0) => self.copier_reseau().map(|_| None),
+                Some(1) => {
+                    self.jeter_reseau = true;
+                    Ok(None)
+                }
+                Some(2) => self.supprimer_reseau().map(Some),
+                Some(_) => {
+                    self.jeter_reseau = false;
+                    Ok(None)
+                }
+                None => Err(String::new()),
+            }
+        };
+        match r {
+            Ok(m) => self.avis_reseaux = m,
+            Err(x) if !x.is_empty() => self.avis_reseaux = Some(x),
+            Err(_) => {}
+        }
+    }
+
+    /// L'état du réseau choisi, pour le pilote.
+    fn etat_reseau(&self) -> String {
+        let Some(c) = &self.reseau_copie else { return "aucun réseau choisi".into() };
+        let r = &c.reseau;
+        let mut l = vec![format!("{} « {} »{} : {}", r.id, r.nom, if c.modifie { " (modifié)" } else { "" }, resume(r))];
+        for (i, s) in r.sommets.iter().enumerate() {
+            let cin = if s.cintrage > 0.0 { format!(" cintrage {}", fr(s.cintrage)) } else { String::new() };
+            l.push(format!("  sommet {} {} {} {} {}{cin} (degré {})", i + 1, s.nom, fr(s.p[0]), fr(s.p[1]), fr(s.p[2]), r.degre(i)));
+        }
+        for (j, e) in r.aretes.iter().enumerate() {
+            let (a, b) = (r.sommets.get(e.a).map_or("?", |s| s.nom.as_str()), r.sommets.get(e.b).map_or("?", |s| s.nom.as_str()));
+            l.push(format!("  arête {} {a} {b}", j + 1));
+        }
+        for d in r.defauts() {
+            l.push(format!("  défaut : {d}"));
+        }
+        l.push(format!("  choisi : {}", match self.reseau_choix {
+            Some(ChoixReseau::Sommet(i)) => r.sommets.get(i).map_or("?".into(), |s| format!("sommet {}", s.nom)),
+            Some(ChoixReseau::Arete(j)) => format!("arête {}", j + 1),
+            None => "rien".into(),
+        }));
+        if let Some(a) = self.reseau_relier.and_then(|a| r.sommets.get(a)) {
+            l.push(format!("  à relier : {}", a.nom));
+        }
+        l.push(format!("  grille {} mm", fr(self.reseau_pas)));
+        l.join("\n")
+    }
+
+    /// Un sommet désigné par son nom ou son rang (compté depuis 1).
+    fn sommet_designe(&self, x: &str) -> Result<usize, String> {
+        let r = &self.reseau_copie.as_ref().ok_or("aucun réseau choisi")?.reseau;
+        r.sommet(x).or_else(|| x.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).filter(|k| *k < r.sommets.len())).ok_or(format!("pas de sommet {x}"))
+    }
+
+    /// Les commandes du pilote des réseaux.
+    pub(super) fn piloter_reseaux(&mut self, m: &[String]) -> Result<String, String> {
+        let reste = m.get(1..).map(|x| x.join(" ")).unwrap_or_default();
+        let nombre = |i: usize| -> Result<f64, String> { lire_nombre(m.get(i).ok_or(format!("{} : un nombre attendu", m[0]))?) };
+        match m[0].as_str() {
+            "reseaux" => Ok(self
+                .bibliotheque_reseaux()
+                .iter()
+                .map(|r| {
+                    let choisi = if self.reseau_copie.as_ref().is_some_and(|c| c.reseau.id == r.id) { " (choisi)" } else { "" };
+                    format!("{} « {} » : {}{choisi}", r.id, r.nom, resume(r))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")),
+            "reseau" => {
+                if reste.is_empty() {
+                    return Ok(self.etat_reseau());
+                }
+                let id = if reste == "aucun" {
+                    None
+                } else {
+                    Some(self.bibliotheque_reseaux().iter().find(|r| r.id == reste || r.nom.eq_ignore_ascii_case(&reste)).map(|r| r.id.clone()).ok_or(format!("réseau inconnu : {reste}"))?)
+                };
+                self.choisir_reseau(id)?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-nouveau" => self.nouveau_reseau().map(|id| format!("{id} créé et choisi")),
+            "reseau-copier" => self.copier_reseau().map(|id| format!("{id} créé et choisi")),
+            "reseau-corbeille" => self.supprimer_reseau(),
+            "reseau-enregistrer" => self.enregistrer_reseau(),
+            "reseau-abandonner" => self.abandonner_reseau().map(|_| self.etat_reseau()),
+            "reseau-nom" => {
+                let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
+                self.modifier_reseau(&id, &Champ::NomReseau, &reste)?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-sommet" => {
+                // reseau-sommet <nom|n> [x y z] : choisir le sommet, et le poser
+                let i = self.sommet_designe(m.get(1).ok_or("reseau-sommet <nom|n> [x y z]")?)?;
+                self.reseau_choix = Some(ChoixReseau::Sommet(i));
+                if m.len() >= 5 {
+                    let q = [net(nombre(2)?), net(nombre(3)?), net(nombre(4)?)];
+                    self.modifier_reseau_copie(|r| {
+                        r.sommets[i].p = q;
+                        Ok(())
+                    })?;
+                }
+                Ok(self.etat_reseau())
+            }
+            "reseau-arete" => {
+                let r = &self.reseau_copie.as_ref().ok_or("aucun réseau choisi")?.reseau;
+                let j = m.get(1).and_then(|x| x.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).filter(|j| *j < r.aretes.len()).ok_or("reseau-arete <n> (compté depuis 1)")?;
+                self.reseau_choix = Some(ChoixReseau::Arete(j));
+                Ok(self.etat_reseau())
+            }
+            "reseau-renommer" | "reseau-cintrage" => {
+                let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
+                let champ = if m[0] == "reseau-renommer" { Champ::NomSommet } else { Champ::Cintrage };
+                self.modifier_reseau(&id, &champ, &reste)?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-relier" => {
+                let a = self.sommet_designe(m.get(1).ok_or("reseau-relier <a> <b>")?)?;
+                let b = self.sommet_designe(m.get(2).ok_or("reseau-relier <a> <b>")?)?;
+                self.modifier_reseau_copie(|r| r.relier(a, b))?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-prolonger" => {
+                let i = self.sommet_choisi()?;
+                self.geste_reseau(self.active, GesteReseau::Prolonger(i))?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-couper" => {
+                let Some(ChoixReseau::Arete(j)) = self.reseau_choix else { return Err("aucune arête choisie".into()) };
+                self.geste_reseau(self.active, GesteReseau::Couper(j))?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-supprimer" => {
+                let g = match self.reseau_choix {
+                    Some(ChoixReseau::Sommet(i)) => GesteReseau::SupprimerSommet(i),
+                    Some(ChoixReseau::Arete(j)) => GesteReseau::SupprimerArete(j),
+                    None => return Err("rien de choisi".into()),
+                };
+                self.geste_reseau(self.active, g)?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-pas" => {
+                let x = lire_nombre(&reste)?;
+                if x <= 0.0 {
+                    return Err("un pas positif".into());
+                }
+                self.reseau_pas = x;
+                Ok(format!("grille de {} mm", fr(x)))
+            }
+            "reseau-ecran" => {
+                // Les sommets et les flèches à l'écran, dans la cellule active
+                let f = self.active;
+                if self.mode(f) != MODE_RESEAU {
+                    return Err("la cellule active n'est pas en mode Réseau".into());
+                }
+                let zone = self.surface.placees().iter().find(|p| p.id == f).map(|p| zones_reseau(p.contenu).0).ok_or("cellule non placée")?;
+                let cam = self.cellules.get(&f).map(|c| c.cam).ok_or("cellule inconnue")?;
+                let r = &self.reseau_copie.as_ref().ok_or("aucun réseau choisi")?.reseau;
+                let pj = Projo::new(&cam, zone);
+                let mut l = vec![format!("vue {} {} {} {}", zone.x.round(), zone.y.round(), zone.w.round(), zone.h.round())];
+                for s in &r.sommets {
+                    l.push(pj.ecran(s.p).map_or(format!("{} derrière l'œil", s.nom), |e| format!("{} {} {}", s.nom, e[0].round(), e[1].round())));
+                }
+                if let Ok(i) = self.sommet_choisi() {
+                    let dp = self.reseau_dp;
+                    for (k, p, _, ppmm) in pj.fleches(r.sommets[i].p, 60.0 * dp) {
+                        l.push(format!("flèche {} {} {} ({:.1} px/mm)", ["x", "y", "z"][k], p[0].round(), p[1].round(), ppmm));
+                    }
+                }
+                Ok(l.join("\n"))
+            }
+            _ => Ok(self.etat_reseau()),
+        }
+    }
+}

@@ -357,6 +357,27 @@ revient à son départ, par un segment droit si son dernier point n'y est pas.
 Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
 `pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong`.
 
+## Réseau
+
+Des sommets 3D reliés par des arêtes (1.50), un fichier
+`reseaux/<id>.reseau`, cotes en millimètres, Y vertical :
+
+    format = briques-reseau 1
+    id = rs-coude
+    nom = coude
+    sommet = s1 0 0 0
+    sommet = s2 40 0 0 cintrage 15
+    sommet = s3 40 40 0
+    arete = s1 s2
+    arete = s2 s3
+
+`sommet = nom x y z` ; le nom, sans espace, est unique dans le réseau.
+`cintrage r` (facultatif) donne le rayon du coude cintré à ce sommet, pour la
+tubulure à venir (0 ou absent : onglet vif). `arete = a b` relie deux sommets
+par leur nom ; ce qui suit les deux noms est réservé (une section le long de
+l'arête, plus tard) et gardé tel quel. Au premier lancement, sans dossier
+`reseaux`, sont écrits : `rs-coude` et `rs-collecteur`.
+
 ## Dans l'espace
 
 Un verse qui montre une construction l'enregistre dans

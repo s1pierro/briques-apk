@@ -354,7 +354,7 @@ fn dedans(pc: &Piece, p: [f64; 3]) -> bool {
 }
 
 /// Le rayon du doigt (x, y) dans la vue de la caméra `c` (rectangle `r`).
-fn rayon(c: &Camera, r: Rect, x: f32, y: f32) -> ([f64; 3], [f64; 3]) {
+pub(super) fn rayon(c: &Camera, r: Rect, x: f32, y: f32) -> ([f64; 3], [f64; 3]) {
     let (_, _, oeil) = vue(c, r);
     let o: [f64; 3] = oeil.map(|v| v as f64);
     let cible: [f64; 3] = c.target.map(|v| v as f64);
@@ -487,7 +487,7 @@ impl App {
     /// Les doigts dans les cellules Assembleur (`placees` : leur id et leur
     /// rectangle) : saisir une brique, suivre le glisser, poser au lever. À appeler
     /// avant que le geste de l'espace ne tourne les vues.
-    pub(super) fn gestes_assembleur(&mut self, cx: &mut Cx, placees: &[(CelluleId, Rect)]) {
+    pub(super) fn gestes_assembleur(&mut self, cx: &mut Cx, placees: &[(CelluleId, Rect)], neufs: &[(i32, f32, f32)]) {
         // Les réglages d'un curseur s'écrivent quand plus aucun doigt n'est posé
         if cx.ui.doigts() == 0 {
             if let Some(vi) = self.brouillon_a_ecrire.take() {
@@ -496,9 +496,8 @@ impl App {
                 }
             }
         }
-        let neufs = cx.ui.doigts_neufs();
         if self.glisse.is_none() && cx.ui.doigts() == 1 {
-            for (doigt, x, y) in neufs {
+            for &(doigt, x, y) in neufs {
                 let Some(&(f, r)) = placees.iter().find(|(f, r)| r.contains(x, y) && self.mode(*f) == MODE_ASSEMBLEUR) else { continue };
                 if let Some(prise) = self.saisir(f, r, x, y) {
                     cx.ui.capturer(doigt, GLISSE);
