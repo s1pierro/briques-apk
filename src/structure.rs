@@ -540,6 +540,7 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<
     let reste = a.etapes[i].renvois.iter().find(|(k, _)| k == garder).map(|(_, r)| r.clone()).ok_or("rien à garder : la ligne ne se retire pas")?;
     position(a, &reste)?;
     let mut avant = utilisees(a);
+    let est_libre = libre(a, id);
     if detacher {
         for (k, r) in &a.etapes[i].renvois {
             if k != garder {
@@ -548,15 +549,17 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<
         }
     }
     // L'opération qui portait le nom d'une chose et se réduit à une forme
-    // devient son enveloppe : la chose garde son nom, la forme le sien
-    // Une chose réduite à son départ-chose (voir `depart_chose`) : nommée, elle
-    // garde son nom autour de lui ; sinon, ce qui l'utilisait utilise la chose
-    // du départ, et le marqueur part
+    // devient son enveloppe : la chose garde son nom, la forme le sien ; de même
+    // autour d'un départ-chose (voir `depart_chose`)
     let garder_nom = nommee(&a.etapes[i]) && a.etape(&reste).is_some_and(|r| (r.renvois.is_empty() && r.nom != a.etapes[i].nom) || depart_chose(r));
-    let reste = match a.etape(&reste) {
-        Some(r) if depart_chose(r) && !garder_nom && !transformee(&a.etapes[i]) => r.renvois[0].1.clone(),
-        _ => reste,
-    };
+    // Le reste est un départ-chose : la chose qu'il marque
+    let marquee = a.etape(&reste).filter(|r| depart_chose(r)).map(|r| r.renvois[0].1.clone());
+    // Une chose libre (rien ne l'utilise) : ce qui reste devient la chose libre,
+    // et le ramassage ne doit pas l'emporter (un marqueur seul n'est pas une
+    // chose : c'est celle qu'il marque)
+    if est_libre {
+        avant.remove(marquee.as_ref().unwrap_or(&reste));
+    }
     let e = &mut a.etapes[i];
     if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] || garder_nom {
         e.genre = "union".into();
@@ -564,6 +567,19 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<
         e.nombres.clear();
     } else {
         rediriger(a, id, &reste, id);
+        // Un marqueur garde son sens au départ d'une chose (en a, en src) : il
+        // reste, rien ne s'y dissout ; en opérande b ou en racine, la chose
+        // qu'il marque prend sa place
+        if let Some(c) = &marquee {
+            for e in a.etapes.iter_mut() {
+                for (_, r) in e.renvois.iter_mut().filter(|(k, r)| k == "b" && r == &reste) {
+                    *r = c.clone();
+                }
+            }
+            if a.racine == reste {
+                a.racine = c.clone();
+            }
+        }
         // Une chose qui se réduit à une autre opération lui laisse son nom
         if a.etape(&reste).is_some_and(|r| !r.renvois.is_empty()) {
             transmettre_nom(a, id, &reste);
@@ -628,6 +644,25 @@ pub fn nommer_chose(a: &mut Arbre, id: &str, nom: &str, graine: &mut u64) -> Res
 /// Une union d'un seul opérande, sans transformation : une enveloppe.
 fn enveloppe(e: &Etape) -> bool {
     e.genre == "union" && e.renvois.len() == 1 && e.renvois[0].0 == "a" && e.translation == [0.0; 3] && e.rotation == [0.0; 3] && e.echelle == [1.0; 3]
+}
+
+/// Le mode Recette : dissout le départ-chose `id` (son marqueur) dans la chose
+/// qui le prend pour départ : ses étapes deviennent les premières de celle-ci,
+/// sans rien changer à la géométrie. Refusé pour une chose qui sert aussi
+/// ailleurs (il faudrait la dupliquer).
+pub fn dissoudre(a: &mut Arbre, id: &str) -> Result<(), String> {
+    let i = position(a, id)?;
+    if !depart_chose(&a.etapes[i]) {
+        return Err("seule une chose au départ d'une autre se dissout".into());
+    }
+    let c = a.etapes[i].renvois[0].1.clone();
+    if a.etapes.iter().flat_map(|e| e.renvois.iter()).filter(|(_, r)| *r == c).count() > 1 {
+        return Err("cette chose sert aussi ailleurs : elle ne se dissout pas".into());
+    }
+    rediriger(a, id, &c, id);
+    a.etapes.retain(|e| e.id != id);
+    ordonner(a);
+    Ok(())
 }
 
 /// Le nom du marqueur d'un départ-chose (voir `depart_chose`).
@@ -941,9 +976,11 @@ pub fn reecrire_chose(a: &mut Arbre, haut: &str, pas: &[Pas], graine: &mut u64) 
     }
     // Les enveloppes qui ne portent plus rien, et les marqueurs qui ne marquent
     // plus rien
-    let mut parties: HashSet<String> = enveloppes.into_iter().filter(|x| !servies.contains(x) && !(garder_haut && x == haut)).collect();
+    let parties: HashSet<String> = enveloppes.into_iter().filter(|x| !servies.contains(x) && !(garder_haut && x == haut)).collect();
+    a.etapes.retain(|e| !parties.contains(&e.id));
+    // Après les enveloppes parties : l'une d'elles pouvait contenir un marqueur
     let encore = utilisees(a);
-    parties.extend(demarques.into_iter().filter(|x| !encore.contains(x)));
+    let parties: HashSet<String> = demarques.into_iter().filter(|x| !encore.contains(x)).collect();
     a.etapes.retain(|e| !parties.contains(&e.id));
     ordonner(a);
     Ok(nouveau)

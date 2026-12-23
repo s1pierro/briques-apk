@@ -1301,6 +1301,11 @@ pub struct App {
     /// Après un geste de la Recette : amener à l'écran la ligne choisie et son
     /// atelier (ce que le geste a créé ou changé).
     amener_recette: bool,
+    /// Le diagramme de l'arbre, dans l'en-tête de la Recette : déplié.
+    diagramme_ouvert: bool,
+    /// Une image de plus à dessiner sans attendre un événement : la vue a bougé
+    /// après le dessin de celle-ci (l'amener de la Recette).
+    image_de_plus: bool,
     /// La procédure choisie des cellules Procédures et Aperçu, les valeurs d'essai
     /// de chaque procédure (paramètre → valeur ; `echelle`), l'aperçu calculé et
     /// celui en calcul (clé, résultat, arrêt).
@@ -1430,6 +1435,8 @@ impl App {
             edition_couleur: None,
             aspect_deplie: None,
             amener_recette: false,
+            diagramme_ouvert: true,
+            image_de_plus: false,
             procedure_choisie: None,
             essais: HashMap::new(),
             apercu: None,
@@ -1478,7 +1485,7 @@ impl App {
 
     /// Vrai s'il faut redessiner sans attendre un événement.
     pub fn animating(&self) -> bool {
-        self.shell.animating() || self.clavier.anime() || self.calcul.is_some() || self.apercu_calcul.is_some() || self.en_attente()
+        self.image_de_plus || self.shell.animating() || self.clavier.anime() || self.calcul.is_some() || self.apercu_calcul.is_some() || self.en_attente()
     }
 
     /// Les réglages de l'interface à enregistrer.
@@ -3790,6 +3797,7 @@ impl App {
 
     pub fn frame(&mut self, cx: &mut Cx, screen: Rect, dt: f32) -> Scene {
         cx.theme = self.theme;
+        self.image_de_plus = false;
         self.suivre_calcul();
         self.suivre_apercu();
         // Le stockage est lu dès que l'accès aux fichiers est accordé

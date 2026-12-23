@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.10.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.10.1/briques-1.10.1.apk)
+**Télécharger :** [briques-1.20.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.20/briques-1.20.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -78,7 +78,10 @@ Le mode Recette, expérimental, présente le même arbre autrement : chaque
 l'intersection, **‖** garde l'exclusion, ce qui n'est que dans l'un ou l'autre),
 suivies des déplacements, rotations, mises à l'échelle et répétitions qui
 s'appliquent à tout ce qui précède. La racine, marquée d'une couronne, vient en
-dernier ; l'en-tête permet de renommer la brique. Toucher une étape la choisit,
+dernier ; l'en-tête permet de renommer la brique, et montre, repliable
+derrière la ligne *diagramme*, le diagramme de son arbre : les opérations aux
+couleurs de leurs signes, les feuilles à celles des primitives et procédures,
+les transformations et répétitions en bleu. Toucher une étape la choisit,
 elle seule, et ouvre sous elle ses champs (paramètres, x y z, × n et pas) et ses
 gestes : un sélecteur de quatre signes change l'opération, et une ligne
 *Insérer* avant et après l'étape choisie (*Ajouter* après la dernière) y place
@@ -93,7 +96,8 @@ précède. *Monter* et *Descendre* changent l'ordre des étapes d'une chose quan
 l'échange garde un sens (une soustraction ne commence pas une chose). Une chose
 peut en prendre une autre pour départ : elle reste alors une chose, sur sa
 ligne, au lieu de se fondre dans celle qui l'emploie ; une chose peut ainsi
-n'être que l'union d'autres choses.
+n'être que l'union d'autres choses. *Dissoudre la chose*, sur ce départ, fait
+de ses étapes les premières de la chose qui l'emploie.
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
 en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »), qui

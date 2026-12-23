@@ -23,6 +23,7 @@ use super::*;
 const RECETTE: Id = id("recette");
 const LIGNES_RECETTE: Id = id("lignes-recette");
 const ATELIER: Id = id("atelier-recette");
+const DIAGRAMME: Id = id("diagramme-recette");
 const CHAMPS_RECETTE: Id = id("champs-recette");
 const ACTIONS_RECETTE: Id = id("actions-recette");
 const NOUVELLE_CHOSE: Id = id("nouvelle-chose");
@@ -221,6 +222,8 @@ pub(super) enum GesteRecette {
     Voir(String),
     /// Prendre la chose choisie (son titre) pour racine de la brique.
     Racine,
+    /// Dissoudre la chose au départ (la ligne choisie) dans celle qui l'emploie.
+    Dissoudre,
     /// Une copie indépendante et libre de la chose choisie (son titre).
     Dupliquer,
     /// Monter (vrai) ou descendre la ligne choisie d'un cran dans sa chose.
@@ -560,6 +563,126 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
     (l.choses, hors)
 }
 
+/// Un nœud du diagramme de l'arbre : une opération (sa couleur, a, b), une étape
+/// à un seul enfant (sa couleur, sa taille relative : une répétition, une
+/// transformation), une feuille (primitive, procédure).
+enum Noeud {
+    Op(Color, Box<Noeud>, Option<Box<Noeud>>),
+    Un(Color, f32, Box<Noeud>),
+    Feuille(Color),
+}
+
+/// Le nœud de l'étape `i`, et ce qu'elle utilise. Les enveloppes et les marqueurs
+/// (unions d'un seul opérande) ne se dessinent pas, leurs transformations si ; une
+/// chose employée deux fois se dessine à chacune de ses places. `pile` : les
+/// étapes en cours (un arbre bouclé s'arrête) ; `budget` : le nombre de nœuds
+/// qui reste.
+fn noeud(a: &Arbre, rang: &HashMap<&str, usize>, i: usize, pile: &mut Vec<usize>, budget: &mut usize) -> Noeud {
+    if pile.contains(&i) || *budget == 0 {
+        return Noeud::Feuille(GRIS);
+    }
+    *budget -= 1;
+    pile.push(i);
+    let e = &a.etapes[i];
+    let r = |k: &str| e.renvois.iter().find(|(x, _)| x == k).and_then(|(_, id)| rang.get(id.as_str()).copied());
+    let base = match e.genre.as_str() {
+        "union" | "subtract" | "intersect" | "xor" => match (r("a"), r("b")) {
+            (Some(x), Some(y)) => {
+                let na = noeud(a, rang, x, pile, budget);
+                let nb = noeud(a, rang, y, pile, budget);
+                Noeud::Op(Signe::de(&e.genre).couleur(), Box::new(na), Some(Box::new(nb)))
+            }
+            (Some(x), None) | (None, Some(x)) => noeud(a, rang, x, pile, budget),
+            (None, None) => Noeud::Feuille(GRIS),
+        },
+        "repeat" => match r("src") {
+            Some(x) => Noeud::Un(BLEU, 1.0, Box::new(noeud(a, rang, x, pile, budget))),
+            None => Noeud::Feuille(BLEU),
+        },
+        "procedure" => Noeud::Feuille(JAUNE),
+        _ => Noeud::Feuille(GRIS),
+    };
+    pile.pop();
+    if transformee(e) { Noeud::Un(BLEU, 0.6, Box::new(base)) } else { base }
+}
+
+/// Un nœud placé : sa colonne, sa rangée, sa couleur, sa taille relative, ses
+/// enfants (indices), et s'il est une feuille.
+struct Place {
+    col: f32,
+    rang: usize,
+    couleur: Color,
+    taille: f32,
+    enfants: Vec<usize>,
+    feuille: bool,
+}
+
+/// Place `n` à la rangée `rang` : une colonne par feuille, de gauche à droite ;
+/// un nœud dans la colonne de son premier enfant (l'opérande a). Rend son indice.
+fn placer(n: &Noeud, rang: usize, col: &mut usize, out: &mut Vec<Place>) -> usize {
+    let p = match n {
+        Noeud::Feuille(c) => {
+            *col += 1;
+            Place { col: (*col - 1) as f32, rang, couleur: *c, taille: 1.0, enfants: Vec::new(), feuille: true }
+        }
+        Noeud::Un(c, t, e) => {
+            let k = placer(e, rang + 1, col, out);
+            Place { col: out[k].col, rang, couleur: *c, taille: *t, enfants: vec![k], feuille: false }
+        }
+        Noeud::Op(c, x, y) => {
+            let ka = placer(x, rang + 1, col, out);
+            let mut enfants = vec![ka];
+            if let Some(y) = y {
+                enfants.push(placer(y, rang + 1, col, out));
+            }
+            Place { col: out[ka].col, rang, couleur: *c, taille: 1.0, enfants, feuille: false }
+        }
+    };
+    out.push(p);
+    out.len() - 1
+}
+
+/// Le diagramme de l'arbre de la brique, depuis la racine, à la largeur du corps :
+/// l'opérande a descend tout droit, b part à droite puis descend ; la racine en
+/// haut à gauche, les feuilles alignées en bas. Ni nom ni toucher : une vue
+/// d'ensemble.
+fn diagramme(cx: &mut Cx, b: &mut Body, a: &Arbre) {
+    let rang: HashMap<&str, usize> = a.etapes.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+    let Some(&r) = rang.get(a.racine.as_str()) else { return };
+    let (mut pile, mut budget) = (Vec::new(), 4000usize);
+    let arbre = noeud(a, &rang, r, &mut pile, &mut budget);
+    let (mut col, mut places) = (0usize, Vec::new());
+    placer(&arbre, 0, &mut col, &mut places);
+    let bas = places.iter().map(|p| p.rang).max().unwrap_or(0);
+    let dp = cx.dp;
+    let pas_x = (b.w / col.max(1) as f32).min(26.0 * dp);
+    let pas_y = (300.0 * dp / (bas + 1) as f32).clamp(8.0 * dp, 20.0 * dp);
+    let d = (pas_x * 0.7).min(pas_y * 0.75).clamp(3.0 * dp, 12.0 * dp);
+    let (x0, y0) = (b.x + pas_x / 2.0, b.y + d / 2.0 + 4.0 * dp);
+    let pos = |p: &Place| [x0 + p.col * pas_x, y0 + if p.feuille { bas } else { p.rang } as f32 * pas_y];
+    let branche: Color = [0x6E, 0x76, 0x86, 255];
+    let epais = (d * 0.25).max(1.2 * dp);
+    for p in &places {
+        let [px, py] = pos(p);
+        for &k in &p.enfants {
+            let [qx, qy] = pos(&places[k]);
+            if (qx - px).abs() < 0.5 {
+                cx.dl.line([px, py], [qx, qy], epais, branche);
+            } else {
+                // En équerre : à droite à la hauteur du parent, puis vers le bas
+                cx.dl.line([px, py], [qx + epais / 2.0, py], epais, branche);
+                cx.dl.line([qx, py], [qx, qy], epais, branche);
+            }
+        }
+    }
+    for p in &places {
+        let [px, py] = pos(p);
+        let t = d * p.taille;
+        cx.dl.rrect(Rect::new(px - t / 2.0, py - t / 2.0, t, t), t / 2.0, p.couleur);
+    }
+    b.y = y0 + bas as f32 * pas_y + d / 2.0 + 8.0 * dp;
+}
+
 /// Pour monter (descendre) d'un cran la ligne choisie : le haut de sa chose, ses
 /// lignes dans le nouvel ordre, et la place de la ligne ensuite. Le départ ne
 /// s'échange qu'avec une union, une intersection ou une exclusion, où l'ordre ne
@@ -883,6 +1006,9 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 if par.is_some() {
                     l.push(("Retirer la ligne", GesteRecette::Retirer { confirme: false }));
                 } else {
+                    if de_chose && structure::depart_chose(et) {
+                        l.push(("Dissoudre la chose", GesteRecette::Dissoudre));
+                    }
                     cx.note(b, "Le départ de la chose : les lignes suivantes agissent sur lui.");
                 }
                 let t: Vec<&str> = l.iter().map(|x| x.0).collect();
@@ -985,6 +1111,14 @@ impl App {
                 }
             }
             b.y = y + h + 6.0 * dp;
+        }
+        // Le diagramme de l'arbre, repliable
+        let mut basculer_diagramme = false;
+        if cx.note_depliable(&mut b, sub_id(DIAGRAMME, f as usize), self.diagramme_ouvert, "diagramme", "", false, &[]) {
+            basculer_diagramme = true;
+        }
+        if self.diagramme_ouvert {
+            diagramme(cx, &mut b, a);
         }
         let etat = if !self.modifiee(e) { "copie de travail, non modifiée".to_string() } else { format!("copie de travail, {} modifications", e.revision) };
         let mut note = format!("{} chose{} · {etat} ; la couronne marque la racine.", choses.len(), if choses.len() > 1 { "s" } else { "" });
@@ -1240,8 +1374,14 @@ impl App {
                 let decale = if y1 > vue.bottom() { (y1 - vue.bottom()).min(y0 - vue.y) } else if y0 < vue.y { y0 - vue.y } else { 0.0 };
                 if let Some(x) = self.scrolls.get_mut(&id_corps).filter(|_| decale != 0.0) {
                     x.0 += decale;
+                    // Cette image est dessinée : la suivante montre la vue décalée,
+                    // sans attendre un toucher
+                    self.image_de_plus = true;
                 }
             }
+        }
+        if basculer_diagramme {
+            self.diagramme_ouvert = !self.diagramme_ouvert;
         }
         if let Some(k) = deplier {
             if !self.deplies.remove(&k) {
@@ -1496,6 +1636,19 @@ impl App {
                 self.menu_recette = None;
                 self.ligne_recette = neuve;
             }
+            GesteRecette::Dissoudre => {
+                let s = sel.ok_or("aucune ligne choisie")?;
+                let mut haut = None;
+                self.structurer(vi, |a, _| {
+                    // La chose qui l'emploie : choisie ensuite par son titre
+                    let (choses, _) = recettes(a, None);
+                    haut = choses.iter().find(|c| c.lignes.iter().any(|l| l.choix(a, vi) == s)).map(|c| a.etapes[c.etape].id.clone());
+                    structure::dissoudre(a, &s.etape)?;
+                    Ok(haut.clone())
+                })?;
+                self.menu_recette = None;
+                self.ligne_recette = haut.and_then(|h| choisir(h, Partie::Titre));
+            }
             GesteRecette::Racine => {
                 let id = titre()?;
                 self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| Some(id.clone())))?;
@@ -1536,7 +1689,7 @@ impl App {
     /// Pour le pilote : recette [aucune | ligne <chose> <ligne, 0 : le titre> |
     /// signe <+|-|&> | ajouter <+|-|&> <primitive | chose n> | ajouter
     /// <deplacer|tourner|echelle|repeter> | retirer | voir | racine |
-    /// nouvelle <primitive | procedure id | chose n>].
+    /// nouvelle <primitive | procedure id | chose n> | dissoudre].
     /// Retirer le titre d'une chose libre la supprime. Les valeurs se
     /// règlent avec la commande valeur.
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
@@ -1625,6 +1778,7 @@ impl App {
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
+            "dissoudre" => GesteRecette::Dissoudre,
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
