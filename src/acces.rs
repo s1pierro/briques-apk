@@ -29,6 +29,10 @@ const GET_METHOD_ID: usize = 33;
 const CALL_OBJECT_METHOD_A: usize = 36;
 const CALL_INT_METHOD_A: usize = 51;
 const CALL_VOID_METHOD_A: usize = 63;
+const GET_FIELD_ID: usize = 94;
+const GET_INT_FIELD: usize = 100;
+const SET_BOOLEAN_FIELD: usize = 105;
+const SET_INT_FIELD: usize = 109;
 const GET_STATIC_METHOD_ID: usize = 113;
 const CALL_STATIC_OBJECT_METHOD_A: usize = 116;
 const CALL_STATIC_BOOLEAN_METHOD_A: usize = 119;
@@ -38,6 +42,8 @@ const GET_STRING_UTF_CHARS: usize = 169;
 const RELEASE_STRING_UTF_CHARS: usize = 170;
 const NEW_OBJECT_ARRAY: usize = 172;
 const SET_OBJECT_ARRAY_ELEMENT: usize = 174;
+const NEW_INT_ARRAY: usize = 179;
+const GET_INT_ARRAY_REGION: usize = 203;
 const EXCEPTION_CHECK: usize = 228;
 
 /// Android 11 : l'API où apparaît l'accès à tous les fichiers.
@@ -262,6 +268,98 @@ pub unsafe fn batterie(env: *mut c_void, activite: Obj) -> Option<(u8, bool)> {
         let lire = |cle: &str| -> Option<i32> { j.entier(intent, get, &[j.texte(cle)? as Val, (-1i32) as u32 as Val]) };
         let (niveau, echelle, etat) = (lire("level")?, lire("scale")?, lire("status")?);
         (niveau >= 0 && echelle > 0).then(|| (((niveau * 100) / echelle).clamp(0, 100) as u8, etat == 2 || etat == 5))
+    })();
+    let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
+    pop(env, std::ptr::null_mut());
+    r
+}
+
+/// Une image (JPEG, PNG, WebP…) lue par le décodeur d'Android (`BitmapFactory`),
+/// réduite par puissances de deux jusqu'à tenir dans `cote_max` pixels : sa
+/// largeur, sa hauteur et ses pixels RGBA (non prémultipliés), de haut en bas.
+///
+/// # Safety
+/// `env` attaché au thread courant.
+pub unsafe fn image(env: *mut c_void, chemin: &str, cote_max: i32) -> Option<(usize, usize, Vec<u8>)> {
+    let j = Jni { env };
+    let push: unsafe extern "C" fn(*mut c_void, i32) -> i32 = j.f(PUSH_LOCAL_FRAME);
+    if push(env, 32) != 0 {
+        j.exception();
+        return None;
+    }
+    let r = (|| {
+        let kf = j.classe("android/graphics/BitmapFactory")?;
+        let ko = j.classe("android/graphics/BitmapFactory$Options")?;
+        let opts = j.nouveau(ko, "()V", &[])?;
+        let champ = |nom: &str, sig: &str| -> Option<Obj> {
+            let (n, s) = (CString::new(nom).ok()?, CString::new(sig).ok()?);
+            let g: unsafe extern "C" fn(*mut c_void, Obj, *const c_char, *const c_char) -> Obj = j.f(GET_FIELD_ID);
+            let id = g(env, ko, n.as_ptr(), s.as_ptr());
+            (!j.exception() && !id.is_null()).then_some(id)
+        };
+        let (bornes, reduction, largeur, hauteur) = (champ("inJustDecodeBounds", "Z")?, champ("inSampleSize", "I")?, champ("outWidth", "I")?, champ("outHeight", "I")?);
+        let mettre_bool: unsafe extern "C" fn(*mut c_void, Obj, Obj, u8) = j.f(SET_BOOLEAN_FIELD);
+        let mettre_int: unsafe extern "C" fn(*mut c_void, Obj, Obj, i32) = j.f(SET_INT_FIELD);
+        let lire_int: unsafe extern "C" fn(*mut c_void, Obj, Obj) -> i32 = j.f(GET_INT_FIELD);
+        let decoder = j.methode(kf, "decodeFile", "(Ljava/lang/String;Landroid/graphics/BitmapFactory$Options;)Landroid/graphics/Bitmap;", true)?;
+        let texte = j.texte16(chemin)?;
+        // D'abord la taille seule, pour choisir la réduction
+        mettre_bool(env, opts, bornes, 1);
+        let _ = j.objet_statique(kf, decoder, &[texte as Val, opts as Val]);
+        let (w0, h0) = (lire_int(env, opts, largeur), lire_int(env, opts, hauteur));
+        if w0 <= 0 || h0 <= 0 {
+            return None;
+        }
+        let mut s = 1;
+        while w0.max(h0) / s > cote_max {
+            s *= 2;
+        }
+        mettre_int(env, opts, reduction, s);
+        mettre_bool(env, opts, bornes, 0);
+        let bmp = j.objet_statique(kf, decoder, &[texte as Val, opts as Val])?;
+        let kb = j.classe_de(bmp);
+        let w = j.entier(bmp, j.methode(kb, "getWidth", "()I", false)?, &[])?;
+        let h = j.entier(bmp, j.methode(kb, "getHeight", "()I", false)?, &[])?;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        // Les pixels par bandes : un petit tableau Java, réutilisé
+        let pixels = j.methode(kb, "getPixels", "([IIIIIII)V", false)?;
+        let bande = h.min(64);
+        let nouveau: unsafe extern "C" fn(*mut c_void, i32) -> Obj = j.f(NEW_INT_ARRAY);
+        let tableau = nouveau(env, w * bande);
+        if j.exception() || tableau.is_null() {
+            return None;
+        }
+        let region: unsafe extern "C" fn(*mut c_void, Obj, i32, i32, *mut i32) = j.f(GET_INT_ARRAY_REGION);
+        let (wu, hu) = (w as usize, h as usize);
+        let mut px = vec![0u8; wu * hu * 4];
+        let mut tampon = vec![0i32; wu * bande as usize];
+        let mut y = 0;
+        while y < h {
+            let n = bande.min(h - y);
+            let args = [tableau as Val, 0, w as u32 as Val, 0, y as u32 as Val, w as u32 as Val, n as u32 as Val];
+            if !j.rien(bmp, pixels, &args) {
+                return None;
+            }
+            region(env, tableau, 0, w * n, tampon.as_mut_ptr());
+            if j.exception() {
+                return None;
+            }
+            // ARGB de Java vers RGBA
+            let debut = y as usize * wu * 4;
+            for (i, c) in tampon[..wu * n as usize].iter().enumerate() {
+                let c = *c as u32;
+                let o = debut + i * 4;
+                px[o] = (c >> 16) as u8;
+                px[o + 1] = (c >> 8) as u8;
+                px[o + 2] = c as u8;
+                px[o + 3] = (c >> 24) as u8;
+            }
+            y += n;
+        }
+        let _ = j.rien(bmp, j.methode(kb, "recycle", "()V", false)?, &[]);
+        Some((wu, hu, px))
     })();
     let pop: unsafe extern "C" fn(*mut c_void, Obj) -> Obj = j.f(POP_LOCAL_FRAME);
     pop(env, std::ptr::null_mut());

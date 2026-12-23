@@ -42,9 +42,17 @@ const UI_FS: &str = "#version 300 es
 precision highp float;
 in vec2 v_local; in vec4 v_shape; in vec2 v_uv; in vec4 v_color;
 uniform sampler2D u_atlas;
+uniform sampler2D u_photo;
 out vec4 o_color;
 void main() {
   float a;
+  if (v_shape.z < -2.5) {
+    // Une photo (le calque d'un profil), non prémultipliée
+    vec4 c = texture(u_photo, v_uv);
+    float b = c.a * v_color.a;
+    o_color = vec4(c.rgb * b, b);
+    return;
+  }
   if (v_shape.z < -1.5) {
     // Secteur d'anneau : rayons (x, y), angles (uv), écart sur les bords droits (w)
     float r = length(v_local);
@@ -161,6 +169,9 @@ pub struct Renderer {
     ui_vao: u32,
     ui_vbo: u32,
     atlas: u32,
+    /// La photo du calque (unité de texture 1) et le numéro de celle chargée.
+    photo: u32,
+    photo_num: std::cell::Cell<u64>,
     cube_program: u32,
     u_mvp: i32,
     u_color: i32,
@@ -259,6 +270,21 @@ impl Renderer {
                 (gl.glTexParameteri)(TEXTURE_2D, k, v);
             }
 
+            // La photo : une texture vide jusqu'au premier calque, lue sur l'unité 1
+            let mut photo = 0;
+            (gl.glGenTextures)(1, &mut photo);
+            (gl.glActiveTexture)(0x84C1);
+            (gl.glBindTexture)(TEXTURE_2D, photo);
+            (gl.glTexImage2D)(TEXTURE_2D, 0, 0x8058, 1, 1, 0, 0x1908, UBYTE, [0u8; 4].as_ptr() as *const c_void);
+            for (k, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812F), (0x2803, 0x812F)] {
+                (gl.glTexParameteri)(TEXTURE_2D, k, v);
+            }
+            (gl.glActiveTexture)(0x84C0);
+            (gl.glUseProgram)(ui_program);
+            (gl.glUniform1i)(loc(ui_program, "u_atlas"), 0);
+            (gl.glUniform1i)(loc(ui_program, "u_photo"), 1);
+            (gl.glUseProgram)(0);
+
             let mesh = cube_mesh();
             let (mut cube_vao, mut cube_vbo) = (0, 0);
             (gl.glGenVertexArrays)(1, &mut cube_vao);
@@ -272,8 +298,24 @@ impl Renderer {
             }
             (gl.glBindVertexArray)(0);
 
-            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, cube_program, u_mvp, u_color, u_mix, u_eclairage, u_alpha, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
+            Ok(Renderer { gl, ui_program, u_size, ui_vao, ui_vbo, atlas, photo, photo_num: std::cell::Cell::new(0), cube_program, u_mvp, u_color, u_mix, u_eclairage, u_alpha, u_oeil, u_model, cube_vao, chargees: RefCell::new(Vec::new()) })
         }
+    }
+
+    /// Charge la photo `num` (RGBA, de haut en bas) si ce n'est pas déjà fait.
+    pub fn charger_photo(&self, num: u64, w: usize, h: usize, rgba: &[u8]) {
+        if self.photo_num.get() == num || rgba.len() < w * h * 4 {
+            return;
+        }
+        let gl = &self.gl;
+        unsafe {
+            (gl.glActiveTexture)(0x84C1);
+            (gl.glBindTexture)(TEXTURE_2D, self.photo);
+            (gl.glPixelStorei)(0x0CF5, 1);
+            (gl.glTexImage2D)(TEXTURE_2D, 0, 0x8058, w as i32, h as i32, 0, 0x1908, UBYTE, rgba.as_ptr() as *const c_void);
+            (gl.glActiveTexture)(0x84C0);
+        }
+        self.photo_num.set(num);
     }
 
     pub fn gl(&self) -> &GlApi {
@@ -416,6 +458,8 @@ impl Renderer {
             (gl.glBlendFunc)(1, 0x0303); // couleurs prémultipliées
             (gl.glUseProgram)(self.ui_program);
             (gl.glUniform2f)(self.u_size, w, h);
+            (gl.glActiveTexture)(0x84C1);
+            (gl.glBindTexture)(TEXTURE_2D, self.photo);
             (gl.glActiveTexture)(0x84C0);
             (gl.glBindTexture)(TEXTURE_2D, self.atlas);
             if text.dirty {

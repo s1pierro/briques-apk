@@ -380,6 +380,17 @@ Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
 `pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong` (et
 `pf-cercle-16` depuis la 1.60).
 
+Un profil peut porter un calque (1.70), une photo du dossier `calques`
+(jpg, png ou webp) posée sous lui dans l'éditeur :
+
+    calque = 586 245 1350 -1.5 0.5 booster-profil.jpg
+
+soit le centre de la photo (x y, mm), sa largeur (mm ; la hauteur suit les
+proportions de l'image), son angle (degrés, sens direct), son opacité (0 à 1)
+et le nom du fichier, qui peut contenir des espaces. Le calque n'appartient
+qu'au fichier du profil : il ne fait pas partie de sa géométrie, n'est pas
+copié dans les briques et ne compte pas dans les empreintes de calcul.
+
 ## Réseau
 
 Des sommets 3D reliés par des arêtes (1.50), un fichier

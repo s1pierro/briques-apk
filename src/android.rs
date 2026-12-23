@@ -280,6 +280,11 @@ fn render_loop() -> Result<(), String> {
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = Instant::now();
 
+        // La photo d'un calque demandée à l'image d'avant, lue par Android
+        if let Some(chemin) = app.calque_a_lire() {
+            let r = env.and_then(|e| unsafe { crate::acces::image(e, &chemin.display().to_string(), 2048) });
+            app.calque_lu(r);
+        }
         let (w, h) = egl.size();
         crate::pilote::traiter(app, w, h, dp);
         dl.clear();
@@ -297,6 +302,9 @@ fn render_loop() -> Result<(), String> {
                 log(&format!("espace non enregistré : {e}"));
                 espace = None;
             }
+        }
+        if let Some(p) = app.photo() {
+            render.charger_photo(p.num, p.w, p.h, &p.rgba);
         }
         render.draw(w, h, &scene, &dl, &mut text);
         crate::pilote::apres_dessin(w as usize, h as usize, || render.lire_pixels(w as usize, h as usize));

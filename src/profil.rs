@@ -48,13 +48,124 @@ impl Segment {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Profil {
     pub id: String,
     pub nom: String,
     pub ferme: bool,
     pub depart: P,
     pub segments: Vec<Segment>,
+    /// La photo posée sous le profil dans l'éditeur (1.70) : gardée dans le
+    /// fichier du profil seulement, hors de sa géométrie (ni les briques ni les
+    /// empreintes de calcul ne la voient).
+    pub calque: Option<Calque>,
+}
+
+/// Deux profils sont égaux par leur géométrie et leur nom : le calque n'en fait
+/// pas partie.
+impl PartialEq for Profil {
+    fn eq(&self, o: &Profil) -> bool {
+        self.id == o.id && self.nom == o.nom && self.ferme == o.ferme && self.depart == o.depart && self.segments == o.segments
+    }
+}
+
+/// Une photo de `Briques/calques` posée sous un profil : son centre (mm), sa
+/// largeur (mm ; la hauteur suit les proportions de l'image), son angle (degrés,
+/// sens direct) et son opacité (0 à 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Calque {
+    pub fichier: String,
+    pub centre: P,
+    pub largeur: f64,
+    pub angle: f64,
+    pub opacite: f64,
+}
+
+impl Calque {
+    /// Les coins d'une image de `w` × `h` pixels posée selon le calque : haut
+    /// gauche, haut droit, bas gauche, bas droit (en mm, y vers le haut).
+    pub fn coins(&self, w: f64, h: f64) -> [P; 4] {
+        let (l, ht) = (self.largeur / 2.0, self.largeur * h / w.max(1.0) / 2.0);
+        let (s, c) = self.angle.to_radians().sin_cos();
+        let r = |x: f64, y: f64| [self.centre[0] + x * c - y * s, self.centre[1] + x * s + y * c];
+        [r(-l, ht), r(l, ht), r(-l, -ht), r(l, -ht)]
+    }
+
+    /// Le calque recalé par `r` (voir `Recalage`).
+    pub fn caler(&self, r: &Recalage) -> Calque {
+        let mut n = self.clone();
+        n.largeur *= r.facteur;
+        n.centre = r.appliquer(self.centre);
+        n.angle = angle_net(n.angle + r.angle.to_degrees());
+        n
+    }
+
+    /// La ligne `calque = x y largeur angle opacité fichier`.
+    pub fn ligne(&self) -> String {
+        format!("{} {} {} {} {} {}", nb(self.centre[0]), nb(self.centre[1]), nb(self.largeur), nb(self.angle), nb(self.opacite), self.fichier)
+    }
+
+    pub fn de_ligne(v: &str) -> Result<Calque, String> {
+        let mut it = v.trim().splitn(6, ' ');
+        let mut n = [0.0; 5];
+        for x in &mut n {
+            *x = it.next().and_then(|t| t.parse::<f64>().ok()).filter(|x| x.is_finite()).ok_or("calque : x y largeur angle opacité fichier")?;
+        }
+        let fichier = it.next().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or("calque sans fichier")?;
+        if n[2] <= 0.0 {
+            return Err("calque : largeur positive attendue".into());
+        }
+        Ok(Calque { fichier, centre: [n[0], n[1]], largeur: n[2], angle: n[3], opacite: n[4].clamp(0.0, 1.0) })
+    }
+}
+
+/// Le calage d'un calque : les points `a` et `b` (en mm, tels qu'on les voit
+/// sur la photo) distants de `d` mm en réalité. `a` reste en place, tout
+/// s'agrandit autour de lui du `facteur` ; avec `horizontale`, tout tourne
+/// autour de `a` de l'`angle` (radians, le plus petit) qui met `ab` à
+/// l'horizontale ; avec `origine`, `a` vient ensuite sur l'origine.
+#[derive(Clone, Copy, Debug)]
+pub struct Recalage {
+    pub a: P,
+    pub facteur: f64,
+    pub angle: f64,
+    pub origine: bool,
+}
+
+impl Recalage {
+    pub fn new(a: P, b: P, d: f64, horizontale: bool, origine: bool) -> Result<Recalage, String> {
+        let ab = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if ab < 1e-9 {
+            return Err("les points A et B sont confondus".into());
+        }
+        if !(d > 0.0 && d.is_finite()) {
+            return Err("une distance positive, en mm".into());
+        }
+        let mut t = 0.0;
+        if horizontale {
+            t = -(b[1] - a[1]).atan2(b[0] - a[0]);
+            if t > std::f64::consts::FRAC_PI_2 {
+                t -= std::f64::consts::PI;
+            } else if t < -std::f64::consts::FRAC_PI_2 {
+                t += std::f64::consts::PI;
+            }
+        }
+        Ok(Recalage { a, facteur: d / ab, angle: t, origine })
+    }
+
+    /// Où va le point `q` du plan.
+    pub fn appliquer(&self, q: P) -> P {
+        let (s, c) = self.angle.sin_cos();
+        let v = [(q[0] - self.a[0]) * self.facteur, (q[1] - self.a[1]) * self.facteur];
+        let r = [v[0] * c - v[1] * s, v[0] * s + v[1] * c];
+        if self.origine { r } else { [self.a[0] + r[0], self.a[1] + r[1]] }
+    }
+}
+
+/// Un angle ramené dans ]-180, 180].
+pub fn angle_net(a: f64) -> f64 {
+    let a = a.rem_euclid(360.0);
+    if a > 180.0 { a - 360.0 } else { a }
 }
 
 /// Un nombre au plus court, sans « -0 ».
@@ -110,7 +221,7 @@ impl Profil {
 
     /// Relit un profil depuis ses clés.
     pub fn de_section(id: &str, s: &Section) -> Result<Profil, String> {
-        let mut p = Profil { id: id.into(), nom: s.get("nom").unwrap_or(id).to_string(), ferme: s.get("ferme") != Some("non"), depart: [0.0; 2], segments: Vec::new() };
+        let mut p = Profil { id: id.into(), nom: s.get("nom").unwrap_or(id).to_string(), ferme: s.get("ferme") != Some("non"), depart: [0.0; 2], segments: Vec::new(), calque: None };
         let mut vu_depart = false;
         for (k, v) in &s.cles {
             match k.as_str() {
@@ -414,6 +525,8 @@ pub fn accorder(profils: &[Vec<P>]) -> Result<Vec<Vec<P>>, String> {
     Ok(r)
 }
 
+/// Le texte d'un profil, sans son calque : ce qui fait sa géométrie (les
+/// empreintes de calcul le prennent).
 pub fn ecrire(p: &Profil) -> String {
     let mut d = Document::new(EXT);
     d.sections[0].mettre("id", &p.id);
@@ -421,11 +534,25 @@ pub fn ecrire(p: &Profil) -> String {
     stock::ecrire(&d)
 }
 
+/// Le fichier d'un profil de la bibliothèque : son texte et son calque.
+pub fn ecrire_fichier(p: &Profil) -> String {
+    let mut d = Document::new(EXT);
+    d.sections[0].mettre("id", &p.id);
+    p.ecrire_cles(&mut d.sections[0]);
+    if let Some(c) = &p.calque {
+        d.sections[0].mettre("calque", c.ligne());
+    }
+    stock::ecrire(&d)
+}
+
 pub fn lire(texte: &str) -> Result<Profil, String> {
     let d = stock::lire(texte)?;
     d.verifier(EXT)?;
     let id = d.tete().get("id").filter(|x| !x.is_empty()).ok_or("profil sans id")?;
-    Profil::de_section(id, d.tete())
+    let mut p = Profil::de_section(id, d.tete())?;
+    // Un calque illisible est oublié, le profil reste
+    p.calque = d.tete().get("calque").and_then(|v| Calque::de_ligne(v).ok());
+    Ok(p)
 }
 
 /// La constante des quarts de cercle en Bézier cubique.
@@ -440,7 +567,7 @@ pub fn rectangle(id: &str, nom: &str, l: f64, h: f64, r: f64) -> Profil {
         for p in [[x, -y], [x, y], [-x, y], [-x, -y]] {
             s.push(Segment::Ligne(p));
         }
-        return Profil { id: id.into(), nom: nom.into(), ferme: true, depart: [-x, -y], segments: s };
+        return Profil { id: id.into(), nom: nom.into(), ferme: true, depart: [-x, -y], segments: s, calque: None };
     }
     let k = r * K;
     // Côté bas, coin bas droit, côté droit, etc., dans le sens direct
@@ -454,7 +581,7 @@ pub fn rectangle(id: &str, nom: &str, l: f64, h: f64, r: f64) -> Profil {
     // Les côtés droits de longueur nulle (oblong, cercle) disparaissent
     let depart = [-x + r, -y];
     s.retain(|g| !matches!(g, Segment::Ligne(p) if *p == depart));
-    let mut p = Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments: Vec::new() };
+    let mut p = Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments: Vec::new(), calque: None };
     let mut prec = depart;
     for g in s {
         if matches!(g, Segment::Ligne(q) if q == prec) {
@@ -480,6 +607,7 @@ pub fn ellipse(id: &str, nom: &str, rx: f64, ry: f64) -> Profil {
             Segment::Courbe([-rx, -ky], [-kx, -ry], [0.0, -ry]),
             Segment::Courbe([kx, -ry], [rx, -ky], [rx, 0.0]),
         ],
+        calque: None,
     }
 }
 

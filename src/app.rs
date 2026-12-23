@@ -63,7 +63,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], profil-supprimer-point <k>, profil-pas <mm>, profil-enregistrer, profil-abandonner, reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], profil-supprimer-point <k>, profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 13] = [
@@ -200,6 +200,17 @@ const CHAMPS_MECA: Id = id("champs-meca");
 
 /// La couleur du cube de démonstration.
 const COULEUR_CUBE: Color = [0x4A, 0x45, 0xE0, 255];
+
+/// Une photo lue pour le calque d'un profil : son nom dans `Briques/calques`,
+/// sa taille, ses pixels RGBA (de haut en bas) et son numéro de lecture (le rendu
+/// recharge sa texture quand il change).
+pub struct Photo {
+    pub fichier: String,
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<u8>,
+    pub num: u64,
+}
 
 /// Une vue 3D : son rectangle à l'écran, sa matrice (projection × caméra) et ce
 /// qu'elle montre : les objets de son verse (maillage et place) ; le cube de
@@ -439,6 +450,8 @@ enum Champ {
     NomProfil,
     PointProfil(usize),
     ControleProfil(usize, usize),
+    /// La distance réelle (mm) entre les points A et B du calage du calque.
+    Calage,
     /// Le nom du réseau choisi, le nom, un axe de la place et le rayon de
     /// cintrage du sommet choisi ; l'étape de la saisie : l'id du réseau.
     NomReseau,
@@ -558,7 +571,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -601,7 +614,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage => {}
     }
     Ok(())
 }
@@ -1347,6 +1360,19 @@ pub struct App {
     profil_choix: Option<ChoixProfil>,
     profil_vues: HashMap<CelluleId, VueProfil>,
     profil_pas: f64,
+    /// Le calque (1.70) : la photo lue, celle à lire (nom, chemin), un échec de
+    /// lecture (nom, raison), masqué, la liste des photos ouverte, le calage en
+    /// cours (ses points A et B) et ses options, le déplacement au doigt.
+    calque_photo: Option<Arc<Photo>>,
+    calque_demande: Option<(String, PathBuf)>,
+    calque_echec: Option<(String, String)>,
+    calque_masque: bool,
+    calque_liste: Option<Vec<String>>,
+    profil_calage: Option<Vec<crate::profil::P>>,
+    calage_horizontale: bool,
+    calage_origine: bool,
+    profil_deplacer: bool,
+    profil_doigt: Option<profils::DoigtProfil>,
     avis_profils: Option<String>,
     jeter_profil: bool,
     /// La copie de travail du réseau choisi (panneau Profils et réseaux, mode
@@ -1493,6 +1519,16 @@ impl App {
             profil_choix: None,
             profil_vues: HashMap::new(),
             profil_pas: 1.0,
+            calque_photo: None,
+            calque_demande: None,
+            calque_echec: None,
+            calque_masque: false,
+            calque_liste: None,
+            profil_calage: None,
+            calage_horizontale: true,
+            calage_origine: false,
+            profil_deplacer: false,
+            profil_doigt: None,
             avis_profils: None,
             jeter_profil: false,
             reseau_copie: None,
@@ -1680,7 +1716,7 @@ impl App {
         if let Champ::Aspect(j) = champ {
             return self.modifier_aspect(etape, *j, texte);
         }
-        if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) = champ {
+        if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage = champ {
             return self.modifier_profil(etape, champ, texte);
         }
         if let Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage = champ {
@@ -2226,7 +2262,7 @@ impl App {
                     self.avis_aspects = Some(x);
                 } else if let Champ::Procedure(_) = s.champ {
                     self.avis_procedures = Some(x);
-                } else if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) = s.champ {
+                } else if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage = s.champ {
                     self.avis_profils = Some(x);
                 } else if let Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage = s.champ {
                     self.avis_reseaux = Some(x);
@@ -3958,6 +3994,7 @@ impl App {
         let neufs = cx.ui.doigts_neufs();
         self.gestes_assembleur(cx, &zones, &neufs);
         self.gestes_reseau(cx, &zones, &neufs);
+        self.gestes_profil(cx, &zones, &neufs);
         // Un geste pilote la caméra de la cellule où il a commencé, qui devient active
         let g = cx.ui.take_gesture();
         let cible = g.at.and_then(|(x, y)| self.surface.cellule_en(x, y)).map(|p| (p.id, p.contenu));
@@ -3968,6 +4005,16 @@ impl App {
             v.0 += g.orbit.0 + g.pan.0;
             v.1 += g.orbit.1 + g.pan.1;
             v.2 = (v.2 * g.zoom).clamp(0.2, 6.0);
+        }
+        // Dans une cellule Profil, un doigt déplace la toile, deux la zooment
+        if let Some((f, _)) = cible.filter(|(f, _)| self.mode(*f) == MODE_PROFIL) {
+            if let Some(v) = self.profil_vues.get_mut(&f) {
+                self.active = f;
+                let (dx, dy) = (g.orbit.0 + g.pan.0, g.orbit.1 + g.pan.1);
+                v.centre[0] -= dx as f64 / v.k;
+                v.centre[1] += dy as f64 / v.k;
+                v.k = (v.k * g.zoom as f64).clamp(1e-3, 1e4);
+            }
         }
         if let Some((f, contenu)) = cible.filter(|(f, _)| self.cellules.contains_key(f) && self.en_3d(*f)) {
             self.active = f;
@@ -5238,7 +5285,7 @@ impl App {
             })(),
             "nouvelle-brique" => self.nouvelle_brique(),
             "procedures" | "procedure" | "procedure-valeur" | "procedure-echelle" | "procedure-defauts" | "apercu" => self.piloter_procedures(&m),
-            "profils" | "profil" | "profil-nouveau" | "profil-copier" | "profil-corbeille" | "profil-nom" | "profil-ferme" | "profil-point" | "profil-segment" | "profil-supprimer-point" | "profil-pas" | "profil-enregistrer" | "profil-abandonner" => self.piloter_profils(&m),
+            "profils" | "profil" | "profil-nouveau" | "profil-copier" | "profil-corbeille" | "profil-nom" | "profil-ferme" | "profil-point" | "profil-segment" | "profil-supprimer-point" | "profil-pas" | "profil-enregistrer" | "profil-abandonner" | "profil-calques" | "profil-calque" | "profil-calque-opacite" | "profil-calque-place" | "profil-caler" | "profil-vue" => self.piloter_profils(&m),
             "reseaux" | "reseau" | "reseau-nouveau" | "reseau-copier" | "reseau-corbeille" | "reseau-enregistrer" | "reseau-abandonner" | "reseau-nom" | "reseau-sommet" | "reseau-arete" | "reseau-renommer" | "reseau-cintrage" | "reseau-relier" | "reseau-prolonger" | "reseau-couper" | "reseau-supprimer" | "reseau-pas" | "reseau-ecran" => self.piloter_reseaux(&m),
             "aspect-nouveau" => self.nouvel_aspect().map(|id| format!("aspect {id} créé et choisi")),
             "aspect-choisir" => (|| {

@@ -159,6 +159,16 @@ impl DrawList {
         self.push([v(b[0] - e, b[1] - e), v(b[2] + e, b[1] - e), v(b[0] - e, b[3] + e), v(b[2] + e, b[3] + e)]);
     }
 
+    /// La photo chargée par le rendu (`Renderer::charger_photo`), posée sur le
+    /// quadrilatère `coins` (haut gauche, haut droit, bas gauche, bas droit), à
+    /// l'opacité `alpha`.
+    pub fn photo(&mut self, coins: [[f32; 2]; 4], alpha: f32) {
+        let color = [255, 255, 255, (alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
+        let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+        let v = |i: usize| Vertex { pos: coins[i], local: [0.0, 0.0], shape: [0.0, 0.0, -3.0, 0.0], uv: uv[i], color };
+        self.push([v(0), v(1), v(2), v(3)]);
+    }
+
     pub fn glyph(&mut self, r: Rect, uv0: [f32; 2], uv1: [f32; 2], color: Color) {
         let v = |x: f32, y: f32, u: f32, w: f32| Vertex { pos: [x, y], local: [0.0, 0.0], shape: [0.0, 0.0, -1.0, 0.0], uv: [u, w], color };
         self.push([

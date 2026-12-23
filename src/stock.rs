@@ -897,8 +897,32 @@ impl Stock {
         self.racine.join("profils")
     }
 
+    /// Les photos à poser en calque sous un profil (1.70).
+    pub fn dossier_calques(&self) -> PathBuf {
+        self.racine.join("calques")
+    }
+
+    /// Les noms des images (jpg, png, webp) du dossier des calques, créé s'il
+    /// manque, dans l'ordre alphabétique.
+    pub fn calques(&self) -> Result<Vec<String>, String> {
+        let d = self.dossier_calques();
+        std::fs::create_dir_all(&d).map_err(|e| format!("{} : {e}", d.display()))?;
+        let mut l: Vec<String> = std::fs::read_dir(&d)
+            .map_err(|e| format!("{} : {e}", d.display()))?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+            .filter(|n| {
+                let n = n.to_lowercase();
+                [".jpg", ".jpeg", ".png", ".webp"].iter().any(|x| n.ends_with(x))
+            })
+            .collect();
+        l.sort_by_key(|n| n.to_lowercase());
+        Ok(l)
+    }
+
     pub fn enregistrer_profil(&self, p: &crate::profil::Profil) -> Result<PathBuf, String> {
-        enregistrer(&self.dossier_profils(), &p.id, crate::profil::EXT, &crate::profil::ecrire(p))
+        enregistrer(&self.dossier_profils(), &p.id, crate::profil::EXT, &crate::profil::ecrire_fichier(p))
     }
 
     /// Met le fichier du profil `id` à la corbeille ; renvoie où il est.

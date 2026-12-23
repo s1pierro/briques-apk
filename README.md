@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.60.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.60/briques-1.60.apk)
+**Télécharger :** [briques-1.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.70.1/briques-1.70.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -217,6 +217,12 @@ profil à un autre le long de Y, tronçons droits aux deux bouts, sommets gardé
 et sans torsion). La brique garde la copie des profils qu'elle utilise, et la Recette
 propose « Mettre à jour le profil » quand la bibliothèque en a changé. À côté
 d'une cellule Profil, l'Aperçu suit le profil pendant qu'on le retouche.
+Dans l'éditeur, un doigt déplace la vue et deux la zooment. Une photo du
+dossier `Briques/calques` se pose en calque sous le profil : on la cale en
+touchant deux points dont on donne la distance réelle (avec, au choix, ces deux
+points remis à l'horizontale et le premier sur l'origine), puis on règle son
+opacité, on la déplace, on la tourne ; son réglage reste dans le fichier du
+profil.
 
 **Réseaux.** Un réseau est un ensemble de sommets 3D reliés par des arêtes, en
 millimètres, chaque sommet avec un rayon de cintrage ; il servira de chemin aux
