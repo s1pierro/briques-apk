@@ -19,6 +19,7 @@ est dans le fichier. Le catalogue est le contenu des dossiers.
       aspects/<id>.aspect            as-usine.aspect
       palette.txt                    les couleurs de sélection rapide
       procedures/<id>.procedure      vis-iso.procedure
+      profils/<id>.profil            pf-cercle.profil
 
 ## Syntaxe commune
 
@@ -135,6 +136,18 @@ l'étape.
     [procedure vis-iso]
     ligne = |//! nom = Vis ISO
     ligne = |fn cotes(t) {
+    …
+
+Une procédure qui reçoit des profils (1.30) en garde la copie, comme la
+procédure elle-même, dans des sections `[profil <id>]` (les clés d'un
+[profil](#profil)) ; seuls les profils que des étapes désignent sont écrits.
+
+    p.profil = pf-oblong
+
+    [profil pf-oblong]
+    nom = oblong 30 × 10
+    ferme = oui
+    depart = -10 -5
     …
 
 Une étape `genre = transition` : `rx`, `rz`, `x`, `z`, `h_cylindre`,
@@ -272,8 +285,8 @@ commentaires pour Rhai) :
     …
     union(tete, tige)
 
-L'id est le nom du fichier. Un paramètre est `nombre a..b`, `entier a..b` ou
-`choix a|b|c`, avec sa valeur par défaut après `=` et son aide après `--`.
+L'id est le nom du fichier. Un paramètre est `nombre a..b`, `entier a..b`,
+`choix a|b|c` ou `profil` (1.30 ; sa valeur est l'id d'un profil), avec sa valeur par défaut après `=` et son aide après `--`.
 L'aide peut finir par une condition (0.70, correctif 1) : `-- en mm ; si
 reglages = detailles` (ou `-- si reglages = detailles`, `= a|b` pour plusieurs
 valeurs) ; le paramètre n'est montré que si elle tient, mais le script le reçoit
@@ -297,8 +310,39 @@ Fonctions offertes, sur des pièces (volumes fermés) :
   Y, puis Z), `echelle(p, k)` ou `echelle(p, kx, ky, kz)` ;
 - `triangles(p)`, `volume(p)`.
 
+Un paramètre `profil` arrive en tableau de points `[[x, y], …]` (en mm) : ses
+courbes découpées selon `niveau` (24, 12, 6 ou 3 pas par courbe), un profil
+fermé sans répéter son départ et tourné dans le sens direct, en commençant à son
+départ. Pour s'en servir (1.30) :
+
+- `reechantillonner(profil, n)` : `n` points à égale distance le long du
+  contour, depuis son départ (`reechantillonner(profil, n, false)` pour un
+  contour ouvert, qui garde ses deux bouts) ;
+- `extruder(profil, h)` : le profil posé dans le plan XZ (x → X, y → Z),
+  extrudé le long de Y sur `h`, centré.
+
 Au premier lancement, sans dossier `procedures`, la visserie de MeshCraft est
 écrite : `vis-iso`, `ecrou-iso`, `rondelle-iso`, `tige-filetee`.
+
+## Profil
+
+Un contour 2D (1.30), un fichier `profils/<id>.profil`, cotes en millimètres :
+
+    format = briques-profil 1
+    id = pf-oblong
+    nom = oblong 30 × 10
+    ferme = oui
+    depart = -10 -5
+    ligne = 10 -5
+    courbe = 12.76 -5 15 -2.76 15 0
+    …
+
+Après `depart`, chaque `ligne = x y` va droit jusqu'au point, chaque
+`courbe = c1x c1y c2x c2y x y` y va par une courbe de Bézier cubique (points de
+contrôle c1 et c2, comme la commande `C` du SVG). Un profil `ferme = oui`
+revient à son départ, par un segment droit si son dernier point n'y est pas.
+Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
+`pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong`.
 
 ## Dans l'espace
 

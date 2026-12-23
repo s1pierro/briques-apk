@@ -68,7 +68,7 @@ impl App {
 
     /// Ce que l'aperçu doit montrer, s'il y a une cellule Procédures ou Aperçu et
     /// une procédure choisie : sa clé, la procédure, ses valeurs, son échelle.
-    fn apercu_voulu(&self) -> Option<(String, Procedure, HashMap<String, String>, f64)> {
+    fn apercu_voulu(&self) -> Option<(String, Procedure, HashMap<String, String>, f64, Vec<Arc<crate::profil::Profil>>)> {
         if !self.cellules.keys().any(|f| matches!(self.mode(*f), MODE_PROCEDURES | MODE_APERCU)) {
             return None;
         }
@@ -76,8 +76,13 @@ impl App {
         let essai = self.essais.get(&p.id).cloned().unwrap_or_default();
         let k = self.echelle_essai(&p);
         let valeurs: Vec<String> = procedure::valeurs(&p, &essai).into_iter().map(|(n, v)| format!("{n}={v}")).collect();
-        let cle = format!("{}|{:x}|{}|{k}", p.id, empreinte(&p.texte), valeurs.join(";"));
-        Some((cle, p, essai, k))
+        // Les profils qu'elle reçoit, tels que la bibliothèque les a (copie de
+        // travail du mode Profil comprise)
+        let ids = procedure::profils_de(&p, &procedure::valeurs(&p, &essai));
+        let profils: Vec<Arc<crate::profil::Profil>> = ids.iter().filter_map(|id| self.profil_vu(id)).collect();
+        let texte_profils: String = profils.iter().map(|x| crate::profil::ecrire(x)).collect();
+        let cle = format!("{}|{:x}|{}|{k}|{:x}", p.id, empreinte(&p.texte), valeurs.join(";"), empreinte(&texte_profils));
+        Some((cle, p, essai, k, profils))
     }
 
     /// Recueille l'aperçu calculé, et lance celui qui manque (un seul à la fois ;
@@ -97,7 +102,7 @@ impl App {
                 self.apercu_calcul = None;
             }
         }
-        let Some((cle, p, essai, k)) = voulu else { return };
+        let Some((cle, p, essai, k, profils)) = voulu else { return };
         if self.apercu_calcul.is_some() || self.apercu.as_ref().is_some_and(|a| a.cle == cle) {
             return;
         }
@@ -106,7 +111,7 @@ impl App {
         let (r, a, c) = (res.clone(), arret.clone(), cle.clone());
         let lance = std::thread::Builder::new().stack_size(32 << 20).spawn(move || {
             let t0 = std::time::Instant::now();
-            let resultat = procedure::executer(&p, &essai, k, 0, Some(a)).map(|x| {
+            let resultat = procedure::executer(&p, &essai, k, 0, &profils, Some(a)).map(|x| {
                 let palette = csg::Palette { teintes: vec![([0.79, 0.80, 0.82], Some(0.7))] };
                 let m = csg::maillage(&x.volume, &palette);
                 let boite = std::array::from_fn(|i| m.max[i] - m.min[i]);
@@ -196,6 +201,7 @@ impl App {
         // (paramètre, valeur) d'un lien ; `echelle` pour l'échelle ; vide : les défauts
         let mut valeur: Option<(String, String)> = None;
         let voulu = self.apercu_voulu().map(|v| v.0);
+        let profils = self.bibliotheque_profils();
         for (i, p) in liste.iter().enumerate() {
             let est = self.procedure_choisie.as_deref() == Some(p.id.as_str());
             let n = p.parametres.len();
@@ -225,6 +231,16 @@ impl App {
                         let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
                         if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                             valeur = Some((x.nom.clone(), l[k].clone()));
+                        }
+                    }
+                    Genre::Profil => {
+                        cx.note(&mut b, &if x.aide.is_empty() { format!("{} (profil) :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
+                        if !profils.iter().any(|q| q.id == v) {
+                            cx.note(&mut b, &format!("Profil {v} absent de la bibliothèque."));
+                        }
+                        let t: Vec<String> = profils.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
+                        if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            valeur = Some((x.nom.clone(), profils[k].id.clone()));
                         }
                     }
                     _ => {

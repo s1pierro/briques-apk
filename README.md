@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.20.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.20/briques-1.20.apk)
+**Télécharger :** [briques-1.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.30/briques-1.30.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -185,7 +185,7 @@ trou taraudé à soustraire. Tailles M2 à M24 et M35×2, M40×1,5 (sorties
 d'échappement de cylindres 50 cm³), ou filet réglé à la main (diamètre, pas,
 profondeur, sommet, gorge) ; filet taillé par anneaux ou, comme dans MeshCraft,
 par soustraction d'un outil de coupe hélicoïdal. Son en-tête déclare ses
-paramètres (nombre, entier, choix ; un paramètre peut ne compter que selon la
+paramètres (nombre, entier, choix, profil ; un paramètre peut ne compter que selon la
 valeur d'un autre), et le script écrit ses cotes en millimètres ; une échelle en
 base 10 les convertit en unités (×0,01 par défaut : un goujon de 6 mm sort avec
 un rayon de 0,03).
@@ -203,6 +203,19 @@ l'atelier de la ligne règle ses paramètres, son unité et son aspect, et propo
 chaque étape par son empreinte : seule l'étape changée et ce qui l'utilise se
 recalculent.
 
+**Profils.** Un profil est un contour 2D, en millimètres, fait de segments
+droits et de courbes de Bézier, ouvert ou fermé. Le panneau **Profils** tient
+la bibliothèque (cercle, ellipse, rectangle, rectangle arrondi et oblong au
+départ ; Nouveau, Copier, Supprimer) ; le mode **Profil** l'édite sur une
+grille aimantée : glisser les points et les poignées, toucher un segment pour
+le courber, le redresser ou y insérer un point, champs pour les cotes exactes,
+Enregistrer ou Abandonner. Une procédure reçoit un profil par un paramètre
+`profil`, découpé en points selon le niveau de détail
+(`reechantillonner`, `extruder` ; procédure de départ « Extrusion de
+profil »). La brique garde la copie des profils qu'elle utilise, et la Recette
+propose « Mettre à jour le profil » quand la bibliothèque en a changé. À côté
+d'une cellule Profil, l'Aperçu suit le profil pendant qu'on le retouche.
+
 ## Les données
 
 Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
@@ -215,6 +228,7 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
     aspects/<id>.aspect               un aspect de faces : couleur, brillance
     palette.txt                       les couleurs de sélection rapide du panneau Aspects
     procedures/<id>.procedure         une procédure : script Rhai et ses paramètres
+    profils/<id>.profil               un profil 2D : segments droits et courbes de Bézier
     brouillons/                       les constructions en cours de modification
     import/                           les fichiers OBJ à importer, les niveaux exportés
     corbeille/                        ce qui a été supprimé, récupérable

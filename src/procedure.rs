@@ -27,6 +27,15 @@
 //! `deplacer(p, x, y, z)`, `tourner(p, ax, ay, az)` (degrés, X puis Y puis Z),
 //! `echelle(p, k)`, `echelle(p, kx, ky, kz)`, `triangles(p)`, `volume(p)` ;
 //! `throw "texte"` dit pourquoi la pièce est impossible.
+//!
+//! Un paramètre de genre `profil` (`param section : profil = pf-cercle`) désigne
+//! un profil de la bibliothèque (`crate::profil`), copié dans la brique ; le
+//! script le reçoit en tableau de points `[[x, y], …]`, ses courbes découpées
+//! selon `niveau`, fermé sans répéter son départ et tourné dans le sens direct.
+//! Pour s'en servir : `reechantillonner(profil, n)` (`n` points à égale distance
+//! le long du contour, depuis son départ ; `reechantillonner(profil, n, false)`
+//! pour un contour ouvert), `extruder(profil, h)` (le profil dans le plan XZ,
+//! x → X et y → Z, extrudé le long de Y sur `h`, centré).
 
 use crate::booleens::{self, Op, Volume};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, FLOAT, INT};
@@ -47,6 +56,8 @@ pub enum Genre {
     Nombre(f64, f64),
     Entier(i64, i64),
     Choix(Vec<String>),
+    /// L'id d'un profil (`crate::profil`).
+    Profil,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +176,8 @@ fn parametre(d: &str) -> Result<Parametre, String> {
             }
             Genre::Choix(l)
         }
-        g => return Err(format!("{nom} : genre inconnu « {} » (nombre, entier, choix)", g.unwrap_or(""))),
+        Some("profil") => Genre::Profil,
+        g => return Err(format!("{nom} : genre inconnu « {} » (nombre, entier, choix, profil)", g.unwrap_or(""))),
     };
     let p = Parametre { nom: nom.into(), genre, defaut, aide: aide.into(), si };
     verifier(&p, &p.defaut).map_err(|e| format!("{nom} : défaut refusé, {e}"))?;
@@ -191,12 +203,73 @@ pub fn verifier(p: &Parametre, texte: &str) -> Result<String, String> {
             Ok(format!("{x}"))
         }
         Genre::Choix(l) => l.iter().find(|x| x.as_str() == t).cloned().ok_or(format!("{} : {} attendu", p.nom, l.join(", "))),
+        Genre::Profil => {
+            if t.is_empty() || t.contains(char::is_whitespace) {
+                return Err(format!("{} : l'id d'un profil attendu", p.nom));
+            }
+            Ok(t.to_string())
+        }
     }
 }
 
 /// Les valeurs à donner au script : celles d'essai, sinon les défauts.
 pub fn valeurs(p: &Procedure, essai: &HashMap<String, String>) -> Vec<(String, String)> {
     p.parametres.iter().map(|x| (x.nom.clone(), essai.get(&x.nom).filter(|v| verifier(x, v).is_ok()).cloned().unwrap_or_else(|| x.defaut.clone()))).collect()
+}
+
+/// Les profils que ces valeurs désignent (paramètres de genre `profil`).
+pub fn profils_de(p: &Procedure, valeurs: &[(String, String)]) -> Vec<String> {
+    p.parametres.iter().filter(|x| x.genre == Genre::Profil).filter_map(|x| valeurs.iter().find(|v| v.0 == x.nom).map(|v| v.1.clone())).collect()
+}
+
+/// Un profil reçu par le script : un tableau de points `[x, y]`.
+fn points(d: &Array, quoi: &str) -> R<Vec<[f64; 2]>> {
+    d.iter()
+        .map(|p| -> R<[f64; 2]> {
+            let a = p.read_lock::<Array>().ok_or(format!("{quoi} : point [x, y] attendu"))?;
+            match a.as_slice() {
+                [x, y] => Ok([num(x)?, num(y)?]),
+                _ => Err(format!("{quoi} : point [x, y] attendu").into()),
+            }
+        })
+        .collect()
+}
+
+fn tableau(l: &[[f64; 2]]) -> Array {
+    l.iter().map(|p| Dynamic::from_array(vec![Dynamic::from_float(p[0]), Dynamic::from_float(p[1])])).collect()
+}
+
+/// Le profil `l` (fermé, sens direct) dans le plan XZ, extrudé le long de Y.
+fn extruder(l: &[[f64; 2]], h: f64) -> R<Piece> {
+    if l.len() < 3 {
+        return Err("extruder : un profil fermé d'au moins trois points".into());
+    }
+    if h <= 0.0 {
+        return Err("extruder : une hauteur positive".into());
+    }
+    let mut l = l.to_vec();
+    if crate::profil::aire(&l) < 0.0 {
+        l.reverse();
+    }
+    let tris = crate::profil::trianguler(&l);
+    if tris.len() != l.len() - 2 {
+        return Err("extruder : le profil n'est pas un contour simple (il se croise ?)".into());
+    }
+    let n = l.len();
+    let mut sommets: Vec<[f64; 3]> = Vec::with_capacity(2 * n);
+    for y in [-h / 2.0, h / 2.0] {
+        sommets.extend(l.iter().map(|p| [p[0], y, p[1]]));
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for k in 0..n {
+        let j = (k + 1) % n;
+        faces.push(vec![k as u32, j as u32, (n + j) as u32, (n + k) as u32]);
+    }
+    for t in tris {
+        faces.push(vec![(n + t[0]) as u32, (n + t[1]) as u32, (n + t[2]) as u32]);
+        faces.push(vec![t[2] as u32, t[1] as u32, t[0] as u32]);
+    }
+    piece(&sommets, faces, "extruder")
 }
 
 /// Une pièce construite par un script.
@@ -401,6 +474,9 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
         echelle(p, [k; 3])
     });
     e.register_fn("echelle", |p: Piece, x: Dynamic, y: Dynamic, z: Dynamic| -> R<Piece> { echelle(p, [num(&x)?, num(&y)?, num(&z)?]) });
+    e.register_fn("reechantillonner", |l: Array, n: INT| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, true))) });
+    e.register_fn("reechantillonner", |l: Array, n: INT, ferme: bool| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, ferme))) });
+    e.register_fn("extruder", |l: Array, h: Dynamic| -> R<Piece> { extruder(&points(&l, "extruder")?, num(&h)?) });
     e.register_fn("triangles", |p: &mut Piece| -> INT { (p.0.hs.len() / 3) as INT });
     e.register_fn("volume", |p: &mut Piece| -> FLOAT { mesure(&p.0) });
     e
@@ -425,8 +501,9 @@ pub struct Resultat {
 }
 
 /// Exécute la procédure avec ces valeurs d'essai (les défauts pour les autres), à
-/// l'échelle `k`, au niveau de détail `niveau`. Une erreur du script dit sa ligne.
-pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: usize, arret: Option<Arc<AtomicBool>>) -> Result<Resultat, String> {
+/// l'échelle `k`, au niveau de détail `niveau`, ses paramètres `profil` pris dans
+/// `profils`. Une erreur du script dit sa ligne.
+pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: usize, profils: &[Arc<crate::profil::Profil>], arret: Option<Arc<AtomicBool>>) -> Result<Resultat, String> {
     let e = moteur(arret);
     let mut scope = Scope::new();
     for (x, (nom, v)) in p.parametres.iter().zip(valeurs(p, essai)) {
@@ -434,6 +511,13 @@ pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: 
             Genre::Nombre(..) => scope.push(nom, nombre(&v).unwrap_or(0.0)),
             Genre::Entier(..) => scope.push(nom, nombre(&v).unwrap_or(0.0) as INT),
             Genre::Choix(_) => scope.push(nom, v),
+            Genre::Profil => {
+                let pr = profils.iter().find(|q| q.id == v).ok_or(format!("{nom} : profil {v} absent"))?;
+                if let Some(d) = pr.defaut() {
+                    return Err(format!("{nom} : profil « {} » inutilisable, {d}", pr.nom));
+                }
+                scope.push(nom, tableau(&pr.points(niveau)))
+            }
         };
     }
     scope.push("niveau", niveau as INT);

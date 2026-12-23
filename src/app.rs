@@ -29,6 +29,8 @@ use assembleur::{Glisse, Selection};
 mod graphe;
 mod recette;
 mod procedures;
+mod profils;
+use profils::{ChoixProfil, CopieProfil, VueProfil};
 use graphe::Graphe;
 use crate::stock::{self, Stock};
 use crate::structure::{self, Autre};
@@ -49,6 +51,8 @@ pub enum Panneau {
     Briques,
     Meca,
     Constructions,
+    /// La bibliothèque des profils 2D que reçoivent les procédures.
+    Profils,
     /// La bibliothèque des aspects de faces : créer, modifier, supprimer.
     Aspects,
     /// Les réglages de l'interface : apparence, clavier, fichiers.
@@ -56,10 +60,10 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu>, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], profil-supprimer-point <k>, profil-pas <mm>, profil-enregistrer, profil-abandonner, slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
-pub const MODES: [(&str, Icon); 11] = [
+pub const MODES: [(&str, Icon); 12] = [
     ("Visualisation", Icon::Cube),
     ("Modeleur", Icon::Modeleur),
     ("Étapes", Icon::Etapes),
@@ -71,6 +75,7 @@ pub const MODES: [(&str, Icon); 11] = [
     ("Nomenclature", Icon::ListeSlots),
     ("Procédures", Icon::Script),
     ("Aperçu", Icon::Oeil),
+    ("Profil", Icon::Profil),
 ];
 /// Les modes, par leur rang dans `MODES`.
 const MODE_MODELEUR: u32 = 1;
@@ -96,6 +101,8 @@ const MODE_NOMENCLATURE: u32 = 8;
 const MODE_PROCEDURES: u32 = 9;
 /// La pièce de la procédure choisie, avec ses paramètres d'essai, en 3D.
 const MODE_APERCU: u32 = 10;
+/// L'éditeur 2D du profil choisi (src/app/profils.rs).
+const MODE_PROFIL: u32 = 11;
 /// La transparence de la brique entière autour de l'étape choisie, dans le modeleur.
 const FANTOME: f32 = 0.22;
 
@@ -119,10 +126,11 @@ fn cle_mode(m: u32) -> String {
 
 /// Chaque panneau : son côté, l'icône de sa pastille, son titre.
 /// Les trois panneaux du catalogue partagent le côté du début : un seul à la fois.
-pub const PANNEAUX: [(Panneau, Side, Icon, &str); 5] = [
+pub const PANNEAUX: [(Panneau, Side, Icon, &str); 6] = [
     (Panneau::Briques, Side::Start, Icon::Brique, "Briques"),
     (Panneau::Meca, Side::Start, Icon::Meca, "Méca"),
     (Panneau::Constructions, Side::Start, Icon::Constructions, "Constructions"),
+    (Panneau::Profils, Side::End, Icon::Profil, "Profils"),
     (Panneau::Aspects, Side::End, Icon::Palette, "Aspects"),
     (Panneau::Interface, Side::End, Icon::Sliders, "Interface"),
 ];
@@ -419,6 +427,11 @@ enum Champ {
     Procedure(usize),
     /// Un paramètre de l'étape `procedure` choisie (son rang dans la procédure).
     ValeurProcedure(usize),
+    /// Le nom du profil choisi, un axe du point choisi, un axe d'une poignée
+    /// (0 | 1) du segment choisi ; l'étape de la saisie : l'id du profil.
+    NomProfil,
+    PointProfil(usize),
+    ControleProfil(usize, usize),
 }
 
 /// L'éditeur de couleur du panneau Aspects, ouvert sous les pastilles : pour
@@ -532,7 +545,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) => String::new(),
+        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -575,7 +588,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) => {}
+        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) => {}
     }
     Ok(())
 }
@@ -1314,6 +1327,15 @@ pub struct App {
     apercu: Option<procedures::Apercu>,
     apercu_calcul: Option<(String, Arc<Mutex<Option<procedures::Apercu>>>, Arc<std::sync::atomic::AtomicBool>)>,
     avis_procedures: Option<String>,
+    /// La copie de travail du profil choisi (panneau Profils, mode Profil), ce qui
+    /// y est choisi, le cadrage de chaque cellule Profil, le pas de la grille (mm),
+    /// l'avis du dernier geste, la corbeille demandée.
+    profil_copie: Option<CopieProfil>,
+    profil_choix: Option<ChoixProfil>,
+    profil_vues: HashMap<CelluleId, VueProfil>,
+    profil_pas: f64,
+    avis_profils: Option<String>,
+    jeter_profil: bool,
     /// Le résultat du dernier geste des panneaux Briques et Constructions (création,
     /// corbeille).
     avis_catalogue: Option<String>,
@@ -1442,6 +1464,12 @@ impl App {
             apercu: None,
             apercu_calcul: None,
             avis_procedures: None,
+            profil_copie: None,
+            profil_choix: None,
+            profil_vues: HashMap::new(),
+            profil_pas: 1.0,
+            avis_profils: None,
+            jeter_profil: false,
             avis_catalogue: None,
             gizmo: GIZMO,
             choix_type: false,
@@ -1618,6 +1646,9 @@ impl App {
         }
         if let Champ::Aspect(j) = champ {
             return self.modifier_aspect(etape, *j, texte);
+        }
+        if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) = champ {
+            return self.modifier_profil(etape, champ, texte);
         }
         if let Champ::Procedure(j) = champ {
             let nom = self.procedure(etape).and_then(|p| p.parametres.get(*j)).map(|x| x.nom.clone()).ok_or("paramètre introuvable")?;
@@ -1815,18 +1846,23 @@ impl App {
     /// Donne au paramètre `nom` de l'étape `procedure` `etape` du verse `vi` la
     /// valeur `texte`, vérifiée par la procédure de la brique.
     fn valeur_etape(&mut self, vi: usize, etape: &str, nom: &str, texte: &str) -> Result<(), String> {
+        let bibliotheque = self.bibliotheque_profils();
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
         let i = a.etapes.iter().position(|x| x.id == etape).ok_or("étape introuvable")?;
         let p = a.procedure(&a.etapes[i].procedure).ok_or("cette étape n'exécute pas de procédure de la brique")?;
         let x = p.parametres.iter().find(|x| x.nom == nom).ok_or(format!("{} n'a pas de paramètre {nom}", p.nom))?;
         let v = crate::procedure::verifier(x, texte)?;
+        if x.genre == crate::procedure::Genre::Profil && a.profil(&v).is_none() && !bibliotheque.iter().any(|p| p.id == v) {
+            return Err(format!("profil inconnu : {v}"));
+        }
         let et = &mut a.etapes[i];
         match et.valeurs.iter_mut().find(|x| x.0 == nom) {
             Some(x) if x.1 == v => return Ok(()),
             Some(x) => x.1 = v,
             None => et.valeurs.push((nom.to_string(), v)),
         }
+        a.completer_profils(&bibliotheque);
         e.revision += 1;
         self.abandon = None;
         Ok(())
@@ -1982,7 +2018,7 @@ impl App {
         let (nom, n) = (a.nom(), m.triangles.len());
         if nouvelle {
             let mut graine = self.graine;
-            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new() };
+            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new() };
             structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
             self.graine = graine;
             return self.creer_brique(&nom, arbre);
@@ -2069,10 +2105,12 @@ impl App {
         }
         self.clavier.fermer();
         let mut graine = self.graine;
+        let bibliotheque = self.bibliotheque_profils();
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
         let mut b = a.clone();
         let choisir = f(&mut b, &mut graine)?;
+        b.completer_profils(&bibliotheque);
         self.graine = graine;
         e.choisie = choisir.filter(|c| b.etape(c).is_some());
         if b != *a {
@@ -2145,6 +2183,8 @@ impl App {
                     self.avis_aspects = Some(x);
                 } else if let Champ::Procedure(_) = s.champ {
                     self.avis_procedures = Some(x);
+                } else if let Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) = s.champ {
+                    self.avis_profils = Some(x);
                 } else if s.champ == Champ::NomConstruction {
                     self.avis_catalogue = Some(x);
                 } else if s.champ == Champ::NomAssemblage {
@@ -2206,7 +2246,7 @@ impl App {
     /// Modeleur).
     fn en_3d(&self, f: CelluleId) -> bool {
         match self.mode(f) {
-            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE | MODE_RECETTE | MODE_NOMENCLATURE | MODE_PROCEDURES => false,
+            MODE_ETAPES | MODE_LISTE_SLOTS | MODE_GRAPHE | MODE_RECETTE | MODE_NOMENCLATURE | MODE_PROCEDURES | MODE_PROFIL => false,
             MODE_MODELEUR => self.verse_de(f).and_then(|v| v.edition.as_ref()).is_some_and(|e| e.brique.csg.is_some()),
             MODE_SLOTS => self.verse_de(f).is_some_and(|v| v.edition.is_some()),
             _ => true,
@@ -3901,6 +3941,7 @@ impl App {
                     MODE_RECETTE => self.contenu_recette(cx, p.id, c),
                     MODE_NOMENCLATURE => self.contenu_nomenclature(cx, p.id, c),
                     MODE_PROCEDURES => self.contenu_procedures(cx, p.id, c),
+                    MODE_PROFIL => self.contenu_profil(cx, p.id, c),
                     _ => self.contenu_modeleur(cx, p.id, c),
                 }
                 continue;
@@ -4274,6 +4315,7 @@ impl App {
         match p {
             Panneau::Interface => self.interface(cx, onglets, corps),
             Panneau::Aspects => self.panneau_aspects(cx, onglets, corps),
+            Panneau::Profils => self.panneau_profils(cx, onglets, corps),
             _ => {
                 let titre = PANNEAUX.iter().find(|e| e.0 == p).map_or("", |e| e.3);
                 let texte = cx.couleurs().texte;
@@ -4405,7 +4447,7 @@ impl App {
                 relire = cx.section_lien(&mut b, RELIRE, "MÉCA", "Relire");
                 geste_meca = self.contenu_meca(cx, &mut b, &c, &mut nouvelle);
             }
-            Panneau::Constructions | Panneau::Interface | Panneau::Aspects => {
+            Panneau::Constructions | Panneau::Interface | Panneau::Aspects | Panneau::Profils => {
                 // L'assemblage en cours du verse de la cellule active
                 let actif = self.cellules.get(&self.active).map(|c| c.verse);
                 // (un assemblage libre de plusieurs briques, ou la modification d'une
@@ -5137,6 +5179,7 @@ impl App {
             })(),
             "nouvelle-brique" => self.nouvelle_brique(),
             "procedures" | "procedure" | "procedure-valeur" | "procedure-echelle" | "procedure-defauts" | "apercu" => self.piloter_procedures(&m),
+            "profils" | "profil" | "profil-nouveau" | "profil-copier" | "profil-corbeille" | "profil-nom" | "profil-ferme" | "profil-point" | "profil-segment" | "profil-supprimer-point" | "profil-pas" | "profil-enregistrer" | "profil-abandonner" => self.piloter_profils(&m),
             "aspect-nouveau" => self.nouvel_aspect().map(|id| format!("aspect {id} créé et choisi")),
             "aspect-choisir" => (|| {
                 let q = m.get(1..).map(|x| x.join(" ")).unwrap_or_default();
@@ -5649,7 +5692,7 @@ fn rangee_champs(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier
     if !dessus {
         cx.text_at(x0, y + h / 2.0, libelle, 13.5, pale);
     }
-    let texte = champs.iter().any(|c| matches!(c.0, Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Aspect(0 | 1)));
+    let texte = champs.iter().any(|c| matches!(c.0, Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Aspect(0 | 1) | Champ::NomProfil));
     let w = if texte { larg(xl) } else if k == 1.0 { larg(xl).min(120.0 * dp) } else { larg(xl).max(30.0 * dp) };
     for (j, (ch, valeur)) in champs.into_iter().enumerate() {
         let c = cle(j);

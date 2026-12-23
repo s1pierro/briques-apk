@@ -34,6 +34,7 @@ pub mod lod;
 pub mod math;
 pub mod pilote;
 pub mod procedure;
+pub mod profil;
 pub mod modele;
 pub mod reglages;
 pub mod renderer;

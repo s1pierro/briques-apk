@@ -93,9 +93,44 @@ pub struct Arbre {
     /// La copie des procédures que des étapes `procedure` exécutent : la brique
     /// reste autonome sans la bibliothèque.
     pub procedures: Vec<Arc<crate::procedure::Procedure>>,
+    /// La copie des profils que ses procédures reçoivent.
+    pub profils: Vec<Arc<crate::profil::Profil>>,
 }
 
 impl Arbre {
+    pub fn profil(&self, id: &str) -> Option<&crate::profil::Profil> {
+        self.profils.iter().find(|p| p.id == id).map(|p| p.as_ref())
+    }
+
+    /// Les profils que ses étapes `procedure` désignent.
+    pub fn profils_utilises(&self) -> Vec<String> {
+        let mut l: Vec<String> = Vec::new();
+        for e in self.etapes.iter().filter(|e| e.genre == "procedure") {
+            if let Some(p) = self.procedure(&e.procedure) {
+                for id in crate::procedure::profils_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
+                    if !l.contains(&id) {
+                        l.push(id);
+                    }
+                }
+            }
+        }
+        l
+    }
+
+    /// Copie de la bibliothèque les profils désignés qui manquent à l'arbre, et
+    /// oublie ceux qui ne servent plus.
+    pub fn completer_profils(&mut self, bibliotheque: &[Arc<crate::profil::Profil>]) {
+        let voulus = self.profils_utilises();
+        self.profils.retain(|p| voulus.contains(&p.id));
+        for id in voulus {
+            if self.profil(&id).is_none() {
+                if let Some(p) = bibliotheque.iter().find(|p| p.id == id) {
+                    self.profils.push(p.clone());
+                }
+            }
+        }
+    }
+
     pub fn etape(&self, id: &str) -> Option<&Etape> {
         self.etapes.iter().find(|e| e.id == id)
     }
@@ -416,6 +451,8 @@ pub struct Catalogue {
     pub palette: Vec<Color>,
     /// Les procédures (`Briques/procedures`).
     pub procedures: Vec<crate::procedure::Procedure>,
+    /// Les profils (`Briques/profils`).
+    pub profils: Vec<Arc<crate::profil::Profil>>,
 }
 
 impl Catalogue {
@@ -435,7 +472,10 @@ impl Catalogue {
         c.aspects = aspects.objets;
         c.palette = st.palette(&c.aspects);
         c.procedures = st.procedures();
+        let profils = st.profils();
+        c.profils = profils.objets.into_iter().map(Arc::new).collect();
         c.refus.extend(aspects.refus.into_iter().map(|(f, e)| (format!("aspects/{f}"), e)));
+        c.refus.extend(profils.refus.into_iter().map(|(f, e)| (format!("profils/{f}"), e)));
         for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
             c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
         }

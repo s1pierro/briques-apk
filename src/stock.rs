@@ -293,6 +293,13 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
             }
             out.push(s);
         }
+        // Les profils que ces procédures reçoivent
+        let voulus = a.profils_utilises();
+        for p in a.profils.iter().filter(|p| voulus.contains(&p.id)) {
+            let mut s = chemin("profil", &p.id);
+            p.ecrire_cles(&mut s);
+            out.push(s);
+        }
     }
 }
 
@@ -306,6 +313,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
     let mut etapes = Vec::new();
     let mut maillages = Vec::new();
     let mut procedures = Vec::new();
+    let mut profils = Vec::new();
     for s in sections.iter().filter(|s| s.sous(debut, 2)) {
         let id = s.chemin[debut.len() + 1].clone();
         match s.chemin[debut.len()].as_str() {
@@ -353,6 +361,11 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     valeurs,
                 });
             }
+            "profil" => {
+                if let Ok(p) = crate::profil::Profil::de_section(&id, s) {
+                    profils.push(std::sync::Arc::new(p));
+                }
+            }
             "procedure" => {
                 let texte: Vec<&str> = s.toutes("ligne").map(|l| l.strip_prefix('|').unwrap_or(l)).collect();
                 procedures.push(std::sync::Arc::new(crate::procedure::lire(&id, &texte.join("\n"))));
@@ -384,7 +397,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,
-        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages, procedures }),
+        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages, procedures, profils }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
         // Avant la 0.58, une brique portait une couleur : elle désigne l'aspect
@@ -431,9 +444,11 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
     Ok(Aspect { id: id.into(), nom: t.texte("nom"), couleur: crate::modele::couleur(&t.texte("couleur")), brillance: t.get("brillance").and_then(|x| x.parse().ok()).unwrap_or(0.3_f64).clamp(0.0, 1.0) })
 }
 
-/// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js).
-const PROCEDURES_DE_DEPART: [(&str, &str); 6] = [
+/// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js), et
+/// l'extrusion d'un profil.
+const PROCEDURES_DE_DEPART: [(&str, &str); 7] = [
     ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
+    ("extrusion-profil", include_str!("../procedures/extrusion-profil.procedure")),
     ("ecrou-iso", include_str!("../procedures/ecrou-iso.procedure")),
     ("rondelle-iso", include_str!("../procedures/rondelle-iso.procedure")),
     ("tige-filetee", include_str!("../procedures/tige-filetee.procedure")),
@@ -861,6 +876,30 @@ impl Stock {
                 Some(crate::procedure::lire(&id, &t))
             })
             .collect()
+    }
+
+    pub fn dossier_profils(&self) -> PathBuf {
+        self.racine.join("profils")
+    }
+
+    pub fn enregistrer_profil(&self, p: &crate::profil::Profil) -> Result<PathBuf, String> {
+        enregistrer(&self.dossier_profils(), &p.id, crate::profil::EXT, &crate::profil::ecrire(p))
+    }
+
+    /// Met le fichier du profil `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_profil(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_profils(), &self.racine.join("corbeille"), id, crate::profil::EXT)
+    }
+
+    /// Les profils ; le dossier et les profils de départ sont créés s'il manque.
+    pub fn profils(&self) -> Lus<crate::profil::Profil> {
+        let d = self.dossier_profils();
+        if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+            for p in crate::profil::de_depart() {
+                let _ = self.enregistrer_profil(&p);
+            }
+        }
+        lire_dossier(&d, crate::profil::EXT, crate::profil::lire)
     }
 
     pub fn dossier_aspects(&self) -> PathBuf {

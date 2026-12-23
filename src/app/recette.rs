@@ -216,6 +216,9 @@ pub(super) enum GesteRecette {
     /// L'étape `procedure` (son id) : sa procédure reprend la version de la
     /// bibliothèque.
     MettreAJour(String),
+    /// L'étape `procedure` (son id) : la copie du profil (son id) gardée dans la
+    /// brique reprend la version de la bibliothèque.
+    MajProfil(String, String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
     /// Choisir le titre de la chose (son étape), et l'amener à l'écran.
@@ -828,7 +831,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure]) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure], profils: &[Arc<crate::profil::Profil>]) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -882,6 +885,28 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                             let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
                             if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                                 *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), l[k].clone()));
+                            }
+                        }
+                        crate::procedure::Genre::Profil => {
+                            cx.note(b, &if x.aide.is_empty() { format!("{} (profil) :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
+                            if !profils.iter().any(|q| q.id == v) {
+                                cx.note(b, &match a.profil(&v) {
+                                    Some(q) => format!("« {} » ({v}) n'est plus dans la bibliothèque ; la brique en garde la copie.", q.nom),
+                                    None => format!("Profil {v} absent."),
+                                });
+                            }
+                            let t: Vec<String> = profils.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
+                            if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                                *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), profils[k].id.clone()));
+                            }
+                            // La bibliothèque en a une autre version
+                            if let (Some(copie), Some(neuf)) = (a.profil(&v), profils.iter().find(|q| q.id == v)) {
+                                if copie != neuf.as_ref() {
+                                    cx.note(b, "Ce profil a changé dans la bibliothèque.");
+                                    if cx.liens_serres(b, lien(500 + j), &["Mettre à jour le profil"]).is_some() {
+                                        *geste = Some(GesteRecette::MajProfil(et.id.clone(), v.clone()));
+                                    }
+                                }
                             }
                         }
                         _ => {
@@ -1158,6 +1183,7 @@ impl App {
         }
         let mut geste: Option<GesteRecette> = None;
         let bibliotheque: Vec<crate::procedure::Procedure> = self.catalogue.as_ref().map(|c| c.procedures.clone()).unwrap_or_default();
+        let profils_bib = self.bibliotheque_profils();
         if menu == Some(MenuRecette::Nouvelle) {
             cx.note(&mut b, "La nouvelle chose commence par :");
             let n = structure::PRIMITIVES.len();
@@ -1284,7 +1310,7 @@ impl App {
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
                     let y0 = y - h_titre;
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib);
                     bloc = Some((y0, y));
                 }
                 // Les lignes, puis le trait orange de la chose
@@ -1343,7 +1369,7 @@ impl App {
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
                         let y0 = y_avant;
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque);
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib);
                         // Après l'étape choisie et son atelier : insérer après elle
                         y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
                         bloc = Some((y0, y));
@@ -1600,6 +1626,15 @@ impl App {
             }
             GesteRecette::ValeurProcedure(etape, nom, v) => self.valeur_etape(vi, &etape, &nom, &v)?,
             GesteRecette::Unite(etape, u) => self.modifier(vi, &etape, &Champ::Nombre("unite".into()), &format!("{u}"))?,
+            GesteRecette::MajProfil(etape, id) => {
+                let p = self.bibliotheque_profils().into_iter().find(|q| q.id == id).ok_or(format!("profil {id} absent de la bibliothèque"))?;
+                self.structurer(vi, |a, _| {
+                    for q in a.profils.iter_mut().filter(|q| q.id == id) {
+                        *q = p.clone();
+                    }
+                    Ok(Some(etape.clone()))
+                })?;
+            }
             GesteRecette::MettreAJour(etape) => {
                 let a = self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
                 let id = a.etape(&etape).map(|e| e.procedure.clone()).ok_or("étape introuvable")?;
