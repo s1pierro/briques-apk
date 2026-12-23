@@ -478,8 +478,16 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
             }
             self.en_cours[i] = false;
         }
-        /// Le départ d'une recette : déroulé sur place, sauf s'il sert ailleurs.
+        /// Le départ d'une recette : déroulé sur place, sauf s'il sert ailleurs ou
+        /// s'il est marqué comme une chose (`structure::depart_chose`).
         fn base(&mut self, x: usize, lignes: &mut Vec<Ligne>) {
+            if structure::depart_chose(&self.a.etapes[x]) {
+                if let Some(m) = self.renvoi(x, "a") {
+                    let c = self.chose(m);
+                    lignes.push(Ligne::Chose { signe: Signe::Ajoute, chose: c, etape: x, par: None });
+                    return;
+                }
+            }
             if self.renvoyee[x] > 1 {
                 let c = self.chose(x);
                 lignes.push(Ligne::Chose { signe: Signe::Ajoute, chose: c, etape: x, par: None });
@@ -554,9 +562,10 @@ pub(super) fn recettes(a: &Arbre, montrer: Option<(usize, usize)>) -> (Vec<Chose
 
 /// Pour monter (descendre) d'un cran la ligne choisie : le haut de sa chose, ses
 /// lignes dans le nouvel ordre, et la place de la ligne ensuite. Le départ ne
-/// s'échange qu'avec une union ou une intersection, où l'ordre ne change rien ;
-/// une soustraction, une transformation ou une répétition ne commence pas une
-/// chose.
+/// s'échange qu'avec une union, une intersection ou une exclusion, où l'ordre ne
+/// change rien ; une soustraction, une transformation ou une répétition ne
+/// commence pas une chose. Une chose qui devient le départ reste une chose
+/// (`structure::reecrire_chose` la marque).
 fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> Result<(String, Vec<structure::Pas>, usize), String> {
     use structure::Pas;
     if s.partie == Partie::Titre {
@@ -571,10 +580,6 @@ fn deplacement(a: &Arbre, choses: &[Chose], s: &LigneChoisie, monter: bool) -> R
     let mut pas = pas_de(a, c)?;
     let (h, l) = (j.min(k), j.max(k));
     if h == 0 {
-        // Une ligne chose qui deviendrait le départ se déroulerait dans celle-ci
-        if !matches!(c.lignes[1], Ligne::Primitive { .. }) {
-            return Err("seule une forme s'échange avec le départ : une chose s'y déroulerait".into());
-        }
         match (&pas[0], &pas[1]) {
             (Pas::Depart(d), Pas::Operation(o, b)) if matches!(a.etape(o).map(|e| e.genre.as_str()), Some("union" | "intersect" | "xor")) => {
                 let (d, o, b) = (d.clone(), o.clone(), b.clone());
@@ -1034,6 +1039,14 @@ impl App {
                 let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
                 if let Some(k) = cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, 100_000 + f as usize), &l) {
                     geste = Some(GesteRecette::Nouvelle(Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+                }
+            }
+            if !choses.is_empty() {
+                cx.note(&mut b, "ou par une chose :");
+                let l: Vec<String> = choses.iter().enumerate().map(|(n, c)| format!("{}.\u{a0}{}", n + 1, nom(&a.etapes[c.etape]))).collect();
+                let l: Vec<&str> = l.iter().map(String::as_str).collect();
+                if let Some(k) = cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, 200_000 + f as usize), &l) {
+                    geste = Some(GesteRecette::Nouvelle(Autre::Etape(a.etapes[choses[k].etape].id.clone())));
                 }
             }
         } else if cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, f as usize * 2), &["Nouvelle chose"]).is_some() {
@@ -1523,7 +1536,7 @@ impl App {
     /// Pour le pilote : recette [aucune | ligne <chose> <ligne, 0 : le titre> |
     /// signe <+|-|&> | ajouter <+|-|&> <primitive | chose n> | ajouter
     /// <deplacer|tourner|echelle|repeter> | retirer | voir | racine |
-    /// nouvelle <primitive>].
+    /// nouvelle <primitive | procedure id | chose n>].
     /// Retirer le titre d'une chose libre la supprime. Les valeurs se
     /// règlent avec la commande valeur.
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
@@ -1607,7 +1620,8 @@ impl App {
             "nouvelle" => match arg(2)? {
                 p if structure::PRIMITIVES.contains(&p) => GesteRecette::Nouvelle(Autre::Primitive(p.into())),
                 "procedure" => GesteRecette::Nouvelle(Autre::Procedure(Arc::new(self.procedure(arg(3)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(3)?))?))),
-                p => return Err(format!("« {p} » : une primitive ({}) ou procedure <id>", structure::PRIMITIVES.join(", "))),
+                "chose" => GesteRecette::Nouvelle(Autre::Etape(a.etapes[chose(numero(3)?)?.etape].id.clone())),
+                p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,

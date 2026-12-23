@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.00.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.00.1/briques-1.00.1.apk)
+**Télécharger :** [briques-1.10.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.10.1/briques-1.10.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -90,10 +90,14 @@ première primitive. Un œil devant une étape qui emploie une chose y mène ; s
 le titre, la liste de ses emplois mène à chaque chose qui l'emploie. Sous une
 étape ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
 précède. *Monter* et *Descendre* changent l'ordre des étapes d'une chose quand
-l'échange garde un sens (une soustraction ne commence pas une chose).
+l'échange garde un sens (une soustraction ne commence pas une chose). Une chose
+peut en prendre une autre pour départ : elle reste alors une chose, sur sa
+ligne, au lieu de se fondre dans celle qui l'emploie ; une chose peut ainsi
+n'être que l'union d'autres choses.
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
-en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n ») ;
+en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »), qui
+part d'une primitive, d'une procédure ou d'une autre chose ;
 l'ajouter à une autre chose l'intègre à la brique, et retirer l'étape qui
 l'utilise la détache, libre à nouveau, sans rien perdre. Seule la corbeille,
 sur une chose libre, l'enlève vraiment, après confirmation. Prendre une chose

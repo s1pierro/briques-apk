@@ -549,7 +549,14 @@ pub fn replier(a: &mut Arbre, id: &str, garder: &str, detacher: bool) -> Result<
     }
     // L'opération qui portait le nom d'une chose et se réduit à une forme
     // devient son enveloppe : la chose garde son nom, la forme le sien
-    let garder_nom = nommee(&a.etapes[i]) && a.etape(&reste).is_some_and(|r| r.renvois.is_empty() && r.nom != a.etapes[i].nom);
+    // Une chose réduite à son départ-chose (voir `depart_chose`) : nommée, elle
+    // garde son nom autour de lui ; sinon, ce qui l'utilisait utilise la chose
+    // du départ, et le marqueur part
+    let garder_nom = nommee(&a.etapes[i]) && a.etape(&reste).is_some_and(|r| (r.renvois.is_empty() && r.nom != a.etapes[i].nom) || depart_chose(r));
+    let reste = match a.etape(&reste) {
+        Some(r) if depart_chose(r) && !garder_nom && !transformee(&a.etapes[i]) => r.renvois[0].1.clone(),
+        _ => reste,
+    };
     let e = &mut a.etapes[i];
     if e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3] || garder_nom {
         e.genre = "union".into();
@@ -577,10 +584,18 @@ pub fn libre(a: &Arbre, id: &str) -> bool {
 /// Le mode Recette : une nouvelle chose libre, « Chose n » : une enveloppe (union
 /// d'un seul opérande) autour d'une primitive de ce genre, qui garde son nom
 /// générique ; le nom de la chose et celui de sa première ligne sont ainsi
-/// déliés. Renvoie l'id de l'enveloppe.
+/// déliés. Partie d'une chose existante, elle l'a pour départ (voir
+/// `depart_chose`). Renvoie l'id de l'enveloppe.
 pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<String, String> {
     let n = a.etapes.iter().filter_map(|e| e.nom.strip_prefix("Chose ").and_then(|k| k.parse::<u32>().ok())).max().unwrap_or(0) + 1;
-    let pid = creer(a, debut, graine)?.ok_or("une chose neuve commence par une primitive ou une procédure")?;
+    let pid = match debut {
+        // Une chose existante : le départ de la nouvelle, dans son marqueur
+        Autre::Etape(c) => {
+            position(a, c)?;
+            marquer_depart(a, c, graine)
+        }
+        _ => creer(a, debut, graine)?.ok_or("une chose neuve commence par une primitive, une procédure ou une chose")?,
+    };
     let id = nouvel_id(a, graine);
     let mut e = neuve(id.clone(), "union");
     e.nom = format!("Chose {n}");
@@ -615,11 +630,36 @@ fn enveloppe(e: &Etape) -> bool {
     e.genre == "union" && e.renvois.len() == 1 && e.renvois[0].0 == "a" && e.translation == [0.0; 3] && e.rotation == [0.0; 3] && e.echelle == [1.0; 3]
 }
 
+/// Le nom du marqueur d'un départ-chose (voir `depart_chose`).
+pub const DEPART: &str = "départ";
+
+/// Le marqueur d'un départ-chose (mode Recette) : une enveloppe nommée
+/// « départ », au départ (en a, ou en src) d'une chose, autour d'une autre chose.
+/// Sans lui, la lecture déroule sur place un départ qui ne sert qu'ici : la chose
+/// qu'il est se fondrait dans celle qui l'emploie.
+pub fn depart_chose(e: &Etape) -> bool {
+    enveloppe(e) && e.nom == DEPART
+}
+
+/// Met la chose `c` dans un marqueur de départ neuf ; rend l'id du marqueur.
+fn marquer_depart(a: &mut Arbre, c: &str, graine: &mut u64) -> String {
+    let id = nouvel_id(a, graine);
+    let mut e = neuve(id.clone(), "union");
+    e.nom = DEPART.into();
+    e.renvois.push(("a".into(), c.into()));
+    a.etapes.push(e);
+    id
+}
+
+fn transformee(e: &Etape) -> bool {
+    e.translation != [0.0; 3] || e.rotation != [0.0; 3] || e.echelle != [1.0; 3]
+}
+
 /// Une enveloppe qui ne sert à rien : la replier ne perd pas de nom (son nom est
 /// celui de son genre, ou passe à l'opération qu'elle enveloppe, ou est déjà
 /// celui de ce qu'elle enveloppe). L'enveloppe nommée d'une nouvelle chose reste.
 pub fn enveloppe_vide(a: &Arbre, e: &Etape) -> bool {
-    enveloppe(e) && a.etape(&e.renvois[0].1).is_some_and(|r| !nommee(e) || !r.renvois.is_empty() || r.nom == e.nom)
+    enveloppe(e) && !depart_chose(e) && a.etape(&e.renvois[0].1).is_some_and(|r| !nommee(e) || (!r.renvois.is_empty() && !depart_chose(r)) || r.nom == e.nom)
 }
 
 /// Le mode Recette : retire une transformation (0 déplacer, 1 tourner, 2 échelle)
@@ -723,8 +763,8 @@ pub enum Pas {
 }
 
 /// Les étapes de la chose `haut` : en descendant par a (ou src) tant que l'étape
-/// ne sert qu'ici, jusqu'à une primitive (comprise) ou une chose utilisée ailleurs
-/// (non comprise) ; et parmi elles, les enveloppes (unions d'un seul opérande).
+/// ne sert qu'ici, jusqu'à une primitive (comprise), une chose utilisée ailleurs
+/// ou un marqueur de départ-chose (non compris) ; et parmi elles, les enveloppes (unions d'un seul opérande).
 fn chaine(a: &Arbre, haut: &str) -> Result<(HashSet<String>, Vec<String>), String> {
     let mut renvoyee: HashMap<&str, usize> = HashMap::new();
     for e in &a.etapes {
@@ -743,7 +783,7 @@ fn chaine(a: &Arbre, haut: &str) -> Result<(HashSet<String>, Vec<String>), Strin
         if e.genre == "union" && e.renvois.len() == 1 {
             enveloppes.push(s.clone());
         }
-        if renvoyee.get(n.as_str()).copied().unwrap_or(0) > 1 {
+        if renvoyee.get(n.as_str()).copied().unwrap_or(0) > 1 || a.etape(n).is_some_and(depart_chose) {
             break;
         }
         match a.etape(n) {
@@ -767,6 +807,28 @@ fn chaine(a: &Arbre, haut: &str) -> Result<(HashSet<String>, Vec<String>), Strin
 /// haut, qui prend son nom. Renvoie le nouveau haut.
 pub fn reecrire_chose(a: &mut Arbre, haut: &str, pas: &[Pas], graine: &mut u64) -> Result<String, String> {
     let (dans, enveloppes) = chaine(a, haut)?;
+    // Une chose qui devient le départ (un échange avec lui) passe dans un
+    // marqueur, pour rester une chose, même si elle sert aussi ailleurs (elle
+    // pourrait cesser d'y servir) ; un marqueur qui devient un opérande b n'a
+    // plus de raison d'être : l'opération prend la chose qu'il marque
+    let mut pas = pas.to_vec();
+    let mut demarques = Vec::new();
+    for p in pas.iter_mut() {
+        match p {
+            Pas::Depart(x) if !dans.contains(x.as_str()) => {
+                if a.etape(x).is_some_and(|e| !depart_chose(e) && (!e.renvois.is_empty() || transformee(e))) {
+                    *x = marquer_depart(a, x, graine);
+                }
+            }
+            Pas::Operation(_, b) => {
+                if let Some(c) = a.etape(b).filter(|e| depart_chose(e)).map(|e| e.renvois[0].1.clone()) {
+                    demarques.push(std::mem::replace(b, c));
+                }
+            }
+            _ => {}
+        }
+    }
+    let pas = &pas[..];
     for p in pas {
         if let Pas::Operation(x, _) | Pas::Repetition(x) = p {
             if !dans.contains(x) {
@@ -877,8 +939,11 @@ pub fn reecrire_chose(a: &mut Arbre, haut: &str, pas: &[Pas], graine: &mut u64) 
             a.etapes[i].nom = std::mem::replace(&mut a.etapes[j].nom, n);
         }
     }
-    // Les enveloppes qui ne portent plus rien
-    let parties: HashSet<String> = enveloppes.into_iter().filter(|x| !servies.contains(x) && !(garder_haut && x == haut)).collect();
+    // Les enveloppes qui ne portent plus rien, et les marqueurs qui ne marquent
+    // plus rien
+    let mut parties: HashSet<String> = enveloppes.into_iter().filter(|x| !servies.contains(x) && !(garder_haut && x == haut)).collect();
+    let encore = utilisees(a);
+    parties.extend(demarques.into_iter().filter(|x| !encore.contains(x)));
     a.etapes.retain(|e| !parties.contains(&e.id));
     ordonner(a);
     Ok(nouveau)

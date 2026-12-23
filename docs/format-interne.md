@@ -91,6 +91,13 @@ Les opérations booléennes `union`, `subtract`, `intersect` et `xor` renvoient
 ce qui est dans a ou dans b mais pas dans les deux : (a − b) ∪ (b − a). Une
 version antérieure ne lit pas une brique qui l'emploie.
 
+Une `union` qui n'a qu'un opérande `a`, sans transformation, est une
+enveloppe : elle vaut son opérande. Nommée `départ` et placée au départ d'une
+chose (l'opérande `a` ou `src` d'une de ses étapes), elle marque ce départ comme
+une autre chose (depuis Briques 1.10) : le mode Recette la montre alors sur une
+ligne « chose » au lieu de dérouler ses étapes dans celle qui l'emploie. Le
+calcul n'en dépend pas.
+
 Une étape `genre = maillage` montre un maillage importé, gardé dans la brique
 et désigné par `maillage = <id>` ; seuls les maillages qu'une étape montre sont
 écrits. Indices de faces comptés depuis 1, comme dans un OBJ ; le maillage est
