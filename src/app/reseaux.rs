@@ -187,7 +187,6 @@ impl App {
 
     /// Le réseau `id` tel qu'on le voit : la copie de travail si c'est lui, sinon
     /// celui de la bibliothèque.
-    #[allow(dead_code)]
     pub(super) fn reseau_vu(&self, id: &str) -> Option<Arc<Reseau>> {
         if let Some(c) = self.reseau_copie.as_ref().filter(|c| c.reseau.id == id) {
             return Some(Arc::new(c.reseau.clone()));

@@ -53,7 +53,7 @@ fn defauts(genre: &str) -> Vec<(String, f64)> {
 
 /// L'arbre d'une brique neuve : un cube 1 × 1 × 1.
 pub fn depart(graine: &mut u64) -> Arbre {
-    let mut a = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new() };
+    let mut a = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new(), reseaux: Vec::new() };
     let id = nouvel_id(&a, graine);
     let mut c = neuve(id.clone(), "cube");
     c.nombres = vec![("x".into(), 1.0), ("y".into(), 1.0), ("z".into(), 1.0)];

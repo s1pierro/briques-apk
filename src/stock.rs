@@ -300,6 +300,13 @@ fn sections_brique(b: &Brique, debut: &[&str], out: &mut Vec<Section>) {
             p.ecrire_cles(&mut s);
             out.push(s);
         }
+        // Les réseaux qu'elles reçoivent
+        let voulus = a.reseaux_utilises();
+        for r in a.reseaux.iter().filter(|r| voulus.contains(&r.id)) {
+            let mut s = chemin("reseau", &r.id);
+            r.ecrire_cles(&mut s);
+            out.push(s);
+        }
     }
 }
 
@@ -314,6 +321,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
     let mut maillages = Vec::new();
     let mut procedures = Vec::new();
     let mut profils = Vec::new();
+    let mut reseaux = Vec::new();
     for s in sections.iter().filter(|s| s.sous(debut, 2)) {
         let id = s.chemin[debut.len() + 1].clone();
         match s.chemin[debut.len()].as_str() {
@@ -366,6 +374,11 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
                     profils.push(std::sync::Arc::new(p));
                 }
             }
+            "reseau" => {
+                if let Ok(r) = crate::reseau::Reseau::de_section(&id, s) {
+                    reseaux.push(std::sync::Arc::new(r));
+                }
+            }
             "procedure" => {
                 let texte: Vec<&str> = s.toutes("ligne").map(|l| l.strip_prefix('|').unwrap_or(l)).collect();
                 procedures.push(std::sync::Arc::new(crate::procedure::lire(&id, &texte.join("\n"))));
@@ -397,7 +410,7 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,
-        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages, procedures, profils }),
+        csg: tete.get("racine").map(|r| Arbre { racine: r.to_string(), etapes, maillages, procedures, profils, reseaux }),
         modifiee: tete.texte("modifiee"),
         origine: tete.texte("origine"),
         // Avant la 0.58, une brique portait une couleur : elle désigne l'aspect
@@ -445,10 +458,11 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
 }
 
 /// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js), et
-/// l'extrusion d'un profil et la transition d'un profil à un autre.
-const PROCEDURES_DE_DEPART: [(&str, &str); 8] = [
+/// l'extrusion d'un profil, la transition d'un profil à un autre et la tubulure.
+const PROCEDURES_DE_DEPART: [(&str, &str); 9] = [
     ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
     ("extrusion-profil", include_str!("../procedures/extrusion-profil.procedure")),
+    ("tubulure", include_str!("../procedures/tubulure.procedure")),
     ("transition", include_str!("../procedures/transition.procedure")),
     ("ecrou-iso", include_str!("../procedures/ecrou-iso.procedure")),
     ("rondelle-iso", include_str!("../procedures/rondelle-iso.procedure")),

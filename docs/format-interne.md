@@ -331,11 +331,33 @@ départ. Pour s'en servir (1.30) :
   comme pour `extruder`, fermé par le premier et le dernier ; les profils sont
   accordés d'abord.
 
+Un paramètre `reseau` (1.60 : `param chemin : reseau = rs-coude`) désigne un
+réseau de la bibliothèque, copié dans la brique en `[… reseau <id>]` comme un
+profil ; le script le reçoit en `#{nom, sommets: [#{nom, x, y, z, cintrage},
+…], aretes: [[a, b], …]}` (arêtes par rangs de sommets ; un script peut aussi
+donner des noms). Pour s'en servir :
+
+- `tubulure(reseau, exterieur)`, `tubulure(reseau, exterieur, interieur)`,
+  `tubulure(reseau, exterieur, interieur, segments)` : le profil `exterieur`
+  balayé le long des arêtes, sans vriller (son y suit la verticale au départ
+  de chaque chemin) ; coudes cintrés au rayon de leur sommet (onglet vif à 0) ;
+  à un nœud, les deux arêtes les plus alignées (135° au moins) forment le
+  passage, les autres s'y piquent jusqu'à son axe ; sans passage, une rotule
+  sphérique du rayon qui englobe le profil. Avec `interieur` (non vide : `[]`
+  la laisse pleine), l'union des tubes intérieurs est retirée, ouverte aux
+  bouts libres. `segments` : par quart de tour (8 par défaut). Un coude plus
+  serré que le profil est refusé ;
+- `balayer(profil, chemin)`, `balayer(profil, chemin, rayon)`,
+  `balayer(profil, chemin, rayon, segments)` : le profil balayé le long d'un
+  chemin de points `[[x, y, z], …]`, coudes cintrés à `rayon` (0 : onglets) ;
+  un chemin qui revient à son premier point fait une boucle.
+
 Au premier lancement, sans dossier `procedures`, la visserie de MeshCraft est
 écrite : `vis-iso`, `ecrou-iso`, `rondelle-iso`, `tige-filetee`,
-`goujon-iso`, `taraudage-iso`, avec `extrusion-profil` (1.30) et `transition`
+`goujon-iso`, `taraudage-iso`, avec `extrusion-profil` (1.30), `transition`
 (1.40 : d'un profil à un autre, tronçons droits aux deux bouts, mélange doux
-3t² − 2t³ ou droit).
+3t² − 2t³ ou droit) et `tubulure` (1.60 : un réseau, un profil extérieur,
+creuse ou pleine, un profil intérieur).
 
 ## Profil
 
@@ -355,7 +377,8 @@ Après `depart`, chaque `ligne = x y` va droit jusqu'au point, chaque
 contrôle c1 et c2, comme la commande `C` du SVG). Un profil `ferme = oui`
 revient à son départ, par un segment droit si son dernier point n'y est pas.
 Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
-`pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong`.
+`pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong` (et
+`pf-cercle-16` depuis la 1.60).
 
 ## Réseau
 

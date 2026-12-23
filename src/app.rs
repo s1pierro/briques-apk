@@ -1883,6 +1883,7 @@ impl App {
     /// valeur `texte`, vérifiée par la procédure de la brique.
     fn valeur_etape(&mut self, vi: usize, etape: &str, nom: &str, texte: &str) -> Result<(), String> {
         let bibliotheque = self.bibliotheque_profils();
+        let reseaux = self.bibliotheque_reseaux();
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
         let i = a.etapes.iter().position(|x| x.id == etape).ok_or("étape introuvable")?;
@@ -1892,6 +1893,9 @@ impl App {
         if x.genre == crate::procedure::Genre::Profil && a.profil(&v).is_none() && !bibliotheque.iter().any(|p| p.id == v) {
             return Err(format!("profil inconnu : {v}"));
         }
+        if x.genre == crate::procedure::Genre::Reseau && a.reseau(&v).is_none() && !reseaux.iter().any(|r| r.id == v) {
+            return Err(format!("réseau inconnu : {v}"));
+        }
         let et = &mut a.etapes[i];
         match et.valeurs.iter_mut().find(|x| x.0 == nom) {
             Some(x) if x.1 == v => return Ok(()),
@@ -1899,6 +1903,7 @@ impl App {
             None => et.valeurs.push((nom.to_string(), v)),
         }
         a.completer_profils(&bibliotheque);
+        a.completer_reseaux(&reseaux);
         e.revision += 1;
         self.abandon = None;
         Ok(())
@@ -2054,7 +2059,7 @@ impl App {
         let (nom, n) = (a.nom(), m.triangles.len());
         if nouvelle {
             let mut graine = self.graine;
-            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new() };
+            let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new(), reseaux: Vec::new() };
             structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
             self.graine = graine;
             return self.creer_brique(&nom, arbre);
@@ -2142,11 +2147,13 @@ impl App {
         self.clavier.fermer();
         let mut graine = self.graine;
         let bibliotheque = self.bibliotheque_profils();
+        let reseaux = self.bibliotheque_reseaux();
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("plus de copie de travail")?;
         let a = e.brique.csg.as_mut().ok_or("pas d'arbre CSG")?;
         let mut b = a.clone();
         let choisir = f(&mut b, &mut graine)?;
         b.completer_profils(&bibliotheque);
+        b.completer_reseaux(&reseaux);
         self.graine = graine;
         e.choisie = choisir.filter(|c| b.etape(c).is_some());
         if b != *a {

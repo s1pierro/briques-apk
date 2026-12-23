@@ -42,6 +42,19 @@
 //! `lofter(profils, hauteurs)` (un volume qui passe d'un profil au suivant, chacun
 //! à sa hauteur le long de Y, fermé par ses deux bouts ; les profils sont
 //! accordés d'abord).
+//!
+//! Un paramètre de genre `reseau` (`param chemin : reseau = rs-coude`) désigne
+//! un réseau de la bibliothèque (`crate::reseau`), copié dans la brique ; le
+//! script le reçoit en `#{nom, sommets: [#{nom, x, y, z, cintrage}, …],
+//! aretes: [[a, b], …]}` (les arêtes par rangs de sommets, ou par noms).
+//! `tubulure(reseau, exterieur)`, `tubulure(reseau, exterieur, interieur)`,
+//! `tubulure(reseau, exterieur, interieur, segments)` y balaie un profil (voir
+//! `crate::tubulure` : coudes cintrés, passages et piquages aux nœuds, rotules) ;
+//! `interieur` vide (`[]`) : pleine ; `segments` : d'un quart de tour (8 par
+//! défaut). `balayer(profil, chemin)`, `balayer(profil, chemin, rayon)`,
+//! `balayer(profil, chemin, rayon, segments)` balaie un profil le long d'un
+//! chemin de points `[[x, y, z], …]`, ses coudes cintrés au rayon donné (0 :
+//! onglets vifs) ; un chemin qui revient à son premier point fait une boucle.
 
 use crate::booleens::{self, Op, Volume};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, FLOAT, INT};
@@ -64,6 +77,8 @@ pub enum Genre {
     Choix(Vec<String>),
     /// L'id d'un profil (`crate::profil`).
     Profil,
+    /// L'id d'un réseau (`crate::reseau`).
+    Reseau,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,7 +198,8 @@ fn parametre(d: &str) -> Result<Parametre, String> {
             Genre::Choix(l)
         }
         Some("profil") => Genre::Profil,
-        g => return Err(format!("{nom} : genre inconnu « {} » (nombre, entier, choix, profil)", g.unwrap_or(""))),
+        Some("reseau") => Genre::Reseau,
+        g => return Err(format!("{nom} : genre inconnu « {} » (nombre, entier, choix, profil, reseau)", g.unwrap_or(""))),
     };
     let p = Parametre { nom: nom.into(), genre, defaut, aide: aide.into(), si };
     verifier(&p, &p.defaut).map_err(|e| format!("{nom} : défaut refusé, {e}"))?;
@@ -209,9 +225,9 @@ pub fn verifier(p: &Parametre, texte: &str) -> Result<String, String> {
             Ok(format!("{x}"))
         }
         Genre::Choix(l) => l.iter().find(|x| x.as_str() == t).cloned().ok_or(format!("{} : {} attendu", p.nom, l.join(", "))),
-        Genre::Profil => {
+        Genre::Profil | Genre::Reseau => {
             if t.is_empty() || t.contains(char::is_whitespace) {
-                return Err(format!("{} : l'id d'un profil attendu", p.nom));
+                return Err(format!("{} : l'id d'un {} attendu", p.nom, if p.genre == Genre::Profil { "profil" } else { "réseau" }));
             }
             Ok(t.to_string())
         }
@@ -226,6 +242,115 @@ pub fn valeurs(p: &Procedure, essai: &HashMap<String, String>) -> Vec<(String, S
 /// Les profils que ces valeurs désignent (paramètres de genre `profil`).
 pub fn profils_de(p: &Procedure, valeurs: &[(String, String)]) -> Vec<String> {
     p.parametres.iter().filter(|x| x.genre == Genre::Profil).filter_map(|x| valeurs.iter().find(|v| v.0 == x.nom).map(|v| v.1.clone())).collect()
+}
+
+/// Les réseaux que ces valeurs désignent (paramètres de genre `reseau`).
+pub fn reseaux_de(p: &Procedure, valeurs: &[(String, String)]) -> Vec<String> {
+    p.parametres.iter().filter(|x| x.genre == Genre::Reseau).filter_map(|x| valeurs.iter().find(|v| v.0 == x.nom).map(|v| v.1.clone())).collect()
+}
+
+/// Un réseau donné au script.
+fn carte_reseau(r: &crate::reseau::Reseau) -> Map {
+    let mut m = Map::new();
+    m.insert("nom".into(), Dynamic::from(r.nom.clone()));
+    let sommets: Array = r
+        .sommets
+        .iter()
+        .map(|s| {
+            let mut x = Map::new();
+            x.insert("nom".into(), Dynamic::from(s.nom.clone()));
+            x.insert("x".into(), Dynamic::from_float(s.p[0]));
+            x.insert("y".into(), Dynamic::from_float(s.p[1]));
+            x.insert("z".into(), Dynamic::from_float(s.p[2]));
+            x.insert("cintrage".into(), Dynamic::from_float(s.cintrage));
+            Dynamic::from_map(x)
+        })
+        .collect();
+    let aretes: Array = r.aretes.iter().map(|e| Dynamic::from_array(vec![Dynamic::from_int(e.a as INT), Dynamic::from_int(e.b as INT)])).collect();
+    m.insert("sommets".into(), Dynamic::from_array(sommets));
+    m.insert("aretes".into(), Dynamic::from_array(aretes));
+    m
+}
+
+/// Un réseau rendu par le script (voir `carte_reseau`).
+fn reseau_de(m: &Map) -> R<crate::reseau::Reseau> {
+    let mut r = crate::reseau::Reseau::vide("script", m.get("nom").and_then(|x| x.clone().into_string().ok()).as_deref().unwrap_or("réseau"));
+    let sommets = m.get("sommets").and_then(|x| x.read_lock::<Array>().map(|a| a.clone())).ok_or("réseau : sommets: [#{x, y, z}, …] attendu")?;
+    for (k, s) in sommets.iter().enumerate() {
+        let x = s.read_lock::<Map>().ok_or(format!("réseau : le sommet {k} n'est pas #{{x, y, z}}"))?;
+        let c = |n: &str| -> R<f64> { num(x.get(n).ok_or(format!("réseau : le sommet {k} n'a pas de {n}"))?) };
+        let i = r.ajouter([0.0; 3]);
+        r.sommets[i].p = [c("x")?, c("y")?, c("z")?];
+        r.sommets[i].cintrage = match x.get("cintrage") {
+            Some(v) => num(v)?,
+            None => 0.0,
+        };
+        if let Some(nom) = x.get("nom").and_then(|v| v.clone().into_string().ok()) {
+            r.sommets[i].nom = nom;
+        }
+    }
+    let aretes = m.get("aretes").and_then(|x| x.read_lock::<Array>().map(|a| a.clone())).ok_or("réseau : aretes: [[a, b], …] attendu")?;
+    for (k, e) in aretes.iter().enumerate() {
+        let a = e.read_lock::<Array>().ok_or(format!("réseau : l'arête {k} n'est pas [a, b]"))?;
+        let bout = |d: &Dynamic| -> R<usize> {
+            if let Ok(n) = d.clone().into_string() {
+                return r.sommet(&n).ok_or(format!("réseau : pas de sommet {n}").into());
+            }
+            entier(d)
+        };
+        match a.as_slice() {
+            [x, y] => {
+                let (x, y) = (bout(x)?, bout(y)?);
+                r.relier(x, y)?;
+            }
+            _ => return Err(format!("réseau : l'arête {k} n'est pas [a, b]").into()),
+        }
+    }
+    Ok(r)
+}
+
+/// Les mailles d'une tubulure en pièce : l'union des extérieures, moins celle
+/// des intérieures.
+fn assembler(plan: crate::tubulure::Plan, quoi: &str) -> R<Piece> {
+    let mut ext = plan.exterieur.into_iter().map(|m| piece(&m.sommets, m.faces, quoi));
+    let mut tout = ext.next().ok_or(format!("{quoi} : rien à balayer"))??;
+    for p in ext {
+        tout = combiner(tout, p?, Op::Union, quoi)?;
+    }
+    let mut int = plan.interieur.into_iter().map(|m| piece(&m.sommets, m.faces, quoi));
+    if let Some(c) = int.next() {
+        let mut creux = c?;
+        for p in int {
+            creux = combiner(creux, p?, Op::Union, quoi)?;
+        }
+        tout = combiner(tout, creux, Op::Difference, quoi)?;
+    }
+    Ok(tout)
+}
+
+fn tuber(r: &Map, ext: &Array, int: &Array, seg: INT) -> R<Piece> {
+    let r = reseau_de(r)?;
+    let ext = points(ext, "tubulure")?;
+    let int = points(int, "tubulure")?;
+    let plan = crate::tubulure::tubulure(&r, &ext, (!int.is_empty()).then_some(int.as_slice()), seg.max(1) as usize).map_err(|e| format!("tubulure : {e}"))?;
+    assembler(plan, "tubulure")
+}
+
+fn balayer(profil: &Array, chemin: &Array, rayon: f64, seg: INT) -> R<Piece> {
+    let l = points(profil, "balayer")?;
+    let c: Vec<[f64; 3]> = chemin
+        .iter()
+        .map(|p| -> R<[f64; 3]> {
+            let a = p.read_lock::<Array>().ok_or("balayer : point [x, y, z] attendu")?;
+            match a.as_slice() {
+                [x, y, z] => Ok([num(x)?, num(y)?, num(z)?]),
+                _ => Err("balayer : point [x, y, z] attendu".into()),
+            }
+        })
+        .collect::<R<_>>()?;
+    let r = crate::tubulure::chemin(&c, rayon).map_err(|e| format!("balayer : {e}"))?;
+    let plan = crate::tubulure::tubulure(&r, &l, None, seg.max(1) as usize).map_err(|e| format!("balayer : {e}"))?;
+    assembler(plan, "balayer")
 }
 
 /// Un profil reçu par le script : un tableau de points `[x, y]`.
@@ -547,6 +672,12 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
         let hauteurs: Vec<f64> = h.iter().map(num).collect::<R<_>>()?;
         lofter(&profils(&l, "lofter")?, &hauteurs)
     });
+    e.register_fn("tubulure", |r: Map, ext: Array| tuber(&r, &ext, &Array::new(), 8));
+    e.register_fn("tubulure", |r: Map, ext: Array, int: Array| tuber(&r, &ext, &int, 8));
+    e.register_fn("tubulure", |r: Map, ext: Array, int: Array, seg: INT| tuber(&r, &ext, &int, seg));
+    e.register_fn("balayer", |p: Array, c: Array| balayer(&p, &c, 0.0, 8));
+    e.register_fn("balayer", |p: Array, c: Array, r: Dynamic| -> R<Piece> { balayer(&p, &c, num(&r)?, 8) });
+    e.register_fn("balayer", |p: Array, c: Array, r: Dynamic, seg: INT| -> R<Piece> { balayer(&p, &c, num(&r)?, seg) });
     e.register_fn("triangles", |p: &mut Piece| -> INT { (p.0.hs.len() / 3) as INT });
     e.register_fn("volume", |p: &mut Piece| -> FLOAT { mesure(&p.0) });
     e
@@ -572,8 +703,8 @@ pub struct Resultat {
 
 /// Exécute la procédure avec ces valeurs d'essai (les défauts pour les autres), à
 /// l'échelle `k`, au niveau de détail `niveau`, ses paramètres `profil` pris dans
-/// `profils`. Une erreur du script dit sa ligne.
-pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: usize, profils: &[Arc<crate::profil::Profil>], arret: Option<Arc<AtomicBool>>) -> Result<Resultat, String> {
+/// `profils` et `reseau` dans `reseaux`. Une erreur du script dit sa ligne.
+pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: usize, profils: &[Arc<crate::profil::Profil>], reseaux: &[Arc<crate::reseau::Reseau>], arret: Option<Arc<AtomicBool>>) -> Result<Resultat, String> {
     let e = moteur(arret);
     let mut scope = Scope::new();
     for (x, (nom, v)) in p.parametres.iter().zip(valeurs(p, essai)) {
@@ -587,6 +718,13 @@ pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: 
                     return Err(format!("{nom} : profil « {} » inutilisable, {d}", pr.nom));
                 }
                 scope.push(nom, tableau(&pr.points(niveau)))
+            }
+            Genre::Reseau => {
+                let r = reseaux.iter().find(|q| q.id == v).ok_or(format!("{nom} : réseau {v} absent"))?;
+                if let Some(d) = r.defauts().first() {
+                    return Err(format!("{nom} : réseau « {} » inutilisable, {d}", r.nom));
+                }
+                scope.push(nom, carte_reseau(r))
             }
         };
     }

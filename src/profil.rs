@@ -487,6 +487,7 @@ pub fn ellipse(id: &str, nom: &str, rx: f64, ry: f64) -> Profil {
 pub fn de_depart() -> Vec<Profil> {
     vec![
         ellipse("pf-cercle", "cercle Ø 20", 10.0, 10.0),
+        ellipse("pf-cercle-16", "cercle Ø 16", 8.0, 8.0),
         ellipse("pf-ellipse", "ellipse 30 × 20", 15.0, 10.0),
         rectangle("pf-rectangle", "rectangle 20 × 10", 20.0, 10.0, 0.0),
         rectangle("pf-rectangle-arrondi", "rectangle arrondi 20 × 10", 20.0, 10.0, 3.0),

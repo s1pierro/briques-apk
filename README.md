@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.50/briques-1.50.apk)
+**Télécharger :** [briques-1.60.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.60/briques-1.60.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -226,6 +226,11 @@ et sommets (les bouts libres en carré) ; on glisse un sommet à plat, ou le lon
 d'un axe par les flèches X, Y, Z du sommet choisi, aimanté sur la grille ;
 Prolonger ajoute un sommet un pas plus loin dans le prolongement, Relier à…,
 Couper l'arête, Supprimer ; champs pour le nom, la place et le cintrage.
+Une procédure reçoit un réseau par un paramètre `reseau` ; la procédure de
+départ « Tubulure » y balaie un profil (`tubulure`, `balayer`) : coudes cintrés
+ou en onglet, passage et piquages aux nœuds, rotule là où aucune paire
+d'arêtes n'est alignée, creuse avec un profil intérieur. À côté d'une cellule
+Réseau, l'Aperçu suit le réseau pendant qu'on le retouche.
 
 ## Les données
 

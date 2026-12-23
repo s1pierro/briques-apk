@@ -473,6 +473,9 @@ pub fn empreintes(a: &Arbre, finesse: Finesse) -> Vec<u64> {
                 for id in crate::procedure::profils_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
                     a.profil(&id).map(crate::profil::ecrire).hash(&mut h);
                 }
+                for id in crate::procedure::reseaux_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
+                    a.reseau(&id).map(crate::reseau::ecrire).hash(&mut h);
+                }
             }
         }
         for (k, r) in &e.renvois {
@@ -742,7 +745,7 @@ impl Eval<'_> {
             "procedure" => match arbre.procedure(&e.procedure) {
                 Some(p) => {
                     let valeurs: HashMap<String, String> = e.valeurs.iter().cloned().collect();
-                    match crate::procedure::executer(p, &valeurs, n("unite", p.echelle), fi.rang(), &arbre.profils, None) {
+                    match crate::procedure::executer(p, &valeurs, n("unite", p.echelle), fi.rang(), &arbre.profils, &arbre.reseaux, None) {
                         Ok(r) => {
                             // Ses faces, neutres, prennent l'aspect de l'étape
                             let aspect = if e.aspect.is_empty() { 0 } else { self.aspects.iter().position(|a| *a == e.aspect).map_or(0, |k| k as u16 + 1) };
@@ -1135,6 +1138,7 @@ mod tests {
             maillages: Vec::new(),
             procedures: Vec::new(),
             profils: Vec::new(),
+            reseaux: Vec::new(),
         };
         let (v, r) = mesure(&a);
         assert!((v - (1.0 - std::f64::consts::PI * 0.0625)).abs() < 0.01, "{v}");
@@ -1146,7 +1150,7 @@ mod tests {
         let mut cube = etape("a", "cube", &[("x", 1.0), ("y", 1.0), ("z", 1.0)], &[]);
         cube.translation = [10.0, 0.0, 0.0];
         cube.echelle = [-1.0, 1.0, 1.0];
-        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])], maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new() };
+        let a = Arbre { racine: "r".into(), etapes: vec![cube, etape("r", "repeat", &[("n", 3.0), ("dx", 2.0)], &[("src", "a")])], maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new(), reseaux: Vec::new() };
         let e = evaluer(&a);
         assert!(e.remarques.is_empty(), "{:?}", e.remarques);
         let f = booleens::forme(e.volume.as_ref().unwrap());
@@ -1160,7 +1164,7 @@ mod tests {
         // Un pavé long en X, tourné de 90° autour de Z, devient long en Y
         let mut p = etape("a", "cube", &[("x", 4.0), ("y", 1.0), ("z", 1.0)], &[]);
         p.rotation = [0.0, 0.0, 90.0];
-        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p], maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new() });
+        let e = evaluer(&Arbre { racine: "a".into(), etapes: vec![p], maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new(), reseaux: Vec::new() });
         let (lo, hi) = booleens::forme(e.volume.as_ref().unwrap()).boite().unwrap();
         assert!((hi[1] - lo[1] - 4.0).abs() < 1e-5 && (hi[0] - lo[0] - 1.0).abs() < 1e-5);
     }

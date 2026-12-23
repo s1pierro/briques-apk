@@ -68,7 +68,7 @@ impl App {
 
     /// Ce que l'aperçu doit montrer, s'il y a une cellule Procédures ou Aperçu et
     /// une procédure choisie : sa clé, la procédure, ses valeurs, son échelle.
-    fn apercu_voulu(&self) -> Option<(String, Procedure, HashMap<String, String>, f64, Vec<Arc<crate::profil::Profil>>)> {
+    fn apercu_voulu(&self) -> Option<(String, Procedure, HashMap<String, String>, f64, Vec<Arc<crate::profil::Profil>>, Vec<Arc<crate::reseau::Reseau>>)> {
         if !self.cellules.keys().any(|f| matches!(self.mode(*f), MODE_PROCEDURES | MODE_APERCU)) {
             return None;
         }
@@ -80,9 +80,13 @@ impl App {
         // travail du mode Profil comprise)
         let ids = procedure::profils_de(&p, &procedure::valeurs(&p, &essai));
         let profils: Vec<Arc<crate::profil::Profil>> = ids.iter().filter_map(|id| self.profil_vu(id)).collect();
-        let texte_profils: String = profils.iter().map(|x| crate::profil::ecrire(x)).collect();
+        let mut texte_profils: String = profils.iter().map(|x| crate::profil::ecrire(x)).collect();
+        // Et les réseaux (copie de travail du mode Réseau comprise)
+        let ids = procedure::reseaux_de(&p, &procedure::valeurs(&p, &essai));
+        let reseaux: Vec<Arc<crate::reseau::Reseau>> = ids.iter().filter_map(|id| self.reseau_vu(id)).collect();
+        texte_profils.extend(reseaux.iter().map(|x| crate::reseau::ecrire(x)));
         let cle = format!("{}|{:x}|{}|{k}|{:x}", p.id, empreinte(&p.texte), valeurs.join(";"), empreinte(&texte_profils));
-        Some((cle, p, essai, k, profils))
+        Some((cle, p, essai, k, profils, reseaux))
     }
 
     /// Recueille l'aperçu calculé, et lance celui qui manque (un seul à la fois ;
@@ -102,7 +106,7 @@ impl App {
                 self.apercu_calcul = None;
             }
         }
-        let Some((cle, p, essai, k, profils)) = voulu else { return };
+        let Some((cle, p, essai, k, profils, reseaux)) = voulu else { return };
         if self.apercu_calcul.is_some() || self.apercu.as_ref().is_some_and(|a| a.cle == cle) {
             return;
         }
@@ -111,7 +115,7 @@ impl App {
         let (r, a, c) = (res.clone(), arret.clone(), cle.clone());
         let lance = std::thread::Builder::new().stack_size(32 << 20).spawn(move || {
             let t0 = std::time::Instant::now();
-            let resultat = procedure::executer(&p, &essai, k, 0, &profils, Some(a)).map(|x| {
+            let resultat = procedure::executer(&p, &essai, k, 0, &profils, &reseaux, Some(a)).map(|x| {
                 let palette = csg::Palette { teintes: vec![([0.79, 0.80, 0.82], Some(0.7))] };
                 let m = csg::maillage(&x.volume, &palette);
                 let boite = std::array::from_fn(|i| m.max[i] - m.min[i]);
@@ -202,6 +206,7 @@ impl App {
         let mut valeur: Option<(String, String)> = None;
         let voulu = self.apercu_voulu().map(|v| v.0);
         let profils = self.bibliotheque_profils();
+        let reseaux = self.bibliotheque_reseaux();
         for (i, p) in liste.iter().enumerate() {
             let est = self.procedure_choisie.as_deref() == Some(p.id.as_str());
             let n = p.parametres.len();
@@ -231,6 +236,16 @@ impl App {
                         let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
                         if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                             valeur = Some((x.nom.clone(), l[k].clone()));
+                        }
+                    }
+                    Genre::Reseau => {
+                        cx.note(&mut b, &if x.aide.is_empty() { format!("{} (réseau) :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
+                        if !reseaux.iter().any(|q| q.id == v) {
+                            cx.note(&mut b, &format!("Réseau {v} absent de la bibliothèque."));
+                        }
+                        let t: Vec<String> = reseaux.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
+                        if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            valeur = Some((x.nom.clone(), reseaux[k].id.clone()));
                         }
                     }
                     Genre::Profil => {

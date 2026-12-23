@@ -95,6 +95,8 @@ pub struct Arbre {
     pub procedures: Vec<Arc<crate::procedure::Procedure>>,
     /// La copie des profils que ses procédures reçoivent.
     pub profils: Vec<Arc<crate::profil::Profil>>,
+    /// La copie des réseaux que ses procédures reçoivent.
+    pub reseaux: Vec<Arc<crate::reseau::Reseau>>,
 }
 
 impl Arbre {
@@ -126,6 +128,39 @@ impl Arbre {
             if self.profil(&id).is_none() {
                 if let Some(p) = bibliotheque.iter().find(|p| p.id == id) {
                     self.profils.push(p.clone());
+                }
+            }
+        }
+    }
+
+    pub fn reseau(&self, id: &str) -> Option<&crate::reseau::Reseau> {
+        self.reseaux.iter().find(|r| r.id == id).map(|r| r.as_ref())
+    }
+
+    /// Les réseaux que ses étapes `procedure` désignent.
+    pub fn reseaux_utilises(&self) -> Vec<String> {
+        let mut l: Vec<String> = Vec::new();
+        for e in self.etapes.iter().filter(|e| e.genre == "procedure") {
+            if let Some(p) = self.procedure(&e.procedure) {
+                for id in crate::procedure::reseaux_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
+                    if !l.contains(&id) {
+                        l.push(id);
+                    }
+                }
+            }
+        }
+        l
+    }
+
+    /// Copie de la bibliothèque les réseaux désignés qui manquent à l'arbre, et
+    /// oublie ceux qui ne servent plus.
+    pub fn completer_reseaux(&mut self, bibliotheque: &[Arc<crate::reseau::Reseau>]) {
+        let voulus = self.reseaux_utilises();
+        self.reseaux.retain(|r| voulus.contains(&r.id));
+        for id in voulus {
+            if self.reseau(&id).is_none() {
+                if let Some(r) = bibliotheque.iter().find(|r| r.id == id) {
+                    self.reseaux.push(r.clone());
                 }
             }
         }
