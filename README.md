@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.30/briques-1.30.apk)
+**Télécharger :** [briques-1.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.40/briques-1.40.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -211,8 +211,10 @@ grille aimantée : glisser les points et les poignées, toucher un segment pour
 le courber, le redresser ou y insérer un point, champs pour les cotes exactes,
 Enregistrer ou Abandonner. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
-(`reechantillonner`, `extruder` ; procédure de départ « Extrusion de
-profil »). La brique garde la copie des profils qu'elle utilise, et la Recette
+(`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
+procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
+profil à un autre le long de Y, tronçons droits aux deux bouts, sommets gardés
+et sans torsion). La brique garde la copie des profils qu'elle utilise, et la Recette
 propose « Mettre à jour le profil » quand la bibliothèque en a changé. À côté
 d'une cellule Profil, l'Aperçu suit le profil pendant qu'on le retouche.
 

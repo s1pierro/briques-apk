@@ -1,0 +1,33 @@
+//! nom = Transition
+//! description = Passe d'un profil à un autre le long de Y, centrée : un tronçon droit du profil du bas, la transition, un tronçon droit du profil du haut. Les profils sont posés dans le plan XZ (x → X, y → Z). Cotes en mm.
+//! param bas : profil = pf-cercle -- la section du bas
+//! param haut : profil = pf-rectangle -- la section du haut
+//! param h_bas : nombre 0..1000 = 5 -- tronçon droit du bas, en mm
+//! param h_transition : nombre 0.1..1000 = 20 -- en mm
+//! param h_haut : nombre 0..1000 = 5 -- tronçon droit du haut, en mm
+//! param sections : entier 1..64 = 8 -- sections de la transition
+//! param melange : choix doux|droit = doux -- doux : parois parallèles à l'axe aux deux jonctions (3t² − 2t³)
+
+// Les deux profils au même nombre de points, sommets gardés, sans torsion
+let l = accorder([bas, haut]);
+let a = l[0];
+let b = l[1];
+let total = h_bas + h_transition + h_haut;
+let y = -total / 2.0;
+let profils = [a];
+let hauteurs = [y];
+if h_bas > 0.0 {
+    profils.push(a);
+    hauteurs.push(y + h_bas);
+}
+for i in 1..=sections {
+    let t = i.to_float() / sections.to_float();
+    let s = if melange == "doux" { t * t * (3.0 - 2.0 * t) } else { t };
+    profils.push(melanger(a, b, s));
+    hauteurs.push(y + h_bas + h_transition * t);
+}
+if h_haut > 0.0 {
+    profils.push(b);
+    hauteurs.push(y + total);
+}
+lofter(profils, hauteurs)

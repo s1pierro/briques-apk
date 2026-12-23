@@ -319,10 +319,23 @@ départ. Pour s'en servir (1.30) :
   contour, depuis son départ (`reechantillonner(profil, n, false)` pour un
   contour ouvert, qui garde ses deux bouts) ;
 - `extruder(profil, h)` : le profil posé dans le plan XZ (x → X, y → Z),
-  extrudé le long de Y sur `h`, centré.
+  extrudé le long de Y sur `h`, centré ;
+- `accorder(profils)` (1.40) : des profils fermés portés au même nombre de
+  points (celui du plus détaillé ; les sommets de chacun sont gardés, les points
+  ajoutés répartis sur ses côtés selon leur longueur), chacun recommencé au
+  point où il se tord le moins par rapport au précédent ;
+- `melanger(a, b, t)` (1.40) : deux profils accordés mêlés, 0 donnant `a` et 1
+  donnant `b` ;
+- `lofter(profils, hauteurs)` (1.40) : un volume qui passe d'un profil au
+  suivant, chacun à sa hauteur le long de Y (croissantes), dans le plan XZ
+  comme pour `extruder`, fermé par le premier et le dernier ; les profils sont
+  accordés d'abord.
 
 Au premier lancement, sans dossier `procedures`, la visserie de MeshCraft est
-écrite : `vis-iso`, `ecrou-iso`, `rondelle-iso`, `tige-filetee`.
+écrite : `vis-iso`, `ecrou-iso`, `rondelle-iso`, `tige-filetee`,
+`goujon-iso`, `taraudage-iso`, avec `extrusion-profil` (1.30) et `transition`
+(1.40 : d'un profil à un autre, tronçons droits aux deux bouts, mélange doux
+3t² − 2t³ ou droit).
 
 ## Profil
 

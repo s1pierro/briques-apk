@@ -306,7 +306,10 @@ pub fn trianguler(l: &[P]) -> Vec<[usize; 3]> {
             break;
         }
         if !coupe {
-            // Des points alignés : on retire le plus plat
+            // Aucune oreille franche (des points presque alignés) : le sommet le plus
+            // plat part dans un triangle plat, qui garde les côtés du contour
+            // entiers (sans quoi un côté du fond ne rencontrerait plus ceux des
+            // parois)
             garde += 1;
             if garde > l.len() {
                 return Vec::new();
@@ -318,16 +321,97 @@ pub fn trianguler(l: &[P]) -> Vec<[usize; 3]> {
             });
             match plat {
                 Some(i) => {
+                    tris.push([reste[(i + n - 1) % n], reste[i], reste[(i + 1) % n]]);
                     reste.remove(i);
                 }
                 None => return Vec::new(),
             }
         }
     }
-    if reste.len() == 3 && vect(l[reste[0]], l[reste[1]], l[reste[2]]) > 0.0 {
+    if reste.len() == 3 {
         tris.push([reste[0], reste[1], reste[2]]);
     }
     tris
+}
+
+/// Le contour fermé `l` porté à `n` points : ses sommets gardés, les points
+/// ajoutés répartis sur ses côtés selon leur longueur (au plus fort reste).
+pub fn repartir(l: &[P], n: usize) -> Vec<P> {
+    let m = l.len();
+    if m == 0 || n <= m {
+        return l.to_vec();
+    }
+    let longueurs: Vec<f64> = (0..m).map(|k| (l[(k + 1) % m][0] - l[k][0]).hypot(l[(k + 1) % m][1] - l[k][1])).collect();
+    let total: f64 = longueurs.iter().sum();
+    let extra = n - m;
+    let parts: Vec<f64> = longueurs.iter().map(|x| if total > 0.0 { x / total * extra as f64 } else { extra as f64 / m as f64 }).collect();
+    let mut c: Vec<usize> = parts.iter().map(|x| x.floor() as usize).collect();
+    let mut reste = extra.saturating_sub(c.iter().sum::<usize>());
+    let mut ordre: Vec<usize> = (0..m).collect();
+    ordre.sort_by(|&a, &b| (parts[b] - parts[b].floor()).total_cmp(&(parts[a] - parts[a].floor())));
+    for &k in ordre.iter().cycle().take(m * 2) {
+        if reste == 0 {
+            break;
+        }
+        c[k] += 1;
+        reste -= 1;
+    }
+    let mut r = Vec::with_capacity(n);
+    for k in 0..m {
+        let (a, b) = (l[k], l[(k + 1) % m]);
+        r.push(a);
+        for j in 1..=c[k] {
+            let t = j as f64 / (c[k] + 1) as f64;
+            r.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    r
+}
+
+/// `b` (autant de points que `a`) recommencé au point qui le tord le moins par
+/// rapport à `a` : le décalage qui rend la somme des carrés des écarts la plus
+/// petite.
+pub fn aligner(a: &[P], b: &[P]) -> Vec<P> {
+    let n = b.len();
+    if n == 0 || a.len() != n {
+        return b.to_vec();
+    }
+    let ecart = |s: usize| (0..n).map(|i| (a[i][0] - b[(i + s) % n][0]).powi(2) + (a[i][1] - b[(i + s) % n][1]).powi(2)).sum::<f64>();
+    let s = (0..n).min_by(|&x, &y| ecart(x).total_cmp(&ecart(y))).unwrap_or(0);
+    (0..n).map(|i| b[(i + s) % n]).collect()
+}
+
+/// Des contours fermés mis d'accord pour être reliés : tournés dans le sens
+/// direct, portés au même nombre de points (celui du plus détaillé, sommets
+/// gardés), chacun recommencé là où il se tord le moins par rapport au
+/// précédent.
+pub fn accorder(profils: &[Vec<P>]) -> Result<Vec<Vec<P>>, String> {
+    let mut l: Vec<Vec<P>> = Vec::with_capacity(profils.len());
+    for (i, p) in profils.iter().enumerate() {
+        let mut p = p.clone();
+        p.dedup_by(|b, a| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
+        while p.len() > 1 && (p[0][0] - p[p.len() - 1][0]).hypot(p[0][1] - p[p.len() - 1][1]) < 1e-9 {
+            p.pop();
+        }
+        if p.len() < 3 {
+            return Err(format!("profil {i} : un contour fermé d'au moins trois points"));
+        }
+        if aire(&p) < 0.0 {
+            p[1..].reverse();
+        }
+        l.push(p);
+    }
+    let n = l.iter().map(|p| p.len()).max().unwrap_or(0);
+    let mut r: Vec<Vec<P>> = Vec::with_capacity(l.len());
+    for p in &l {
+        let q = repartir(p, n);
+        let q = match r.last() {
+            Some(prec) => aligner(prec, &q),
+            None => q,
+        };
+        r.push(q);
+    }
+    Ok(r)
 }
 
 pub fn ecrire(p: &Profil) -> String {
@@ -432,6 +516,21 @@ mod tests {
         assert_eq!(p.segments.len(), 6);
         let c = ellipse("c", "c", 10.0, 10.0);
         assert!((aire(&c.points(0)) - std::f64::consts::PI * 100.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn accord_cercle_rectangle() {
+        let c = ellipse("c", "c", 10.0, 10.0).points(0);
+        let r = rectangle("r", "r", 20.0, 10.0, 0.0).points(0);
+        let l = accorder(&[c.clone(), r]).unwrap();
+        assert_eq!(l[0].len(), c.len());
+        assert_eq!(l[1].len(), c.len());
+        // les quatre coins sont gardés
+        for q in [[-10.0, -5.0], [10.0, -5.0], [10.0, 5.0], [-10.0, 5.0]] {
+            assert!(l[1].contains(&q));
+        }
+        // plus de point aligné sans triangle
+        assert_eq!(trianguler(&l[1]).len(), l[1].len() - 2);
     }
 
     #[test]

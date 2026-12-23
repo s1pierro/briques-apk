@@ -35,7 +35,13 @@
 //! Pour s'en servir : `reechantillonner(profil, n)` (`n` points à égale distance
 //! le long du contour, depuis son départ ; `reechantillonner(profil, n, false)`
 //! pour un contour ouvert), `extruder(profil, h)` (le profil dans le plan XZ,
-//! x → X et y → Z, extrudé le long de Y sur `h`, centré).
+//! x → X et y → Z, extrudé le long de Y sur `h`, centré), `accorder(profils)`
+//! (des profils fermés portés au même nombre de points, sommets gardés, et
+//! recommencés là où ils se tordent le moins l'un par rapport à l'autre),
+//! `melanger(a, b, t)` (deux profils accordés mêlés : 0 donne `a`, 1 donne `b`),
+//! `lofter(profils, hauteurs)` (un volume qui passe d'un profil au suivant, chacun
+//! à sa hauteur le long de Y, fermé par ses deux bouts ; les profils sont
+//! accordés d'abord).
 
 use crate::booleens::{self, Op, Volume};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, FLOAT, INT};
@@ -272,6 +278,55 @@ fn extruder(l: &[[f64; 2]], h: f64) -> R<Piece> {
     piece(&sommets, faces, "extruder")
 }
 
+/// Un tableau de profils reçu par le script.
+fn profils(d: &Array, quoi: &str) -> R<Vec<Vec<[f64; 2]>>> {
+    d.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let a = p.read_lock::<Array>().ok_or(format!("{quoi} : le profil {i} n'est pas un tableau de points"))?;
+            points(&a, quoi)
+        })
+        .collect()
+}
+
+/// Des profils reliés d'une hauteur à la suivante le long de Y (hauteurs
+/// croissantes), fermé par le premier et le dernier.
+fn lofter(l: &[Vec<[f64; 2]>], hauteurs: &[f64]) -> R<Piece> {
+    if l.len() < 2 || l.len() != hauteurs.len() {
+        return Err(format!("lofter : au moins deux profils, et une hauteur par profil ({} profils, {} hauteurs)", l.len(), hauteurs.len()).into());
+    }
+    if hauteurs.windows(2).any(|w| w[1] <= w[0]) {
+        return Err("lofter : les hauteurs doivent croître".into());
+    }
+    let l = crate::profil::accorder(l).map_err(|e| format!("lofter : {e}"))?;
+    let n = l[0].len();
+    let (bas, haut) = (crate::profil::trianguler(&l[0]), crate::profil::trianguler(&l[l.len() - 1]));
+    if bas.len() != n - 2 || haut.len() != n - 2 {
+        return Err("lofter : le premier ou le dernier profil n'est pas un contour simple (il se croise ?)".into());
+    }
+    let mut sommets: Vec<[f64; 3]> = Vec::with_capacity(l.len() * n);
+    for (p, y) in l.iter().zip(hauteurs) {
+        sommets.extend(p.iter().map(|q| [q[0], *y, q[1]]));
+    }
+    let s = |anneau: usize, k: usize| (anneau * n + k % n) as u32;
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for i in 0..l.len() - 1 {
+        for k in 0..n {
+            let (a0, a1, b0, b1) = (s(i, k), s(i, k + 1), s(i + 1, k), s(i + 1, k + 1));
+            faces.push(vec![a0, a1, b1]);
+            faces.push(vec![a0, b1, b0]);
+        }
+    }
+    let der = l.len() - 1;
+    for t in haut {
+        faces.push(vec![s(der, t[0]), s(der, t[1]), s(der, t[2])]);
+    }
+    for t in bas {
+        faces.push(vec![s(0, t[2]), s(0, t[1]), s(0, t[0])]);
+    }
+    piece(&sommets, faces, "lofter")
+}
+
 /// Une pièce construite par un script.
 #[derive(Clone)]
 pub struct Piece(pub Volume);
@@ -477,6 +532,21 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
     e.register_fn("reechantillonner", |l: Array, n: INT| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, true))) });
     e.register_fn("reechantillonner", |l: Array, n: INT, ferme: bool| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, ferme))) });
     e.register_fn("extruder", |l: Array, h: Dynamic| -> R<Piece> { extruder(&points(&l, "extruder")?, num(&h)?) });
+    e.register_fn("accorder", |l: Array| -> R<Array> {
+        let r = crate::profil::accorder(&profils(&l, "accorder")?).map_err(|e| format!("accorder : {e}"))?;
+        Ok(r.iter().map(|p| Dynamic::from_array(tableau(p))).collect())
+    });
+    e.register_fn("melanger", |a: Array, b: Array, t: Dynamic| -> R<Array> {
+        let (a, b, t) = (points(&a, "melanger")?, points(&b, "melanger")?, num(&t)?);
+        if a.len() != b.len() {
+            return Err(format!("melanger : {} points contre {} (accorder les profils d'abord)", a.len(), b.len()).into());
+        }
+        Ok(tableau(&a.iter().zip(&b).map(|(p, q)| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).collect::<Vec<_>>()))
+    });
+    e.register_fn("lofter", |l: Array, h: Array| -> R<Piece> {
+        let hauteurs: Vec<f64> = h.iter().map(num).collect::<R<_>>()?;
+        lofter(&profils(&l, "lofter")?, &hauteurs)
+    });
     e.register_fn("triangles", |p: &mut Piece| -> INT { (p.0.hs.len() / 3) as INT });
     e.register_fn("volume", |p: &mut Piece| -> FLOAT { mesure(&p.0) });
     e

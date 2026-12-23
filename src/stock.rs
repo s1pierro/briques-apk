@@ -445,10 +445,11 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
 }
 
 /// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js), et
-/// l'extrusion d'un profil.
-const PROCEDURES_DE_DEPART: [(&str, &str); 7] = [
+/// l'extrusion d'un profil et la transition d'un profil à un autre.
+const PROCEDURES_DE_DEPART: [(&str, &str); 8] = [
     ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
     ("extrusion-profil", include_str!("../procedures/extrusion-profil.procedure")),
+    ("transition", include_str!("../procedures/transition.procedure")),
     ("ecrou-iso", include_str!("../procedures/ecrou-iso.procedure")),
     ("rondelle-iso", include_str!("../procedures/rondelle-iso.procedure")),
     ("tige-filetee", include_str!("../procedures/tige-filetee.procedure")),
