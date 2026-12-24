@@ -77,6 +77,10 @@ const PAS: [f64; 6] = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
 /// Un geste de l'éditeur ou du panneau.
 enum GesteProfil {
     SupprimerPoint(usize),
+    /// Retirer le point avec ses deux segments, en mode ouvert (2.70).
+    RetirerSommet(usize),
+    /// Supprimer le segment, en mode ouvert (2.70).
+    SupprimerSegment(usize),
     Basculer(usize),
     /// Ouvrir l'insertion d'un point sur le segment (2.50).
     OuvrirInsertion(usize),
@@ -213,6 +217,7 @@ fn entre(a: P, b: P, t: f64) -> P {
 fn trace(a: P, g: &Segment) -> Vec<P> {
     match g {
         Segment::Ligne(p) => vec![a, *p],
+        Segment::Saut(_) => Vec::new(),
         Segment::Courbe(c1, c2, p) => (0..=24)
             .map(|k| {
                 let t = k as f64 / 24.0;
@@ -227,7 +232,7 @@ fn trace(a: P, g: &Segment) -> Vec<P> {
 /// Le point du côté (a, g) au paramètre t.
 fn point_cote(a: P, g: &Segment, t: f64) -> P {
     match g {
-        Segment::Ligne(b) => entre(a, *b, t),
+        Segment::Ligne(b) | Segment::Saut(b) => entre(a, *b, t),
         Segment::Courbe(c1, c2, b) => {
             let u = 1.0 - t;
             let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
@@ -276,6 +281,10 @@ fn distance_proche(a: P, g: &Segment, l: &[f64], q: P) -> f64 {
 
 /// Les côtés du profil : (point de départ, segment) ; un profil fermé qui ne
 /// revient pas à son départ y gagne le côté droit qui le referme.
+///
+/// Les sauts (2.70) y gardent leur rang sans se dessiner ni se prendre ; les
+/// côtés qui referment les tracés viennent après les segments, dans l'ordre
+/// des tracés (`fermetures`).
 fn cotes(p: &Profil) -> Vec<(P, Segment)> {
     let mut l = Vec::new();
     let mut a = p.depart;
@@ -283,16 +292,24 @@ fn cotes(p: &Profil) -> Vec<(P, Segment)> {
         l.push((a, g.clone()));
         a = g.fin();
     }
-    if p.ferme && !p.boucle() && !p.segments.is_empty() {
-        l.push((a, Segment::Ligne(p.depart)));
+    for (s, e) in fermetures(p) {
+        l.push((p.point(e).unwrap_or_default(), Segment::Ligne(p.point(s).unwrap_or_default())));
     }
     l
 }
 
-/// Les points qu'on peut prendre : tous, sauf le dernier quand il est le départ.
+/// Les tracés qu'un profil fermé referme par un côté droit (2.70).
+fn fermetures(p: &Profil) -> Vec<(usize, usize)> {
+    if !p.ferme {
+        return Vec::new();
+    }
+    p.traces().into_iter().filter(|&(s, e)| e > s && !p.boucle_trace(s, e)).collect()
+}
+
+/// Les points qu'on peut prendre : tous, sauf le dernier d'un tracé quand il
+/// revient au départ du tracé.
 fn points_pris(p: &Profil) -> Vec<usize> {
-    let n = p.nombre_points();
-    (0..n).filter(|&k| !(k > 0 && k == n - 1 && p.boucle())).collect()
+    (0..p.nombre_points()).filter(|&k| p.rang(k) == k).collect()
 }
 
 /// Déplace le point `k` en `q` : les poignées qui y tiennent suivent, et le
@@ -300,8 +317,13 @@ fn points_pris(p: &Profil) -> Vec<usize> {
 fn deplacer_point(p: &mut Profil, k: usize, q: P) {
     let Some(avant) = p.point(k) else { return };
     let d = [q[0] - avant[0], q[1] - avant[1]];
-    let n = p.segments.len();
-    let entrant = if k > 0 { Some(k - 1) } else if p.boucle() { Some(n - 1) } else { None };
+    let (s, e) = p.trace_de(k);
+    // Le segment qui arrive : celui d'avant, ou le dernier du tracé bouclé ;
+    // un saut ne fait que porter le premier point de son tracé
+    let entrant = if k > s { Some(k - 1) } else if p.boucle_trace(s, e) { Some(e - 1) } else { None };
+    if let Some(x) = p.point_mut(k) {
+        *x = q;
+    }
     if let Some(i) = entrant {
         match &mut p.segments[i] {
             Segment::Courbe(_, c2, fin) => {
@@ -309,17 +331,14 @@ fn deplacer_point(p: &mut Profil, k: usize, q: P) {
                 c2[1] += d[1];
                 *fin = q;
             }
-            Segment::Ligne(fin) => *fin = q,
+            Segment::Ligne(fin) | Segment::Saut(fin) => *fin = q,
         }
     }
-    if k < n {
+    if k < e {
         if let Segment::Courbe(c1, ..) = &mut p.segments[k] {
             c1[0] += d[0];
             c1[1] += d[1];
         }
-    }
-    if k == 0 {
-        p.depart = q;
     }
 }
 
@@ -379,31 +398,36 @@ fn supprimer_point(p: &mut Profil, k: usize) -> Result<(), String> {
 }
 
 fn supprimer_point_seul(p: &mut Profil, k: usize) -> Result<(), String> {
+    if k >= p.nombre_points() {
+        return Err("point inconnu".into());
+    }
+    let k = p.rang(k);
+    let (s, _) = p.trace_de(k);
+    let r = p.traces().iter().position(|x| x.0 == s).unwrap_or(0);
+    let plusieurs = p.traces().len() > 1;
+    let mut t = p.decouper();
+    let x = &mut t[r];
+    let boucle = x.boucle();
     let min = if p.ferme { 3 } else { 2 };
-    if points_pris(p).len() <= min {
-        return Err(format!("un profil {} garde au moins {min} points", if p.ferme { "fermé" } else { "ouvert" }));
+    if x.segments.len() + usize::from(!boucle) <= min {
+        return Err(format!("{} {} garde au moins {min} points", if plusieurs { "un tracé" } else { "un profil" }, if p.ferme { "fermé" } else { "ouvert" }));
     }
-    let n = p.segments.len();
-    if k <= n && !p.noeuds.is_empty() {
-        p.noeuds_pleins();
-        p.noeuds.remove(k);
-    }
-    if k == 0 {
-        let boucle = p.boucle();
-        let s = p.segments.remove(0);
-        p.depart = s.fin();
+    let m = k - s;
+    if m == 0 {
+        let g = x.segments.remove(0);
+        x.depart = g.fin();
         if boucle {
-            let d = p.depart;
-            if let Some(g) = p.segments.last_mut() {
+            let d = x.depart;
+            if let Some(g) = x.segments.last_mut() {
                 *g.fin_mut() = d;
             }
         }
-    } else if k <= n {
-        // Le segment qui y arrive disparaît ; celui qui en part part du point d'avant
-        p.segments.remove(k - 1);
     } else {
-        return Err("point inconnu".into());
+        // Le segment qui y arrive disparaît ; celui qui en part part du point d'avant
+        x.segments.remove(m - 1);
     }
+    x.noeuds.remove(m);
+    p.recomposer(t);
     Ok(())
 }
 
@@ -450,11 +474,15 @@ fn inserer_point(p: &mut Profil, i: usize, d: Option<f64>) -> Result<usize, Stri
 
 fn inserer_point_seul(p: &mut Profil, i: usize, t: f64) -> Result<usize, String> {
     let (a, g) = cotes(p).get(i).cloned().ok_or("segment inconnu")?;
-    if i == p.segments.len() {
-        p.segments.push(Segment::Ligne(entre(a, p.depart, t)));
-        return Ok(i + 1);
+    // Le côté qui referme un tracé : un segment droit de plus, au bout du tracé
+    if i >= p.segments.len() {
+        let (s, e) = *fermetures(p).get(i - p.segments.len()).ok_or("segment inconnu")?;
+        let b = p.point(s).unwrap_or_default();
+        p.segments.insert(e, Segment::Ligne(entre(a, b, t)));
+        return Ok(e + 1);
     }
     match g {
+        Segment::Saut(_) => return Err("segment inconnu".into()),
         Segment::Ligne(b) => {
             p.segments[i] = Segment::Ligne(entre(a, b, t));
             p.segments.insert(i + 1, Segment::Ligne(b));
@@ -478,9 +506,15 @@ fn basculer(p: &mut Profil, i: usize) -> Result<(), String> {
     let nouveau = match g {
         Segment::Ligne(b) => Segment::Courbe(entre(a, b, 1.0 / 3.0), entre(a, b, 2.0 / 3.0), b),
         Segment::Courbe(_, _, b) => Segment::Ligne(b),
+        Segment::Saut(_) => return Err("segment inconnu".into()),
     };
-    if i == p.segments.len() {
-        p.segments.push(nouveau);
+    if i >= p.segments.len() {
+        // Le côté qui referme un tracé devient un segment écrit : le tracé boucle
+        let (s, e) = *fermetures(p).get(i - p.segments.len()).ok_or("segment inconnu")?;
+        p.noeuds_pleins();
+        let t0 = p.noeuds[s];
+        p.segments.insert(e, nouveau);
+        p.noeuds.insert(e + 1, t0);
     } else {
         p.segments[i] = nouveau;
     }
@@ -490,7 +524,7 @@ fn basculer(p: &mut Profil, i: usize) -> Result<(), String> {
 
 /// Largeur et hauteur du contour, en mm.
 fn dimensions(p: &Profil) -> (f64, f64) {
-    let l = p.points(0);
+    let l: Vec<P> = p.traces_points(0).concat();
     let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
     for q in &l {
         for i in 0..2 {
@@ -510,7 +544,9 @@ fn resume(p: &Profil) -> String {
     let (l, h) = dimensions(p);
     let n = points_pris(p).len();
     let courbes = p.segments.iter().filter(|g| matches!(g, Segment::Courbe(..))).count();
-    format!("{n} points{} · {} × {} mm{}", if courbes > 0 { format!(", {courbes} courbe{}", if courbes > 1 { "s" } else { "" }) } else { String::new() }, fr(l), fr(h), if p.ferme { "" } else { " · ouvert" })
+    let t = p.traces().len();
+    let traces = if t > 1 { format!(" · {t} tracés") } else { String::new() };
+    format!("{n} points{} · {} × {} mm{traces}{}", if courbes > 0 { format!(", {courbes} courbe{}", if courbes > 1 { "s" } else { "" }) } else { String::new() }, fr(l), fr(h), if p.ferme { "" } else { " · ouvert" })
 }
 
 /// Un disque de rayon `r` centré en `e`.
@@ -734,6 +770,22 @@ impl App {
         match g {
             GesteProfil::SupprimerPoint(k) => {
                 self.modifier_copie(|p| supprimer_point(p, k))?;
+                self.profil_choix = None;
+            }
+            GesteProfil::RetirerSommet(k) => {
+                self.modifier_copie(|p| {
+                    p.retirer_sommet(k)?;
+                    p.ajuster_noeuds();
+                    Ok(())
+                })?;
+                self.profil_choix = None;
+            }
+            GesteProfil::SupprimerSegment(i) => {
+                self.modifier_copie(|p| {
+                    p.couper_segment(i)?;
+                    p.ajuster_noeuds();
+                    Ok(())
+                })?;
                 self.profil_choix = None;
             }
             GesteProfil::Basculer(i) => self.modifier_copie(|p| basculer(p, i))?,
@@ -1098,8 +1150,10 @@ impl App {
         // Ouvert, l'arrivée cerclée d'un anneau : la ligne s'arrête là, même
         // quand elle revient sur son départ (2.60)
         if !p.ferme {
-            if let Some(q) = p.point(p.segments.len()).filter(|_| !p.segments.is_empty()) {
-                cx.dl.secteur(ecran(q), 9.0 * dp, 11.0 * dp, 0.0, std::f32::consts::TAU, 0.0, col.texte);
+            for (s, e) in p.traces() {
+                if let Some(q) = p.point(e).filter(|_| e > s) {
+                    cx.dl.secteur(ecran(q), 9.0 * dp, 11.0 * dp, 0.0, std::f32::consts::TAU, 0.0, col.texte);
+                }
             }
         }
         // Les points ; le départ en carré
@@ -1282,13 +1336,17 @@ impl App {
                         geste = Some(GesteProfil::TypeNoeud(kp, Noeud::TOUS[i]));
                     }
                 }
-                if cx.liens(&mut b, lien(1), &["Supprimer le point"]).is_some() {
-                    geste = Some(GesteProfil::SupprimerPoint(kp));
+                // Ouvert, le point peut aussi partir avec ses deux segments (2.70)
+                let l: &[&str] = if p.ferme { &["Supprimer le point"] } else { &["Supprimer le point", "Retirer avec ses segments"] };
+                match cx.liens(&mut b, lien(1), l) {
+                    Some(0) => geste = Some(GesteProfil::SupprimerPoint(kp)),
+                    Some(_) => geste = Some(GesteProfil::RetirerSommet(kp)),
+                    None => {}
                 }
             }
             Some(ChoixProfil::Segment(i)) if i < cs.len() => {
                 let courbe = matches!(cs[i].1, Segment::Courbe(..));
-                let ferme_seul = i == p.segments.len();
+                let ferme_seul = i >= p.segments.len();
                 cx.note(&mut b, &format!("Segment {} : {}{}", i + 1, if courbe { "courbe de Bézier" } else { "droit" }, if ferme_seul { ", il referme le profil" } else { "" }));
                 if let (Segment::Courbe(c1, c2, _), false) = (&cs[i].1, ferme_seul) {
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(1), "contrôle 1", vec![(Champ::ControleProfil(0, 0), fr(c1[0])), (Champ::ControleProfil(0, 1), fr(c1[1]))], 0, &p.id);
@@ -1314,11 +1372,17 @@ impl App {
                         }
                         aide.push("Glisser le point creux le long du segment, ou régler sa distance depuis le début du segment.");
                     }
-                    None => match cx.liens(&mut b, lien(2), &[if courbe { "En segment droit" } else { "En courbe" }, "Insérer un point"]) {
-                        Some(0) => geste = Some(GesteProfil::Basculer(i)),
-                        Some(_) => geste = Some(GesteProfil::OuvrirInsertion(i)),
-                        None => {}
-                    },
+                    // Ouvert, le segment peut aussi se supprimer (2.70)
+                    None => {
+                        let bascule = if courbe { "En segment droit" } else { "En courbe" };
+                        let l: Vec<&str> = if p.ferme { vec![bascule, "Insérer un point"] } else { vec![bascule, "Insérer un point", "Supprimer le segment"] };
+                        match cx.liens(&mut b, lien(2), &l) {
+                            Some(0) => geste = Some(GesteProfil::Basculer(i)),
+                            Some(1) => geste = Some(GesteProfil::OuvrirInsertion(i)),
+                            Some(_) => geste = Some(GesteProfil::SupprimerSegment(i)),
+                            None => {}
+                        }
+                    }
                 }
             }
             _ => aide.push("Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
@@ -1503,6 +1567,7 @@ impl App {
                         l.push(match g {
                             Segment::Ligne(q) => format!("  {} ligne {} {}", i + 1, fr(q[0]), fr(q[1])),
                             Segment::Courbe(a, b, q) => format!("  {} courbe {} {}  {} {}  {} {}", i + 1, fr(a[0]), fr(a[1]), fr(b[0]), fr(b[1]), fr(q[0]), fr(q[1])),
+                            Segment::Saut(q) => format!("  {} saut {} {}", i + 1, fr(q[0]), fr(q[1])),
                         });
                     }
                     if !p.noeuds.is_empty() {
@@ -1653,6 +1718,18 @@ impl App {
                 let k = num(1)?;
                 self.modifier_copie(|p| supprimer_point(p, k))?;
                 self.profil_choix = None;
+                Ok(etat(self))
+            }
+            "profil-retirer-point" | "profil-supprimer-segment" => {
+                // profil-retirer-point <k> : le point et ses deux segments ;
+                // profil-supprimer-segment <i> (compté depuis 1) ; en mode ouvert (2.70)
+                if self.profil_copie.as_ref().is_some_and(|c| c.profil.ferme) {
+                    return Err("en mode ouvert seulement".into());
+                }
+                let point = m[0] == "profil-retirer-point";
+                let x = if point { num(1)? } else { num(1)?.checked_sub(1).ok_or("les segments se comptent depuis 1")? };
+                let g = if point { GesteProfil::RetirerSommet(x) } else { GesteProfil::SupprimerSegment(x) };
+                self.geste_profil(self.active, g)?;
                 Ok(etat(self))
             }
             "profil-calques" => Ok(self.lister_calques()?.join("\n")),

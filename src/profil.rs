@@ -20,6 +20,10 @@
 //! `C` du SVG). Les cotes sont en millimètres, comme celles des procédures. Un
 //! profil fermé revient à son départ (par un segment droit si son dernier point
 //! n'y est pas).
+//!
+//! `saut = x y` (2.70) lève le crayon : un nouveau tracé part de ce point (la
+//! commande `M` du SVG). Un profil ouvert peut ainsi faire plusieurs lignes ;
+//! fermé, chaque tracé est un contour, et ses trous viendront en 2.80.
 
 pub use crate::calque::{angle_net, Calque, Recalage};
 use crate::stock::{self, Document, Section};
@@ -33,18 +37,20 @@ pub enum Segment {
     Ligne(P),
     /// Les deux points de contrôle, puis le point d'arrivée.
     Courbe(P, P, P),
+    /// Le point d'où part un nouveau tracé, sans trait (2.70).
+    Saut(P),
 }
 
 impl Segment {
     pub fn fin(&self) -> P {
         match self {
-            Segment::Ligne(p) | Segment::Courbe(_, _, p) => *p,
+            Segment::Ligne(p) | Segment::Courbe(_, _, p) | Segment::Saut(p) => *p,
         }
     }
 
     pub fn fin_mut(&mut self) -> &mut P {
         match self {
-            Segment::Ligne(p) | Segment::Courbe(_, _, p) => p,
+            Segment::Ligne(p) | Segment::Courbe(_, _, p) | Segment::Saut(p) => p,
         }
     }
 }
@@ -115,6 +121,21 @@ fn porter(q: P, d: P, l: f64) -> P {
     [net(q[0] + d[0] * l), net(q[1] + d[1] * l)]
 }
 
+/// Un tracé d'un profil, à part (2.70) : son départ, ses segments (sans
+/// saut), le type de chacun de ses points.
+#[derive(Clone, Debug)]
+pub struct Trace {
+    pub depart: P,
+    pub segments: Vec<Segment>,
+    pub noeuds: Vec<Noeud>,
+}
+
+impl Trace {
+    pub fn boucle(&self) -> bool {
+        self.segments.last().is_some_and(|s| s.fin() == self.depart)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Profil {
     pub id: String,
@@ -159,7 +180,7 @@ impl Profil {
         d(&mut self.depart);
         for g in &mut self.segments {
             match g {
-                Segment::Ligne(p) => d(p),
+                Segment::Ligne(p) | Segment::Saut(p) => d(p),
                 Segment::Courbe(c1, c2, p) => {
                     d(c1);
                     d(c2);
@@ -186,14 +207,149 @@ impl Profil {
         }
     }
 
-    /// Le rang du point `k` : le dernier, quand il revient au départ, est le
-    /// départ.
+    /// Les tracés (2.70) : le premier et le dernier rang de leurs points. Un
+    /// saut finit un tracé ; le point qu'il donne commence le suivant.
+    pub fn traces(&self) -> Vec<(usize, usize)> {
+        let mut l = Vec::new();
+        let mut s = 0;
+        for (i, g) in self.segments.iter().enumerate() {
+            if matches!(g, Segment::Saut(_)) {
+                l.push((s, i));
+                s = i + 1;
+            }
+        }
+        l.push((s, self.segments.len()));
+        l
+    }
+
+    /// Le tracé du point `k`.
+    pub fn trace_de(&self, k: usize) -> (usize, usize) {
+        let t = self.traces();
+        t.iter().copied().find(|&(s, e)| s <= k && k <= e).unwrap_or(t[t.len() - 1])
+    }
+
+    /// Le tracé de `s` à `e` revient-il exactement à son départ ?
+    pub fn boucle_trace(&self, s: usize, e: usize) -> bool {
+        e > s && self.point(e).is_some() && self.point(e) == self.point(s)
+    }
+
+    /// Le rang du point `k` : le dernier d'un tracé, quand il revient au départ
+    /// du tracé, est ce départ.
     pub fn rang(&self, k: usize) -> usize {
-        if k > 0 && k == self.segments.len() && self.boucle() {
-            0
+        let (s, e) = self.trace_de(k);
+        if k > s && k == e && self.boucle_trace(s, e) {
+            s
         } else {
             k
         }
+    }
+
+    /// Les tracés, chacun à part (2.70).
+    pub fn decouper(&self) -> Vec<Trace> {
+        let mut nd = self.noeuds.clone();
+        nd.resize(self.nombre_points(), Noeud::Libre);
+        self.traces()
+            .into_iter()
+            .map(|(s, e)| Trace { depart: self.point(s).unwrap_or_default(), segments: self.segments[s..e].to_vec(), noeuds: nd[s..=e].to_vec() })
+            .collect()
+    }
+
+    /// Recompose le profil de ses tracés ; ceux qui n'ont plus de segment (un
+    /// point seul) tombent. Rien ne change s'il n'en reste aucun.
+    pub fn recomposer(&mut self, t: Vec<Trace>) {
+        let t: Vec<Trace> = t.into_iter().filter(|x| !x.segments.is_empty()).collect();
+        let Some(depart) = t.first().map(|x| x.depart) else { return };
+        self.depart = depart;
+        self.segments.clear();
+        self.noeuds.clear();
+        for (i, x) in t.into_iter().enumerate() {
+            if i > 0 {
+                self.segments.push(Segment::Saut(x.depart));
+            }
+            self.segments.extend(x.segments);
+            self.noeuds.extend(x.noeuds);
+        }
+        self.normaliser_noeuds();
+    }
+
+    /// Le rang, parmi les tracés, de celui qui commence au point `s`.
+    fn rang_trace(&self, s: usize) -> usize {
+        self.traces().iter().position(|x| x.0 == s).unwrap_or(0)
+    }
+
+    /// Supprime le segment `i` (2.70, en mode ouvert) : son tracé se coupe en
+    /// deux, ou rétrécit d'un bout ; un tracé bouclé s'ouvre à sa place.
+    pub fn couper_segment(&mut self, i: usize) -> Result<(), String> {
+        if !matches!(self.segments.get(i), Some(Segment::Ligne(_) | Segment::Courbe(..))) {
+            return Err("segment inconnu".into());
+        }
+        let (s, _) = self.trace_de(i);
+        let r = self.rang_trace(s);
+        let mut t = self.decouper();
+        let x = t.remove(r);
+        let (j, n) = (i - s, x.segments.len());
+        let mut nouveaux = Vec::new();
+        if x.boucle() {
+            // Repris au bout du segment, il fait le tour jusqu'à son début
+            let mut segs = x.segments[j + 1..].to_vec();
+            segs.extend_from_slice(&x.segments[..j]);
+            let mut nd = x.noeuds[j + 1..n].to_vec();
+            nd.extend_from_slice(&x.noeuds[..=j]);
+            nouveaux.push(Trace { depart: x.segments[j].fin(), segments: segs, noeuds: nd });
+        } else {
+            nouveaux.push(Trace { depart: x.depart, segments: x.segments[..j].to_vec(), noeuds: x.noeuds[..=j].to_vec() });
+            nouveaux.push(Trace { depart: x.segments[j].fin(), segments: x.segments[j + 1..].to_vec(), noeuds: x.noeuds[j + 1..].to_vec() });
+        }
+        for (o, y) in nouveaux.into_iter().enumerate() {
+            t.insert(r + o, y);
+        }
+        if t.iter().all(|y| y.segments.is_empty()) {
+            return Err("le profil n'aurait plus aucun segment".into());
+        }
+        self.recomposer(t);
+        Ok(())
+    }
+
+    /// Retire le point `k` avec ses deux segments (2.70, en mode ouvert) : son
+    /// tracé se coupe en deux, ou rétrécit d'un bout ; un tracé bouclé s'ouvre
+    /// à sa place.
+    pub fn retirer_sommet(&mut self, k: usize) -> Result<(), String> {
+        if k >= self.nombre_points() {
+            return Err("point inconnu".into());
+        }
+        let k = self.rang(k);
+        let (s, _) = self.trace_de(k);
+        let r = self.rang_trace(s);
+        let mut t = self.decouper();
+        let x = t.remove(r);
+        let (m, n) = (k - s, x.segments.len());
+        let mut nouveaux = Vec::new();
+        if x.boucle() {
+            // Tourné pour partir de ce point, puis privé de ses deux côtés
+            let mut segs = x.segments[m..].to_vec();
+            segs.extend_from_slice(&x.segments[..m]);
+            let mut nd = x.noeuds[m..n].to_vec();
+            nd.extend_from_slice(&x.noeuds[..m]);
+            nd.push(x.noeuds[m]);
+            if n >= 2 {
+                nouveaux.push(Trace { depart: segs[0].fin(), segments: segs[1..n - 1].to_vec(), noeuds: nd[1..n].to_vec() });
+            }
+        } else {
+            if m >= 1 {
+                nouveaux.push(Trace { depart: x.depart, segments: x.segments[..m - 1].to_vec(), noeuds: x.noeuds[..m].to_vec() });
+            }
+            if m < n {
+                nouveaux.push(Trace { depart: x.segments[m].fin(), segments: x.segments[m + 1..].to_vec(), noeuds: x.noeuds[m + 1..].to_vec() });
+            }
+        }
+        for (o, y) in nouveaux.into_iter().enumerate() {
+            t.insert(r + o, y);
+        }
+        if t.iter().all(|y| y.segments.is_empty()) {
+            return Err("le profil n'aurait plus aucun segment".into());
+        }
+        self.recomposer(t);
+        Ok(())
     }
 
     /// Le type du point `k`.
@@ -210,9 +366,10 @@ impl Profil {
     /// quand tous sont libres.
     pub fn normaliser_noeuds(&mut self) {
         self.noeuds_pleins();
-        let n = self.noeuds.len();
-        if n > 1 && self.boucle() {
-            self.noeuds[n - 1] = self.noeuds[0];
+        for (s, e) in self.traces() {
+            if self.boucle_trace(s, e) {
+                self.noeuds[e] = self.noeuds[s];
+            }
         }
         if self.noeuds.iter().all(|x| *x == Noeud::Libre) {
             self.noeuds.clear();
@@ -233,14 +390,14 @@ impl Profil {
     pub fn poignee(&self, i: usize, j: usize) -> Option<P> {
         match self.segments.get(i)? {
             Segment::Courbe(c1, c2, _) => Some(if j == 0 { *c1 } else { *c2 }),
-            Segment::Ligne(_) => None,
+            Segment::Ligne(_) | Segment::Saut(_) => None,
         }
     }
 
     fn poignee_mut(&mut self, i: usize, j: usize) -> Option<&mut P> {
         match self.segments.get_mut(i)? {
             Segment::Courbe(c1, c2, _) => Some(if j == 0 { c1 } else { c2 }),
-            Segment::Ligne(_) => None,
+            Segment::Ligne(_) | Segment::Saut(_) => None,
         }
     }
 
@@ -253,13 +410,13 @@ impl Profil {
     /// à son départ, le côté droit qui le referme arrive au départ).
     pub fn cote_avant(&self, k: usize) -> Option<Cote> {
         let k = self.rang(k);
-        let n = self.segments.len();
-        let i = if k > 0 {
+        let (s, e) = self.trace_de(k);
+        let i = if k > s {
             k - 1
-        } else if self.boucle() {
-            n - 1
-        } else if self.ferme && n > 0 {
-            return Some((self.point(n)?, None));
+        } else if self.boucle_trace(s, e) {
+            e - 1
+        } else if self.ferme && e > s {
+            return Some((self.point(e)?, None));
         } else {
             return None;
         };
@@ -270,12 +427,12 @@ impl Profil {
     /// Le côté qui part du point `k`.
     pub fn cote_apres(&self, k: usize) -> Option<Cote> {
         let k = self.rang(k);
-        let n = self.segments.len();
-        if k < n {
+        let (s, e) = self.trace_de(k);
+        if k < e {
             let b = self.point(k + 1)?;
             return Some((b, matches!(self.segments[k], Segment::Courbe(..)).then_some((k, 0))));
         }
-        (self.ferme && n > 0 && !self.boucle()).then_some((self.depart, None))
+        (self.ferme && e > s && !self.boucle_trace(s, e)).then(|| (self.point(s).unwrap_or_default(), None))
     }
 
     /// Une courbe touche-t-elle le point `k` ?
@@ -285,8 +442,7 @@ impl Profil {
 
     /// Les rangs des points, sans le dernier quand il est le départ.
     fn rangs(&self) -> Vec<usize> {
-        let n = self.nombre_points();
-        (0..n).filter(|&k| !(k > 0 && k == n - 1 && self.boucle())).collect()
+        (0..self.nombre_points()).filter(|&k| self.rang(k) == k).collect()
     }
 
     /// Rectifie les poignées du point `k` selon son type. `tenue` : la poignée
@@ -405,8 +561,13 @@ impl Profil {
         self.segments.len() + 1
     }
 
-    /// Le dernier point revient-il exactement au départ ?
+    /// Le dernier point revient-il exactement au départ ? (le premier tracé
+    /// seul, quand il y en a plusieurs : voir `boucle_trace`)
     pub fn boucle(&self) -> bool {
+        if self.traces().len() > 1 {
+            let (s, e) = self.traces()[0];
+            return self.boucle_trace(s, e);
+        }
         self.segments.last().is_some_and(|s| s.fin() == self.depart)
     }
 
@@ -419,6 +580,7 @@ impl Profil {
             match g {
                 Segment::Ligne(p) => s.mettre("ligne", format!("{} {}", nb(p[0]), nb(p[1]))),
                 Segment::Courbe(a, b, p) => s.mettre("courbe", format!("{} {} {} {} {} {}", nb(a[0]), nb(a[1]), nb(b[0]), nb(b[1]), nb(p[0]), nb(p[1]))),
+                Segment::Saut(p) => s.mettre("saut", format!("{} {}", nb(p[0]), nb(p[1]))),
             }
         }
     }
@@ -444,6 +606,10 @@ impl Profil {
                     [a, b, c, d, x, y] => p.segments.push(Segment::Courbe([*a, *b], [*c, *d], [*x, *y])),
                     _ => return Err("courbe : six nombres attendus".into()),
                 },
+                "saut" => match nombres(v)?.as_slice() {
+                    [x, y] => p.segments.push(Segment::Saut([*x, *y])),
+                    _ => return Err("saut : deux nombres attendus".into()),
+                },
                 _ => {}
             }
         }
@@ -456,13 +622,27 @@ impl Profil {
     /// Les points du contour, les courbes découpées selon le niveau de détail (0 :
     /// le plus fin). Un profil fermé ne répète pas son départ à la fin, tourne dans
     /// le sens direct (aire positive) et commence toujours à son départ.
+    /// Le premier tracé seul, quand il y en a plusieurs (2.70) : voir
+    /// `traces_points`.
     pub fn points(&self, niveau: usize) -> Vec<P> {
+        let (s, e) = self.traces()[0];
+        self.points_trace(s, e, niveau)
+    }
+
+    /// Les points de chaque tracé (2.70).
+    pub fn traces_points(&self, niveau: usize) -> Vec<Vec<P>> {
+        self.traces().into_iter().map(|(s, e)| self.points_trace(s, e, niveau)).collect()
+    }
+
+    /// Les points du tracé de `s` à `e`.
+    fn points_trace(&self, s: usize, e: usize, niveau: usize) -> Vec<P> {
         let pas = [24, 12, 6, 3][niveau.min(3)];
-        let mut l = vec![self.depart];
-        let mut prec = self.depart;
-        for g in &self.segments {
+        let d = self.point(s).unwrap_or_default();
+        let mut l = vec![d];
+        let mut prec = d;
+        for g in &self.segments[s..e] {
             match g {
-                Segment::Ligne(p) => l.push(*p),
+                Segment::Ligne(p) | Segment::Saut(p) => l.push(*p),
                 Segment::Courbe(a, b, p) => {
                     for k in 1..=pas {
                         let t = k as f64 / pas as f64;
@@ -502,7 +682,7 @@ impl Profil {
         };
         for g in &self.segments {
             match g {
-                Segment::Ligne(p) => voir(p),
+                Segment::Ligne(p) | Segment::Saut(p) => voir(p),
                 Segment::Courbe(a, b, p) => {
                     voir(a);
                     voir(b);
@@ -515,6 +695,9 @@ impl Profil {
 
     /// Ce qui l'empêche de servir de section fermée, s'il y a lieu.
     pub fn defaut(&self) -> Option<String> {
+        if self.ferme && self.traces().len() > 1 {
+            return Some(format!("{} contours fermés : les trous ne sont pas encore pris en charge", self.traces().len()));
+        }
         let l = self.points(0);
         if self.ferme && l.len() < 3 {
             return Some("moins de trois points".into());

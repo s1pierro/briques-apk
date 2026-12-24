@@ -376,6 +376,11 @@ Après `depart`, chaque `ligne = x y` va droit jusqu'au point, chaque
 `courbe = c1x c1y c2x c2y x y` y va par une courbe de Bézier cubique (points de
 contrôle c1 et c2, comme la commande `C` du SVG). Un profil `ferme = oui`
 revient à son départ, par un segment droit si son dernier point n'y est pas.
+`saut = x y` (2.70) lève le crayon : un nouveau tracé part de ce point, comme
+la commande `M` du SVG. Chaque tracé revient ou non à son propre départ ; un
+profil fermé referme chacun d'eux. Une procédure ne reçoit encore que le
+premier tracé, et un profil fermé à plusieurs contours est signalé (les trous
+viendront en 2.80). Les anciennes versions ignorent la clé `saut`.
 Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
 `pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong` (et
 `pf-cercle-16` depuis la 1.60).

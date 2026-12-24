@@ -213,7 +213,10 @@ qu'on glisse le long du segment, ou qu'on place par un curseur et sa distance
 en mm depuis le début du segment, puis *Insérer*), champs pour les cotes
 exactes, Enregistrer ou Abandonner. Fermé, l'intérieur du profil est teinté et
 son aire s'affiche à côté du choix fermé / ouvert ; ouvert, un anneau marque
-son arrivée, même quand elle revient sur le départ. Une procédure reçoit un profil par un paramètre
+son arrivée, même quand elle revient sur le départ. Ouvert, un profil peut
+faire plusieurs lignes (des tracés) : *Supprimer le segment* coupe un tracé en
+deux, ou ouvre sa boucle, et *Retirer avec ses segments* enlève un point avec
+ses deux segments. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
