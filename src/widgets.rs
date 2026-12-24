@@ -970,6 +970,59 @@ impl Cx<'_> {
         self.liens_dans(b, id, liens, 28.0, 16.0, true)
     }
 
+    /// Une rangée de choix posée dans un coin d'une vue (2.20) : en haut à
+    /// gauche, ou en bas à droite ; sur un fond discret, repliée en plusieurs
+    /// rangées au-delà de `largeur`. Le choisi s'écrit « [nom] », comme pour
+    /// `choix`.
+    pub fn choix_coin(&mut self, id: Id, zone: Rect, liens: &[&str], largeur: f32, bas_droite: bool) -> Option<usize> {
+        let (dp, c) = (self.dp, self.couleurs());
+        let taille = 14.0;
+        let h = (26.0 * dp * self.theme.texte).round();
+        let (ecart, m) = (14.0 * dp, 6.0 * dp);
+        let items: Vec<(&str, bool, f32)> = liens
+            .iter()
+            .map(|l| {
+                let choisi = l.len() > 2 && l.starts_with('[') && l.ends_with(']');
+                let t = if choisi { &l[1..l.len() - 1] } else { *l };
+                (t, choisi, self.measure(t, taille))
+            })
+            .collect();
+        let mut rangees: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut lw = 0.0;
+        for (i, it) in items.iter().enumerate() {
+            let r = rangees.last_mut().unwrap();
+            if !r.is_empty() && lw + ecart + it.2 > largeur {
+                rangees.push(vec![i]);
+                lw = it.2;
+            } else {
+                lw += if r.is_empty() { 0.0 } else { ecart } + it.2;
+                r.push(i);
+            }
+        }
+        let n = rangees.len();
+        let mut fond = c.surface;
+        fond[3] = 200;
+        let mut touche = None;
+        for (k, r) in rangees.iter().enumerate() {
+            let wr: f32 = r.iter().map(|&i| items[i].2).sum::<f32>() + ecart * (r.len().max(1) - 1) as f32;
+            let x0 = if bas_droite { zone.right() - m - 8.0 * dp - wr } else { zone.x + m + 8.0 * dp };
+            let y = if bas_droite { zone.bottom() - m - (n - k) as f32 * h } else { zone.y + m + k as f32 * h };
+            self.dl.rrect(Rect::new(x0 - 8.0 * dp, y, wr + 16.0 * dp, h), h * 0.3, fond);
+            let mut x = x0;
+            for &i in r {
+                let (t, choisi, w) = items[i];
+                let kid = sub_id(id, i);
+                if self.ui.click(kid, Rect::new(x - ecart / 2.0, y, w + ecart, h), None) {
+                    touche = Some(i);
+                }
+                let teinte = if choisi || self.ui.pressed(kid) { c.accent } else { c.texte };
+                self.label(x, y + h / 2.0, t, taille, teinte);
+                x += w + ecart;
+            }
+        }
+        touche
+    }
+
     fn liens_dans(&mut self, b: &mut Body, id: Id, liens: &[&str], hauteur: f32, ecart: f32, choix: bool) -> Option<usize> {
         let (dp, c) = (self.dp, self.couleurs());
         let h = hauteur * dp * self.theme.texte;

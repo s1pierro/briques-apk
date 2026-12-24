@@ -20,6 +20,8 @@ const CORPS_RESEAU: Id = id("corps-reseau");
 const LIENS_RESEAU: Id = id("liens-reseau");
 const PANNEAU_RESEAUX: Id = id("panneau-reseaux");
 const RECADRER_RESEAU: Id = id("recadrer-reseau");
+const VUES_RESEAU: Id = id("vues-reseau");
+const GRILLE_RESEAU: Id = id("grille-reseau");
 /// Le doigt capturé dans la vue d'une cellule Réseau.
 const DOIGT_RESEAU: Id = id("doigt-reseau");
 
@@ -921,7 +923,6 @@ impl App {
                     trait3(cx, [0.0; 3], b, 1.5 * dp, avec_alpha(*teinte, 0.7));
                 }
             }
-            cx.text_at(zone.x + 6.0 * dp, zone.bottom() - 20.0 * dp, &format!("{} · {}", a.plan.nom(), a.plan.code().to_uppercase()), 11.5, col.pale);
         } else {
             // Le sol : la grille du pas choisi (dix fois plus large si elle serait
             // trop serrée), autour du réseau
@@ -1017,6 +1018,25 @@ impl App {
             self.active = f;
             geste = Some(GesteReseau::Recadrer);
         }
+        // La vue (coin haut gauche) et la grille (coin bas droit), dans la vue
+        // elle-même (2.20)
+        if zone.h > 3.0 * h && zone.w > 4.0 * h {
+            let vues: [(&str, bool); 5] = [("3D", axe.is_none()), ("Iso", false), ("Côté", axe.is_some_and(|a| a.plan == Plan::XY)), ("Dessus", axe.is_some_and(|a| a.plan == Plan::XZ)), ("Face", axe.is_some_and(|a| a.plan == Plan::ZY))];
+            let t: Vec<String> = vues.iter().map(|(n, x)| if *x { format!("[{n}]") } else { n.to_string() }).collect();
+            match cx.choix_coin(sub_id(VUES_RESEAU, f as usize), zone, &t.iter().map(|x| x.as_str()).collect::<Vec<_>>(), zone.w - 3.0 * m - h - 16.0 * dp, false) {
+                Some(0) => geste = Some(GesteReseau::Vue(None)),
+                Some(1) => geste = Some(GesteReseau::Iso),
+                Some(k) => geste = Some(GesteReseau::Vue(Some(Plan::TOUS[k - 2]))),
+                None => {}
+            }
+            let t = grille_coin(&PAS, self.reseau_pas);
+            if let Some(k) = cx.choix_coin(sub_id(GRILLE_RESEAU, f as usize), zone, &t.iter().map(|x| x.as_str()).collect::<Vec<_>>(), zone.w - 2.0 * m - 16.0 * dp, true) {
+                geste = Some(GesteReseau::Pas(PAS[k]));
+            }
+            if geste.is_some() {
+                self.active = f;
+            }
+        }
 
         // Les réglages, sous la vue
         let mut b = cx.body(sub_id(CORPS_RESEAU, f as usize), corps, &self.scrolls);
@@ -1076,16 +1096,6 @@ impl App {
                 }
             }
         }
-        // La vue de la cellule
-        let vues: [(&str, bool); 5] = [("3D", axe.is_none()), ("Iso", false), ("Côté", axe.is_some_and(|a| a.plan == Plan::XY)), ("Dessus", axe.is_some_and(|a| a.plan == Plan::XZ)), ("Face", axe.is_some_and(|a| a.plan == Plan::ZY))];
-        let t: Vec<String> = vues.iter().map(|(n, x)| if *x { format!("[{n}]") } else { n.to_string() }).collect();
-        cx.note(&mut b, "Vue :");
-        match cx.choix(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-            Some(0) => geste = Some(GesteReseau::Vue(None)),
-            Some(1) => geste = Some(GesteReseau::Iso),
-            Some(k) => geste = Some(GesteReseau::Vue(Some(Plan::TOUS[k - 2]))),
-            None => {}
-        }
         // Le calque du plan, dans une vue d'axe
         if let Some(a) = axe {
             let cq = r.calque(a.plan);
@@ -1104,11 +1114,6 @@ impl App {
             if let Some(g) = calques::corps_calque(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| lien(20 + k), champs(3), Champ::CalageReseau, &r.id, etat) {
                 geste = Some(GesteReseau::Calque(g));
             }
-        }
-        cx.note(&mut b, "Grille, en mm :");
-        let t: Vec<String> = PAS.iter().map(|x| if (x - self.reseau_pas).abs() < 1e-12 { format!("[{}]", fr(*x)) } else { fr(*x) }).collect();
-        if let Some(k) = cx.choix(&mut b, lien(5), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-            geste = Some(GesteReseau::Pas(PAS[k]));
         }
         if modifie {
             match cx.liens(&mut b, lien(6), &["Enregistrer", "Abandonner"]) {
@@ -1450,4 +1455,17 @@ impl App {
             _ => Ok(self.etat_reseau()),
         }
     }
+}
+
+/// Les pas de grille pour la rangée du coin de la vue : le choisi entre
+/// crochets, « mm » après le dernier.
+pub(super) fn grille_coin(liste: &[f64], pas: f64) -> Vec<String> {
+    let n = liste.len();
+    liste.iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let t = if i + 1 == n { format!("{} mm", fr(*x)) } else { fr(*x) };
+            if (x - pas).abs() < 1e-12 { format!("[{t}]") } else { t }
+        })
+        .collect()
 }

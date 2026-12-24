@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-2.10.3.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.10.3/briques-2.10.3.apk)
+**Télécharger :** [briques-2.20.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.20/briques-2.20.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -245,7 +245,9 @@ Couper l'arête, Supprimer ; champs pour le nom, la place et le cintrage.
 Chaque cellule Réseau choisit sa vue : 3D, Iso (la caméra en isométrie), ou
 une vue d'axe orthogonale, Côté (XY), Dessus (XZ) ou Face (ZY), où un doigt
 déplace la vue, deux la zooment, et où un sommet glisse dans le plan ; en
-partageant la cellule on compose plusieurs vues d'un même réseau. Chaque plan
+partageant la cellule on compose plusieurs vues d'un même réseau. Le choix de
+la vue est posé dans le coin haut gauche de la vue, le pas de grille dans son
+coin bas droit (de même dans la toile du mode Profil). Chaque plan
 reçoit sa photo en calque, calée et réglée comme celle des profils, gardée
 dans le fichier du réseau.
 Une procédure reçoit un réseau par un paramètre `reseau` ; la procédure de

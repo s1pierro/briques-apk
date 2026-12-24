@@ -16,6 +16,7 @@ const PRISES: Id = id("prises-profil");
 const CORPS_PROFIL: Id = id("corps-profil");
 const LIENS_PROFIL: Id = id("liens-profil");
 const DOIGT_PROFIL: Id = id("doigt-profil");
+const GRILLE_PROFIL: Id = id("grille-profil");
 /// Les poignées des courbes.
 const POIGNEE: Color = [0x3B, 0x82, 0xF6, 255];
 
@@ -1069,6 +1070,17 @@ impl App {
             }
         }
 
+        // La grille, dans le coin bas droit de la toile (2.20)
+        let pas_choisi = if toile.h > 80.0 * dp && toile.w > 160.0 * dp {
+            let t = super::reseaux::grille_coin(&PAS, self.profil_pas);
+            cx.choix_coin(sub_id(GRILLE_PROFIL, f as usize), toile, &t.iter().map(|x| x.as_str()).collect::<Vec<_>>(), toile.w - 28.0 * dp, true)
+        } else {
+            None
+        };
+        if pas_choisi.is_some() {
+            self.active = f;
+        }
+
         // Les réglages, sous la toile
         let mut b = cx.body(sub_id(CORPS_PROFIL, f as usize), corps, &self.scrolls);
         let modifie = self.profil_copie.as_ref().is_some_and(|c| c.modifie);
@@ -1123,9 +1135,7 @@ impl App {
             Some(1) if p.ferme => geste = Some(GesteProfil::Fermer(false)),
             _ => {}
         }
-        cx.note(&mut b, "Grille, en mm :");
-        let t: Vec<String> = PAS.iter().map(|x| if (x - self.profil_pas).abs() < 1e-12 { format!("[{}]", fr(*x)) } else { fr(*x) }).collect();
-        if let Some(k) = cx.choix(&mut b, lien(4), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(k) = pas_choisi {
             geste = Some(GesteProfil::Pas(PAS[k]));
         }
         if cx.liens(&mut b, lien(5), &["Recadrer"]).is_some() {
