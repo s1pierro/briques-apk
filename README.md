@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.00.3.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.00.3/briques-3.00.3.apk)
+**Télécharger :** [briques-3.10.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.10/briques-3.10.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
