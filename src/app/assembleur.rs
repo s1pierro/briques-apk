@@ -1382,12 +1382,77 @@ impl App {
     }
 
     /// Les commandes du pilote du mode Assembleur.
+    /// Les briques posées dans l'assemblage du verse `vi` dont la copie embarquée
+    /// n'est plus celle du catalogue (3.30) : (id, nom, raisons qui empêchent de
+    /// la mettre à jour ; vide si elle peut l'être). Rien pour un assemblage
+    /// libre, qui suit déjà le catalogue.
+    pub(super) fn copies_differentes(&self, vi: usize) -> Vec<(String, String, Vec<String>)> {
+        let (Some(v), Some(c)) = (self.verses.get(vi), self.catalogue.as_ref()) else { return Vec::new() };
+        if v.libre() || v.a_charger.is_some() {
+            return Vec::new();
+        }
+        v.assemblage
+            .briques
+            .iter()
+            .filter(|b| v.assemblage.instances.iter().any(|i| i.brique == b.id))
+            .filter_map(|b| {
+                let x = c.brique(&b.id)?;
+                (x.modifiee != b.modifiee).then(|| (b.id.clone(), if b.nom.is_empty() { b.id.clone() } else { b.nom.clone() }, slots_changes(b, x)))
+            })
+            .collect()
+    }
+
+    /// Reprend du catalogue la brique `quoi` de l'assemblage du verse `vi`, ou
+    /// toutes celles qui ont changé (3.30) ; une brique dont un slot a disparu ou
+    /// changé de type, de position, d'orientation ou de répétitions garde sa
+    /// copie. Les poses des instances ne bougent pas ; une construction
+    /// enregistrée passe en brouillon.
+    pub(super) fn mettre_a_jour_copies(&mut self, vi: usize, quoi: Option<&str>) -> Result<String, String> {
+        let diff: Vec<(String, String, Vec<String>)> = self.copies_differentes(vi).into_iter().filter(|(id, nom, _)| quoi.map_or(true, |q| q == id || q.eq_ignore_ascii_case(nom))).collect();
+        if diff.is_empty() {
+            return Err(match quoi {
+                Some(q) => format!("« {q} » : aucune autre version au catalogue (ou pas posée ici)"),
+                None => "Toutes les briques posées sont à jour.".into(),
+            });
+        }
+        let (bonnes, gardees): (Vec<_>, Vec<_>) = diff.into_iter().partition(|(_, _, r)| r.is_empty());
+        let refus = gardees.iter().map(|(_, nom, r)| format!("{nom} gardée : {}", r.join(", "))).collect::<Vec<_>>().join("\n");
+        if bonnes.is_empty() {
+            return Err(refus);
+        }
+        let c = self.catalogue.as_ref().ok_or("pas de catalogue")?;
+        let mut sources: Vec<Brique> = bonnes.iter().filter_map(|(id, _, _)| c.brique(id).cloned()).collect();
+        sources.extend(self.verses[vi].assemblage.briques.iter().cloned());
+        let (meca, aspects) = (c.meca().cloned(), c.aspects.clone());
+        let k = self.brouillon_mut(vi)?;
+        stock::completer(k, &sources, meca.as_ref(), &[], &aspects);
+        self.ecrire_brouillon(vi)?;
+        let noms = bonnes.iter().map(|(_, nom, _)| nom.as_str()).collect::<Vec<_>>().join(", ");
+        let mut r = format!("Mise{} à jour : {noms}.", if bonnes.len() > 1 { "s" } else { "" });
+        if !refus.is_empty() {
+            r = format!("{r}\n{refus}");
+        }
+        Ok(r)
+    }
+
     pub(super) fn piloter_assembleur(&mut self, m: &[String]) -> Result<String, String> {
         let arg = |i: usize| m.get(i).map(|s| s.as_str()).unwrap_or("");
         let cellule = |i: usize| -> Result<CelluleId, String> { if arg(i).is_empty() { Ok(self.active) } else { arg(i).parse().map_err(|_| format!("« {} » : un numéro de cellule", arg(i))) } };
         let f = self.active;
         match m[0].as_str() {
             "slots-ecran" => self.slots_ecran(cellule(1)?),
+            "construction-maj" => {
+                let vi = self.cellules.get(&f).map(|c| c.verse).ok_or("pas de cellule")?;
+                let quoi = m[1..].join(" ");
+                if quoi.is_empty() {
+                    let d = self.copies_differentes(vi);
+                    if d.is_empty() {
+                        return Ok("aucune copie différente du catalogue".into());
+                    }
+                    return Ok(d.iter().map(|(id, nom, r)| format!("{nom} ({id}) : {}", if r.is_empty() { "à mettre à jour".to_string() } else { format!("gardée, {}", r.join(", ")) })).collect::<Vec<_>>().join("\n"));
+                }
+                self.mettre_a_jour_copies(vi, (quoi != "tout").then_some(quoi.as_str()))
+            }
             "enregistrer-assemblage" => {
                 let nouvelle = arg(1) == "nouvelle";
                 let i = if nouvelle { 2 } else { 1 };
@@ -1472,4 +1537,39 @@ impl App {
             x => Err(format!("commande inconnue : {x}")),
         }
     }
+}
+
+/// Pourquoi la copie `ancienne` d'une brique ne peut pas prendre la version
+/// `nouvelle` dans une construction (3.30) : un de ses slots a disparu, ou changé
+/// de type, de position, d'orientation ou de répétitions. Un slot ajouté ne gêne
+/// pas (rien ne s'y accroche encore).
+pub(super) fn slots_changes(ancienne: &Brique, nouvelle: &Brique) -> Vec<String> {
+    let mut r = Vec::new();
+    for s in &ancienne.slots {
+        let Some(n) = nouvelle.slots.iter().find(|x| x.id == s.id) else {
+            r.push(format!("slot {} a été supprimé", s.id));
+            continue;
+        };
+        let mut quoi: Vec<&str> = Vec::new();
+        if n.type_id != s.type_id {
+            quoi.push("de type");
+        }
+        if (0..3).any(|i| (n.position[i] - s.position[i]).abs() > 1e-6) {
+            quoi.push("de position");
+        }
+        // q et −q sont la même orientation
+        let d: f64 = (0..4).map(|i| n.quaternion[i] * s.quaternion[i]).sum();
+        if 1.0 - d.abs() > 1e-10 {
+            quoi.push("d'orientation");
+        }
+        let rep = |x: &crate::modele::Slot| x.repetitions.iter().map(|p| (p.nombre, p.pas)).collect::<Vec<_>>();
+        let (a, b) = (rep(s), rep(n));
+        if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.0 != y.0 || (0..3).any(|i| (x.1[i] - y.1[i]).abs() > 1e-6)) {
+            quoi.push("de répétitions");
+        }
+        if !quoi.is_empty() {
+            r.push(format!("slot {} a changé {}", s.id, quoi.join(", ")));
+        }
+    }
+    r
 }

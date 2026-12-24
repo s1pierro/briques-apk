@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.10.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.10.1/briques-3.10.1.apk)
+**Télécharger :** [briques-3.30.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.30.1/briques-3.30.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -38,7 +38,7 @@ commandes Partager / Fermer.
 | Liste des slots | les slots en liste : position, orientation, répétitions |
 | Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
 | Graphe | le graphe des classes d'équivalence d'un assemblage verrouillé |
-| Nomenclature | les briques du verse par référence : quantités, familles, slots, volume total |
+| Nomenclature | les briques du verse par référence : quantités, familles, slots, volume total ; sommets et faces de chaque niveau de détail (3.30.1) |
 
 Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
 (le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.
@@ -312,6 +312,14 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
 Une construction embarque la copie de ses briques et de la mécanique qu'elle
 utilise : elle se suffit à elle-même. Le format est décrit dans
 [docs/format-interne.md](docs/format-interne.md).
+
+Quand une brique posée a changé dans le catalogue (3.30), la Nomenclature le
+signale sous sa ligne, avec « Mettre à jour » (et « Tout mettre à jour » s'il y
+en a plusieurs) : la copie embarquée est remplacée, les poses ne bougent pas et
+la construction passe en brouillon. Une brique dont un slot a disparu, ou changé
+de type, de position, d'orientation ou de répétitions, garde sa copie, et la
+Nomenclature dit pourquoi ; un slot ajouté ne gêne pas. Un assemblage libre suit
+toujours le catalogue de lui-même.
 
 ## Construire
 
