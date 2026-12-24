@@ -171,6 +171,10 @@ pub enum Icon {
     /// Un interrupteur à trois positions : bouton à gauche (0), au milieu (1), à
     /// droite (2).
     Interrupteur(u8),
+    /// Enregistrer une copie de travail (dev-rust/icons/s1p--disquette.svg).
+    Disquette,
+    /// Abandonner les modifications (dev-rust/icons/s1p--abandonner.svg).
+    Abandonner,
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -424,6 +428,8 @@ impl Cx<'_> {
                 }
             }
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
+            Icon::Disquette => self.trace_svg(S1P_DISQUETTE, r, t, color),
+            Icon::Abandonner => self.trace_svg(S1P_ABANDONNER, r, t, color),
             Icon::Cache => self.trace_svg(TDESIGN_DOSSIER_IMPORT, r, t, color),
             Icon::Modeleur => self.trace_svg(ICONOIR_CUBE_COUPE, r, t, color),
             Icon::Etapes => self.trace_svg(S1P_ETAPES, r, t, color),
@@ -813,6 +819,39 @@ impl Cx<'_> {
         }
         b.y += r.h;
         clicked
+    }
+
+    /// L'en-tête d'un atelier (2.30) : le nom de la copie de travail sur une
+    /// ligne ; modifiée, le nom passe en accent, une disquette à gauche
+    /// l'enregistre et une flèche de retour à droite abandonne. Rend Some(true)
+    /// pour enregistrer, Some(false) pour abandonner.
+    pub fn entete_copie(&mut self, b: &mut Body, id: Id, nom: &str, modifie: bool) -> Option<bool> {
+        let (dp, c) = (self.dp, self.couleurs());
+        let h = (self.commande() * 0.8).round();
+        b.y += 4.0 * dp;
+        let r = Rect::new(b.x, b.y, b.w, h);
+        let mut x = r.x;
+        let mut droite = r.right();
+        let mut geste = None;
+        if modifie {
+            let (gauche, fin) = (Rect::new(r.x - h * 0.18, r.y, h, h), Rect::new(r.right() - h + h * 0.18, r.y, h, h));
+            for (k, q, icone, teinte) in [(0, gauche, Icon::Disquette, c.accent), (1, fin, Icon::Abandonner, c.pale)] {
+                let kid = sub_id(id, k);
+                if self.ui.click(kid, q, Some(b.id)) {
+                    geste = Some(k == 0);
+                }
+                if self.ui.pressed(kid) {
+                    self.dl.rrect(q, self.theme.rayon(q.h), c.puce);
+                }
+                self.icon(q.inset(q.w * 0.2), icone, teinte);
+            }
+            x = gauche.right() + 4.0 * dp;
+            droite = fin.x - 4.0 * dp;
+        }
+        let titre = self.raccourcir(nom, 16.0, droite - x);
+        self.label(x, r.cy(), &titre, 16.0, if modifie { c.accent } else { c.texte });
+        b.y += h + 4.0 * dp;
+        geste
     }
 
     pub fn row_info(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, info: &str, selected: bool) -> bool {
@@ -1279,6 +1318,8 @@ const TABLER_SCRIPT: &str = "M17 20 L6 20 L5.073 19.853 L4.237 19.427 L3.573 18.
 const TABLER_OEIL: &str = "M10 12 L10.098 12.618 L10.382 13.176 L10.824 13.618 L11.382 13.902 L12 14 L12.618 13.902 L13.176 13.618 L13.618 13.176 L13.902 12.618 L14 12 L13.902 11.382 L13.618 10.824 L13.176 10.382 L12.618 10.098 L12 10 L11.382 10.098 L10.824 10.382 L10.382 10.824 L10.098 11.382 L10 12 M21 12 C18.6 16 15.6 18 12 18 C8.4 18 5.4 16 3 12 C5.4 8 8.4 6 12 6 C15.6 6 18.6 8 21 12";
 const S1P_RESEAU: &str = "M5.4 17.6L8.9 13.4 M10.1 10.9V5.6 M11.4 12.6L17.6 14.9 M3 17.5H5.6V20.1H3Z M8.8 10.9H11.4V13.5H8.8Z M8.8 3H11.4V5.6H8.8Z M17.6 13.9H20.2V16.5H17.6Z";
 const S1P_PROFIL: &str = "M4 20H20V12.5C20 8 16.4 4.5 12 4.5C7.6 4.5 4 8 4 12.5Z M7.5 4.5H11 M13 4.5H16.5 M11 3.5H13V5.5H11Z M5.5 3.5H7.5V5.5H5.5Z M16.5 3.5H18.5V5.5H16.5Z";
+const S1P_DISQUETTE: &str = "M5 3.5H16.5L20.5 7.5V19C20.5 19.83 19.83 20.5 19 20.5H5C4.17 20.5 3.5 19.83 3.5 19V5C3.5 4.17 4.17 3.5 5 3.5Z M8 3.5V8C8 8.55 8.45 9 9 9H14.5C15.05 9 15.5 8.55 15.5 8V3.5 M12.75 5.5V7 M7 20.5V14.5C7 13.95 7.45 13.5 8 13.5H16C16.55 13.5 17 13.95 17 14.5V20.5";
+const S1P_ABANDONNER: &str = "M8.5 3.5L4 8L8.5 12.5 M4 8H14.5C17.81 8 20.5 10.69 20.5 14C20.5 17.31 17.81 20 14.5 20H9.5";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :

@@ -267,6 +267,7 @@ impl App {
         self.reseau_choix = None;
         self.reseau_relier = None;
         self.jeter_reseau = false;
+        self.avis_reseaux = None;
         Ok(())
     }
 
@@ -463,7 +464,10 @@ impl App {
             }
             GesteReseau::Pas(x) => self.reseau_pas = x,
             GesteReseau::Recadrer => self.cadrer_reseau(f),
-            GesteReseau::Enregistrer => return self.enregistrer_reseau().map(Some),
+            // La disquette qui s'efface dit assez que c'est enregistré (2.30.1)
+            GesteReseau::Enregistrer => {
+                self.enregistrer_reseau()?;
+            }
             GesteReseau::Abandonner => self.abandonner_reseau()?,
             GesteReseau::Vue(plan) => {
                 if let Some(c) = self.cellules.get_mut(&f) {
@@ -1042,8 +1046,12 @@ impl App {
         let mut b = cx.body(sub_id(CORPS_RESEAU, f as usize), corps, &self.scrolls);
         let modifie = self.reseau_copie.as_ref().is_some_and(|c| c.modifie);
         let lien = |k: usize| sub_id(LIENS_RESEAU, f as usize * 10_000 + k);
-        cx.section(&mut b, if modifie { "RÉSEAU (MODIFIÉ)" } else { "RÉSEAU" });
-        cx.note(&mut b, &format!("{} : {}", r.nom, resume(&r)));
+        // L'en-tête : le nom ; modifié, la disquette et l'abandon (2.30)
+        match cx.entete_copie(&mut b, lien(6), &r.nom, modifie) {
+            Some(true) => geste = Some(GesteReseau::Enregistrer),
+            Some(false) => geste = Some(GesteReseau::Abandonner),
+            None => {}
+        }
         if let Some(x) = &self.avis_reseaux {
             cx.note(&mut b, x);
         }
@@ -1058,8 +1066,10 @@ impl App {
         }
         let mut nouvelle: Option<Saisie> = None;
         let champs = |rg: usize| move |j: usize| sub_id(CHAMPS_RESEAU, (f as usize * 8 + rg) * 4 + j);
+        // Les notes d'aide, à la fin de l'atelier (2.30)
+        let mut aide: Vec<String> = Vec::new();
         if let Some(a) = self.reseau_relier.and_then(|a| r.sommets.get(a)) {
-            cx.note(&mut b, &format!("Toucher dans la vue le sommet à relier à {}.", a.nom));
+            aide.push(format!("Toucher dans la vue le sommet à relier à {}.", a.nom));
             if cx.liens(&mut b, lien(1), &["Renoncer"]).is_some() {
                 geste = Some(GesteReseau::Renoncer);
             }
@@ -1090,7 +1100,7 @@ impl App {
                 }
             }
             _ => {
-                cx.note(&mut b, if axe.is_some() { "Toucher un sommet pour le choisir, le glisser dans le plan ou par ses flèches ; une arête pour la choisir." } else { "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir." });
+                aide.push(if axe.is_some() { "Toucher un sommet pour le choisir, le glisser dans le plan ou par ses flèches ; une arête pour la choisir." } else { "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir." }.into());
                 if cx.liens(&mut b, lien(4), &["Nouveau sommet"]).is_some() {
                     geste = Some(GesteReseau::NouveauSommet);
                 }
@@ -1115,12 +1125,8 @@ impl App {
                 geste = Some(GesteReseau::Calque(g));
             }
         }
-        if modifie {
-            match cx.liens(&mut b, lien(6), &["Enregistrer", "Abandonner"]) {
-                Some(0) => geste = Some(GesteReseau::Enregistrer),
-                Some(_) => geste = Some(GesteReseau::Abandonner),
-                None => {}
-            }
+        for x in &aide {
+            cx.note(&mut b, x);
         }
         cx.body_end(b, &mut self.scrolls);
         if let Some(n) = nouvelle {
