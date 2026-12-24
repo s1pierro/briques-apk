@@ -392,6 +392,20 @@ fichier, qui peut contenir des espaces. Le calque n'appartient
 qu'au fichier du profil : il ne fait pas partie de sa géométrie, n'est pas
 copié dans les briques et ne compte pas dans les empreintes de calcul.
 
+Ses points peuvent porter un type (2.00), qui règle leurs poignées pendant
+l'édition :
+
+    noeuds = sym sym lisse libre auto
+
+un mot par point, du départ au dernier (celui qui revient au départ a le type
+du départ) : `libre` (poignées indépendantes), `lisse` (alignées, de longueurs
+indépendantes ; contre un segment droit, la poignée le prolonge), `sym`
+(alignées et de même longueur), `auto` (calculées d'après les points voisins :
+la direction du voisin d'avant au voisin d'après, chaque poignée au tiers de
+son côté). Sans cette ligne, tous les points sont libres. Comme le calque, les
+types n'appartiennent qu'au fichier du profil : la géométrie reste écrite en
+entier par les `ligne` et `courbe`.
+
 ## Réseau
 
 Des sommets 3D reliés par des arêtes (1.50), un fichier

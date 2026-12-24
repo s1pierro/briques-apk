@@ -851,7 +851,7 @@ impl App {
             cx.note(&mut b, "Aucun réseau choisi : en toucher un ci-dessous ou dans le panneau Profils et réseaux.");
             let mut choix = None;
             for (i, x) in self.bibliotheque_reseaux().iter().enumerate() {
-                if cx.row_info(&mut b, sub_id(LIENS_RESEAU, f as usize * 10_000 + 100 + i), &x.nom, None, &resume(x), false) {
+                if cx.ligne_double(&mut b, sub_id(LIENS_RESEAU, f as usize * 10_000 + 100 + i), &x.nom, &resume(x), false) {
                     choix = Some(x.id.clone());
                 }
             }
@@ -1154,7 +1154,7 @@ impl App {
             let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
             let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
             let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.row_info(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, None, &info, est) {
+            if cx.ligne_double(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, &info, est) {
                 choix = Some(if est { None } else { Some(x.id.clone()) });
             }
             if !est {

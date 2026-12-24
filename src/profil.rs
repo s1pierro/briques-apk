@@ -49,6 +49,72 @@ impl Segment {
     }
 }
 
+/// Le comportement des poignées d'un nœud (2.00) : une étiquette pour
+/// l'édition, gardée dans le fichier du profil seulement (ni les briques ni les
+/// empreintes de calcul ne la voient). Elle n'agit que sur un nœud qu'une
+/// courbe touche.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Noeud {
+    /// Les deux poignées indépendantes : les angles vifs.
+    #[default]
+    Libre,
+    /// Les poignées alignées, de longueurs indépendantes ; contre une ligne,
+    /// la poignée la prolonge (raccord tangent).
+    Lisse,
+    /// Alignées et de même longueur.
+    Symetrique,
+    /// Calculées d'après les nœuds voisins.
+    Auto,
+}
+
+impl Noeud {
+    pub const TOUS: [Noeud; 4] = [Noeud::Libre, Noeud::Lisse, Noeud::Symetrique, Noeud::Auto];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Noeud::Libre => "libre",
+            Noeud::Lisse => "lisse",
+            Noeud::Symetrique => "sym",
+            Noeud::Auto => "auto",
+        }
+    }
+
+    pub fn nom(self) -> &'static str {
+        match self {
+            Noeud::Libre => "Libre",
+            Noeud::Lisse => "Lisse",
+            Noeud::Symetrique => "Symétrique",
+            Noeud::Auto => "Auto",
+        }
+    }
+
+    pub fn de_code(t: &str) -> Option<Noeud> {
+        let t = t.trim().to_lowercase();
+        Noeud::TOUS.into_iter().find(|n| t == n.code() || t == n.nom().to_lowercase() || (t == "symetrique" && *n == Noeud::Symetrique))
+    }
+}
+
+/// Un côté d'un nœud : l'autre bout, et la poignée de ce côté (segment,
+/// 0 | 1) quand c'est une courbe.
+pub type Cote = (P, Option<(usize, usize)>);
+
+fn moins(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn longueur(v: P) -> f64 {
+    v[0].hypot(v[1])
+}
+
+fn unitaire(v: P) -> Option<P> {
+    let l = longueur(v);
+    (l > 1e-9).then(|| [v[0] / l, v[1] / l])
+}
+
+fn porter(q: P, d: P, l: f64) -> P {
+    [net(q[0] + d[0] * l), net(q[1] + d[1] * l)]
+}
+
 #[derive(Clone, Debug)]
 pub struct Profil {
     pub id: String,
@@ -60,10 +126,13 @@ pub struct Profil {
     /// fichier du profil seulement, hors de sa géométrie (ni les briques ni les
     /// empreintes de calcul ne la voient).
     pub calque: Option<Calque>,
+    /// Le type de chaque point (2.00), au rang des points ; vide quand tous
+    /// sont libres. Comme le calque, hors de la géométrie.
+    pub noeuds: Vec<Noeud>,
 }
 
-/// Deux profils sont égaux par leur géométrie et leur nom : le calque n'en fait
-/// pas partie.
+/// Deux profils sont égaux par leur géométrie et leur nom : le calque et les
+/// types de nœuds n'en font pas partie.
 impl PartialEq for Profil {
     fn eq(&self, o: &Profil) -> bool {
         self.id == o.id && self.nom == o.nom && self.ferme == o.ferme && self.depart == o.depart && self.segments == o.segments
@@ -117,6 +186,220 @@ impl Profil {
         }
     }
 
+    /// Le rang du point `k` : le dernier, quand il revient au départ, est le
+    /// départ.
+    pub fn rang(&self, k: usize) -> usize {
+        if k > 0 && k == self.segments.len() && self.boucle() {
+            0
+        } else {
+            k
+        }
+    }
+
+    /// Le type du point `k`.
+    pub fn noeud(&self, k: usize) -> Noeud {
+        self.noeuds.get(self.rang(k)).copied().unwrap_or_default()
+    }
+
+    /// Un type par point, tous écrits (libres compris).
+    pub fn noeuds_pleins(&mut self) {
+        self.noeuds.resize(self.nombre_points(), Noeud::Libre);
+    }
+
+    /// Un type par point, le dernier pareil au départ quand il y revient ; vide
+    /// quand tous sont libres.
+    pub fn normaliser_noeuds(&mut self) {
+        self.noeuds_pleins();
+        let n = self.noeuds.len();
+        if n > 1 && self.boucle() {
+            self.noeuds[n - 1] = self.noeuds[0];
+        }
+        if self.noeuds.iter().all(|x| *x == Noeud::Libre) {
+            self.noeuds.clear();
+        }
+    }
+
+    /// Donne le type `t` au point `k`, sans toucher aux poignées.
+    pub fn poser_noeud(&mut self, k: usize, t: Noeud) {
+        let k = self.rang(k);
+        self.noeuds_pleins();
+        if let Some(x) = self.noeuds.get_mut(k) {
+            *x = t;
+        }
+        self.normaliser_noeuds();
+    }
+
+    /// La poignée `j` (0 : la première) de la courbe `i`.
+    pub fn poignee(&self, i: usize, j: usize) -> Option<P> {
+        match self.segments.get(i)? {
+            Segment::Courbe(c1, c2, _) => Some(if j == 0 { *c1 } else { *c2 }),
+            Segment::Ligne(_) => None,
+        }
+    }
+
+    fn poignee_mut(&mut self, i: usize, j: usize) -> Option<&mut P> {
+        match self.segments.get_mut(i)? {
+            Segment::Courbe(c1, c2, _) => Some(if j == 0 { c1 } else { c2 }),
+            Segment::Ligne(_) => None,
+        }
+    }
+
+    /// Le point qui tient la poignée `j` de la courbe `i`.
+    pub fn noeud_de_poignee(&self, i: usize, j: usize) -> usize {
+        self.rang(if j == 0 { i } else { i + 1 })
+    }
+
+    /// Le côté qui arrive au point `k` (pour un profil fermé qui ne revient pas
+    /// à son départ, le côté droit qui le referme arrive au départ).
+    pub fn cote_avant(&self, k: usize) -> Option<Cote> {
+        let k = self.rang(k);
+        let n = self.segments.len();
+        let i = if k > 0 {
+            k - 1
+        } else if self.boucle() {
+            n - 1
+        } else if self.ferme && n > 0 {
+            return Some((self.point(n)?, None));
+        } else {
+            return None;
+        };
+        let a = self.point(i)?;
+        Some((a, matches!(self.segments.get(i)?, Segment::Courbe(..)).then_some((i, 1))))
+    }
+
+    /// Le côté qui part du point `k`.
+    pub fn cote_apres(&self, k: usize) -> Option<Cote> {
+        let k = self.rang(k);
+        let n = self.segments.len();
+        if k < n {
+            let b = self.point(k + 1)?;
+            return Some((b, matches!(self.segments[k], Segment::Courbe(..)).then_some((k, 0))));
+        }
+        (self.ferme && n > 0 && !self.boucle()).then_some((self.depart, None))
+    }
+
+    /// Une courbe touche-t-elle le point `k` ?
+    pub fn noeud_courbe(&self, k: usize) -> bool {
+        self.cote_avant(k).is_some_and(|c| c.1.is_some()) || self.cote_apres(k).is_some_and(|c| c.1.is_some())
+    }
+
+    /// Les rangs des points, sans le dernier quand il est le départ.
+    fn rangs(&self) -> Vec<usize> {
+        let n = self.nombre_points();
+        (0..n).filter(|&k| !(k > 0 && k == n - 1 && self.boucle())).collect()
+    }
+
+    /// Rectifie les poignées du point `k` selon son type. `tenue` : la poignée
+    /// qu'on vient de poser, qui reste (une poignée contre une ligne glisse
+    /// seulement le long de son prolongement).
+    pub fn ajuster_noeud(&mut self, k: usize, tenue: Option<(usize, usize)>) {
+        let k = self.rang(k);
+        let t = self.noeud(k);
+        let Some(q) = self.point(k) else { return };
+        let (av, ap) = (self.cote_avant(k), self.cote_apres(k));
+        let (ha, hb) = (av.and_then(|c| c.1), ap.and_then(|c| c.1));
+        if t == Noeud::Libre || (ha.is_none() && hb.is_none()) {
+            return;
+        }
+        let poser = |p: &mut Profil, h: (usize, usize), v: P| {
+            if let Some(x) = p.poignee_mut(h.0, h.1) {
+                *x = v;
+            }
+        };
+        if t == Noeud::Auto {
+            // La direction du voisin d'avant au voisin d'après ; contre une
+            // ligne, la sienne ; chaque poignée au tiers de son côté
+            let d = match (av, ap) {
+                (Some(a), Some(_)) if ha.is_none() => unitaire(moins(q, a.0)),
+                (Some(_), Some(b)) if hb.is_none() => unitaire(moins(b.0, q)),
+                (Some(a), Some(b)) => unitaire(moins(b.0, a.0)),
+                (Some(a), None) => unitaire(moins(q, a.0)),
+                (None, Some(b)) => unitaire(moins(b.0, q)),
+                (None, None) => None,
+            };
+            let Some(d) = d else { return };
+            if let (Some(a), Some(h)) = (av, ha) {
+                poser(self, h, porter(q, d, -longueur(moins(q, a.0)) / 3.0));
+            }
+            if let (Some(b), Some(h)) = (ap, hb) {
+                poser(self, h, porter(q, d, longueur(moins(b.0, q)) / 3.0));
+            }
+            return;
+        }
+        let sym = t == Noeud::Symetrique;
+        match (ha, hb) {
+            (Some(h1), Some(h2)) => {
+                let (Some(p1), Some(p2)) = (self.poignee(h1.0, h1.1), self.poignee(h2.0, h2.1)) else { return };
+                let (v1, v2) = (moins(p1, q), moins(p2, q));
+                let (l1, l2) = (longueur(v1), longueur(v2));
+                if tenue == Some(h1) {
+                    let Some(d) = unitaire(v1) else { return };
+                    poser(self, h2, porter(q, d, -(if sym { l1 } else { l2 })));
+                } else if tenue == Some(h2) {
+                    let Some(d) = unitaire(v2) else { return };
+                    poser(self, h1, porter(q, d, -(if sym { l2 } else { l1 })));
+                } else {
+                    // La direction moyenne (vers l'après)
+                    let d = match (unitaire(v1), unitaire(v2)) {
+                        (Some(u1), Some(u2)) => unitaire(moins(u2, u1)).or(Some(u2)),
+                        (Some(u1), None) => Some([-u1[0], -u1[1]]),
+                        (None, Some(u2)) => Some(u2),
+                        (None, None) => None,
+                    };
+                    let Some(d) = d else { return };
+                    let (m1, m2) = if sym { ((l1 + l2) / 2.0, (l1 + l2) / 2.0) } else { (l1, l2) };
+                    poser(self, h1, porter(q, d, -m1));
+                    poser(self, h2, porter(q, d, m2));
+                }
+            }
+            (Some(h), None) | (None, Some(h)) => {
+                // Contre une ligne : la poignée la prolonge
+                let avant = ha.is_some();
+                let ligne = if avant { ap.map(|b| moins(q, b.0)) } else { av.map(|a| moins(q, a.0)) };
+                let Some(d) = ligne.and_then(unitaire) else { return };
+                let Some(ph) = self.poignee(h.0, h.1) else { return };
+                let v = moins(ph, q);
+                let l = if tenue == Some(h) { (v[0] * d[0] + v[1] * d[1]).max(0.0) } else { longueur(v) };
+                let l = if l > 1e-9 { l } else { (if avant { av } else { ap }).map_or(0.0, |c| longueur(moins(c.0, q)) / 3.0) };
+                poser(self, h, porter(q, d, l));
+            }
+            (None, None) => {}
+        }
+    }
+
+    /// Rectifie les poignées de tous les points selon leur type.
+    pub fn ajuster_noeuds(&mut self) {
+        self.normaliser_noeuds();
+        if self.noeuds.is_empty() {
+            return;
+        }
+        for k in self.rangs() {
+            self.ajuster_noeud(k, None);
+        }
+    }
+
+    /// Les types que la géométrie montre : lisse quand le contour passe sans
+    /// angle par le point (symétrique entre deux poignées égales), libre sinon.
+    pub fn deviner_noeuds(&mut self) {
+        self.noeuds = vec![Noeud::Libre; self.nombre_points()];
+        for k in self.rangs() {
+            let Some(q) = self.point(k) else { continue };
+            let (Some(av), Some(ap)) = (self.cote_avant(k), self.cote_apres(k)) else { continue };
+            if av.1.is_none() && ap.1.is_none() {
+                continue;
+            }
+            let bout = |c: Cote| c.1.and_then(|h| self.poignee(h.0, h.1)).unwrap_or(c.0);
+            let (v1, v2) = (moins(q, bout(av)), moins(bout(ap), q));
+            let (l1, l2) = (longueur(v1), longueur(v2));
+            let (Some(u1), Some(u2)) = (unitaire(v1), unitaire(v2)) else { continue };
+            if (u1[0] * u2[1] - u1[1] * u2[0]).abs() < 1e-6 && u1[0] * u2[0] + u1[1] * u2[1] > 0.0 {
+                let egales = av.1.is_some() && ap.1.is_some() && (l1 - l2).abs() < 1e-6 * l1.max(l2).max(1.0);
+                self.noeuds[k] = if egales { Noeud::Symetrique } else { Noeud::Lisse };
+            }
+        }
+        self.normaliser_noeuds();
+    }
+
     /// Le nombre de points du contour (départ compris).
     pub fn nombre_points(&self) -> usize {
         self.segments.len() + 1
@@ -142,7 +425,7 @@ impl Profil {
 
     /// Relit un profil depuis ses clés.
     pub fn de_section(id: &str, s: &Section) -> Result<Profil, String> {
-        let mut p = Profil { id: id.into(), nom: s.get("nom").unwrap_or(id).to_string(), ferme: s.get("ferme") != Some("non"), depart: [0.0; 2], segments: Vec::new(), calque: None };
+        let mut p = Profil { id: id.into(), nom: s.get("nom").unwrap_or(id).to_string(), ferme: s.get("ferme") != Some("non"), depart: [0.0; 2], segments: Vec::new(), calque: None, noeuds: Vec::new() };
         let mut vu_depart = false;
         for (k, v) in &s.cles {
             match k.as_str() {
@@ -463,6 +746,9 @@ pub fn ecrire_fichier(p: &Profil) -> String {
     if let Some(c) = &p.calque {
         d.sections[0].mettre("calque", c.ligne());
     }
+    if !p.noeuds.is_empty() {
+        d.sections[0].mettre("noeuds", p.noeuds.iter().map(|n| n.code()).collect::<Vec<_>>().join(" "));
+    }
     stock::ecrire(&d)
 }
 
@@ -473,6 +759,11 @@ pub fn lire(texte: &str) -> Result<Profil, String> {
     let mut p = Profil::de_section(id, d.tete())?;
     // Un calque illisible est oublié, le profil reste
     p.calque = d.tete().get("calque").and_then(|v| Calque::de_ligne(v).ok());
+    // Des types illisibles sont oubliés : les nœuds restent libres
+    if let Some(v) = d.tete().get("noeuds") {
+        p.noeuds = v.split_whitespace().map(Noeud::de_code).collect::<Option<Vec<_>>>().unwrap_or_default();
+        p.normaliser_noeuds();
+    }
     Ok(p)
 }
 
@@ -488,7 +779,7 @@ pub fn rectangle(id: &str, nom: &str, l: f64, h: f64, r: f64) -> Profil {
         for p in [[x, -y], [x, y], [-x, y], [-x, -y]] {
             s.push(Segment::Ligne(p));
         }
-        return Profil { id: id.into(), nom: nom.into(), ferme: true, depart: [-x, -y], segments: s, calque: None };
+        return Profil { id: id.into(), nom: nom.into(), ferme: true, depart: [-x, -y], segments: s, calque: None, noeuds: Vec::new() };
     }
     let k = r * K;
     // Côté bas, coin bas droit, côté droit, etc., dans le sens direct
@@ -502,7 +793,7 @@ pub fn rectangle(id: &str, nom: &str, l: f64, h: f64, r: f64) -> Profil {
     // Les côtés droits de longueur nulle (oblong, cercle) disparaissent
     let depart = [-x + r, -y];
     s.retain(|g| !matches!(g, Segment::Ligne(p) if *p == depart));
-    let mut p = Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments: Vec::new(), calque: None };
+    let mut p = Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments: Vec::new(), calque: None, noeuds: Vec::new() };
     let mut prec = depart;
     for g in s {
         if matches!(g, Segment::Ligne(q) if q == prec) {
@@ -511,13 +802,14 @@ pub fn rectangle(id: &str, nom: &str, l: f64, h: f64, r: f64) -> Profil {
         prec = g.fin();
         p.segments.push(g);
     }
+    p.deviner_noeuds();
     p
 }
 
 /// Une ellipse centrée de rayons `rx`, `ry`, en quatre quarts.
 pub fn ellipse(id: &str, nom: &str, rx: f64, ry: f64) -> Profil {
     let (kx, ky) = (rx * K, ry * K);
-    Profil {
+    let mut p = Profil {
         id: id.into(),
         nom: nom.into(),
         ferme: true,
@@ -529,7 +821,10 @@ pub fn ellipse(id: &str, nom: &str, rx: f64, ry: f64) -> Profil {
             Segment::Courbe([kx, -ry], [rx, -ky], [rx, 0.0]),
         ],
         calque: None,
-    }
+        noeuds: Vec::new(),
+    };
+    p.deviner_noeuds();
+    p
 }
 
 /// Un polygone régulier centré de `n` côtés inscrit dans le cercle de diamètre
@@ -545,7 +840,7 @@ pub fn polygone(id: &str, nom: &str, n: usize, d: f64) -> Profil {
     let depart = sommet(0);
     let mut segments: Vec<Segment> = (1..n).map(|k| Segment::Ligne(sommet(k))).collect();
     segments.push(Segment::Ligne(depart));
-    Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments, calque: None }
+    Profil { id: id.into(), nom: nom.into(), ferme: true, depart, segments, calque: None, noeuds: Vec::new() }
 }
 
 /// Un nombre sans reste de calcul (au milliardième de mm) ni « -0 ».

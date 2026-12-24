@@ -784,6 +784,29 @@ impl Cx<'_> {
     }
 
     /// Ligne de liste avec, à droite, une indication pâle (un nombre, un état).
+    /// Une ligne de liste à deux étages (2.10) : le nom sur toute la largeur, la
+    /// légende dessous, plus petite et pâle ; aussi haute que les deux, pour un
+    /// toucher aussi large qu'une ligne simple sans son vide. Vrai au toucher.
+    pub fn ligne_double(&mut self, b: &mut Body, id: Id, titre: &str, legende: &str, selected: bool) -> bool {
+        let (dp, c) = (self.dp, self.couleurs());
+        let (t1, t2) = (16.0, 13.5);
+        let (h1, h2) = (self.px(t1) * 1.15, if legende.is_empty() { 0.0 } else { self.px(t2) * 1.15 });
+        let marge = 3.0 * dp;
+        let r = Rect::new(b.rect.x, b.y, b.rect.w, (h1 + h2 + 2.0 * marge).round());
+        let clicked = self.ui.click(id, r, Some(b.id));
+        if self.ui.pressed(id) || selected {
+            self.dl.rrect(r.inset(2.0 * dp), self.theme.rayon(r.h) * 0.45, c.puce);
+        }
+        let titre = self.raccourcir(titre, t1, b.w);
+        self.label(b.x, r.y + marge + h1 / 2.0, &titre, t1, if selected { c.accent } else { c.texte });
+        if !legende.is_empty() {
+            let legende = self.raccourcir(legende, t2, b.w);
+            self.label(b.x, r.y + marge + h1 + h2 / 2.0, &legende, t2, c.pale);
+        }
+        b.y += r.h;
+        clicked
+    }
+
     pub fn row_info(&mut self, b: &mut Body, id: Id, label: &str, swatch: Option<Color>, info: &str, selected: bool) -> bool {
         let (y, c) = (b.y, self.couleurs());
         let droite = if info.is_empty() { 0.0 } else { self.measure(info, 14.0) + 10.0 * self.dp };

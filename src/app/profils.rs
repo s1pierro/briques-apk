@@ -8,7 +8,7 @@
 //! points de distance connue ; son réglage est gardé dans le fichier du profil.
 
 use super::*;
-use crate::profil::{Profil, Segment, P};
+use crate::profil::{Noeud, Profil, Segment, P};
 
 const PANNEAU_PROFILS: Id = id("panneau-profils");
 const CHAMPS_PROFIL: Id = id("champs-profil");
@@ -86,6 +86,8 @@ enum GesteProfil {
     CentreForme(bool),
     /// Remplacer le contour par la forme.
     Remplacer,
+    /// Le type d'un point (2.00).
+    TypeNoeud(usize, Noeud),
 }
 
 /// Les formes cotées qui remplacent le contour d'un profil (1.90).
@@ -271,12 +273,60 @@ fn poser_poignee(p: &mut Profil, i: usize, j: usize, q: P) {
     }
 }
 
+/// Déplace le point `k` : les poignées suivent, puis chaque nœud se rectifie
+/// selon son type (les automatiques d'après leurs voisins).
+fn deplacer_noeud(p: &mut Profil, k: usize, q: P) {
+    deplacer_point(p, k, q);
+    p.ajuster_noeuds();
+}
+
+/// Pose une poignée ; l'autre poignée de son nœud suit le type du nœud. Tirer
+/// la poignée d'un nœud automatique le rend lisse.
+fn tirer_poignee(p: &mut Profil, i: usize, j: usize, q: P) {
+    poser_poignee(p, i, j, q);
+    let k = p.noeud_de_poignee(i, j);
+    if p.noeud(k) == Noeud::Auto {
+        p.poser_noeud(k, Noeud::Lisse);
+    }
+    p.ajuster_noeud(k, Some((i, j)));
+}
+
+/// Donne le type `t` au point `k` et rectifie ses poignées.
+fn typer_noeud(p: &mut Profil, k: usize, t: Noeud) -> Result<(), String> {
+    if !points_pris(p).contains(&k) {
+        return Err(format!("pas de point {k}"));
+    }
+    p.poser_noeud(k, t);
+    p.ajuster_noeud(k, None);
+    Ok(())
+}
+
+/// La lettre d'un type sur la toile (rien pour libre).
+fn lettre(t: Noeud) -> &'static str {
+    match t {
+        Noeud::Libre => "",
+        Noeud::Lisse => "L",
+        Noeud::Symetrique => "S",
+        Noeud::Auto => "A",
+    }
+}
+
 fn supprimer_point(p: &mut Profil, k: usize) -> Result<(), String> {
+    supprimer_point_seul(p, k)?;
+    p.ajuster_noeuds();
+    Ok(())
+}
+
+fn supprimer_point_seul(p: &mut Profil, k: usize) -> Result<(), String> {
     let min = if p.ferme { 3 } else { 2 };
     if points_pris(p).len() <= min {
         return Err(format!("un profil {} garde au moins {min} points", if p.ferme { "fermé" } else { "ouvert" }));
     }
     let n = p.segments.len();
+    if k <= n && !p.noeuds.is_empty() {
+        p.noeuds_pleins();
+        p.noeuds.remove(k);
+    }
     if k == 0 {
         let boucle = p.boucle();
         let s = p.segments.remove(0);
@@ -297,7 +347,27 @@ fn supprimer_point(p: &mut Profil, k: usize) -> Result<(), String> {
 }
 
 /// Coupe le côté `i` en son milieu ; renvoie le rang du point ajouté.
+/// Un point inséré dans une courbe y est symétrique (la courbe coupée en son
+/// milieu y passe sans angle) ; ses voisins symétriques deviennent lisses, leur
+/// poignée de ce côté étant raccourcie.
 fn inserer_point(p: &mut Profil, i: usize) -> Result<usize, String> {
+    let courbe = matches!(cotes(p).get(i).ok_or("segment inconnu")?.1, Segment::Courbe(..));
+    p.noeuds_pleins();
+    let k = inserer_point_seul(p, i)?;
+    p.noeuds.insert(k, if courbe { Noeud::Symetrique } else { Noeud::Libre });
+    p.normaliser_noeuds();
+    if courbe {
+        for v in [k - 1, k + 1] {
+            if p.noeud(v) == Noeud::Symetrique {
+                p.poser_noeud(v, Noeud::Lisse);
+            }
+        }
+    }
+    p.ajuster_noeuds();
+    Ok(k)
+}
+
+fn inserer_point_seul(p: &mut Profil, i: usize) -> Result<usize, String> {
     let (a, g) = cotes(p).get(i).cloned().ok_or("segment inconnu")?;
     if i == p.segments.len() {
         p.segments.push(Segment::Ligne(milieu(a, p.depart)));
@@ -333,6 +403,7 @@ fn basculer(p: &mut Profil, i: usize) -> Result<(), String> {
     } else {
         p.segments[i] = nouveau;
     }
+    p.ajuster_noeuds();
     Ok(())
 }
 
@@ -422,8 +493,8 @@ impl App {
         let c = self.profil_copie.as_mut().ok_or("aucun profil choisi")?;
         let mut p = c.profil.clone();
         f(&mut p)?;
-        // L'égalité des profils ignore le calque : il compte ici
-        if p != c.profil || p.calque != c.profil.calque {
+        // L'égalité des profils ignore le calque et les types : ils comptent ici
+        if p != c.profil || p.calque != c.profil.calque || p.noeuds != c.profil.noeuds {
             c.profil = p;
             c.modifie = true;
         }
@@ -531,7 +602,7 @@ impl App {
                 self.modifier_copie(|p| {
                     let mut q = p.point(k).ok_or("point inconnu")?;
                     q[axe.min(1)] = x;
-                    deplacer_point(p, k, q);
+                    deplacer_noeud(p, k, q);
                     Ok(())
                 })
             }
@@ -539,16 +610,11 @@ impl App {
                 let x = lire_nombre(t)?;
                 let Some(ChoixProfil::Segment(i)) = self.profil_choix else { return Err("aucun segment choisi".into()) };
                 let (j, axe) = (*j, *axe);
-                self.modifier_copie(|p| match p.segments.get_mut(i) {
-                    Some(Segment::Courbe(c1, c2, _)) => {
-                        if j == 0 {
-                            c1[axe.min(1)] = x;
-                        } else {
-                            c2[axe.min(1)] = x;
-                        }
-                        Ok(())
-                    }
-                    _ => Err("ce segment n'est pas une courbe".into()),
+                self.modifier_copie(|p| {
+                    let mut q = p.poignee(i, j).ok_or("ce segment n'est pas une courbe")?;
+                    q[axe.min(1)] = x;
+                    tirer_poignee(p, i, j, q);
+                    Ok(())
                 })
             }
             Champ::Calage => {
@@ -592,6 +658,7 @@ impl App {
             GesteProfil::Fermer(x) => {
                 self.modifier_copie(|p| {
                     p.ferme = x;
+                    p.ajuster_noeuds();
                     Ok(())
                 })?;
                 self.profil_choix = None;
@@ -618,6 +685,7 @@ impl App {
                 }
             }
             GesteProfil::Remplacer => self.remplacer_contour()?,
+            GesteProfil::TypeNoeud(k, t) => self.modifier_copie(|p| typer_noeud(p, k, t))?,
         }
         Ok(None)
     }
@@ -629,6 +697,7 @@ impl App {
         self.modifier_copie(|p| {
             p.depart = n.depart;
             p.segments = n.segments;
+            p.noeuds = n.noeuds;
             p.ferme = true;
             Ok(())
         })?;
@@ -823,7 +892,7 @@ impl App {
             cx.note(&mut b, "Aucun profil choisi : en toucher un ci-dessous ou dans le panneau Profils.");
             let mut choix = None;
             for (i, x) in self.bibliotheque_profils().iter().enumerate() {
-                if cx.row_info(&mut b, sub_id(LIENS_PROFIL, f as usize * 10_000 + 100 + i), &x.nom, None, &resume(x), false) {
+                if cx.ligne_double(&mut b, sub_id(LIENS_PROFIL, f as usize * 10_000 + 100 + i), &x.nom, &resume(x), false) {
                     choix = Some(x.id.clone());
                 }
             }
@@ -890,12 +959,17 @@ impl App {
             }
         }
         // Les poignées des courbes
+        // (creuses quand leur nœud est automatique)
         for (i, (a, g)) in cs.iter().enumerate() {
             if let Segment::Courbe(c1, c2, b) = g {
                 let sel = choix == Some(ChoixProfil::Segment(i));
-                for (bout, q) in [(*a, *c1), (*b, *c2)] {
+                for (j, (bout, q)) in [(*a, *c1), (*b, *c2)].into_iter().enumerate() {
                     cx.dl.line(ecran(bout), ecran(q), 1.0 * dp, if sel { col.accent } else { col.pale });
-                    disque(cx, ecran(q), if sel { 5.0 * dp } else { 4.0 * dp }, POIGNEE);
+                    let r = if sel { 5.0 * dp } else { 4.0 * dp };
+                    disque(cx, ecran(q), r, POIGNEE);
+                    if p.noeud(p.noeud_de_poignee(i, j)) == Noeud::Auto {
+                        disque(cx, ecran(q), r - 1.5 * dp, col.surface);
+                    }
                 }
             }
         }
@@ -910,6 +984,11 @@ impl App {
                 cx.dl.rrect(Rect::new(e[0] - r, e[1] - r, 2.0 * r, 2.0 * r), 1.5 * dp, teinte);
             } else {
                 disque(cx, e, r, teinte);
+            }
+            // L'étiquette du type, quand une courbe le touche
+            let t = lettre(p.noeud(kp));
+            if !t.is_empty() && p.noeud_courbe(kp) {
+                cx.text_at(e[0] + r + 2.0 * dp, e[1] - r - 4.0 * dp, t, 12.0, POIGNEE);
             }
         }
         // Les points A et B du calage
@@ -981,8 +1060,8 @@ impl App {
                 let q = [sur_grille(q[0], pas), sur_grille(q[1], pas)];
                 let _ = self.modifier_copie(|p| {
                     match pr {
-                        Prise::Point(k) => deplacer_point(p, k, q),
-                        Prise::Poignee(i, j) => poser_poignee(p, i, j, q),
+                        Prise::Point(k) => deplacer_noeud(p, k, q),
+                        Prise::Poignee(i, j) => tirer_poignee(p, i, j, q),
                         Prise::Calage(_) => {}
                     }
                     Ok(())
@@ -1010,6 +1089,14 @@ impl App {
                 let q = p.point(kp).unwrap_or_default();
                 let titre = if kp == 0 { "départ".to_string() } else { format!("point {kp}") };
                 rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(0), &titre, vec![(Champ::PointProfil(0), fr(q[0])), (Champ::PointProfil(1), fr(q[1]))], 0, &p.id);
+                if p.noeud_courbe(kp) {
+                    let actuel = p.noeud(kp);
+                    let t: Vec<String> = Noeud::TOUS.iter().map(|x| if *x == actuel { format!("[{}]", x.nom()) } else { x.nom().to_string() }).collect();
+                    cx.note(&mut b, "Nœud :");
+                    if let Some(i) = cx.liens(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                        geste = Some(GesteProfil::TypeNoeud(kp, Noeud::TOUS[i]));
+                    }
+                }
                 if cx.liens(&mut b, lien(1), &["Supprimer le point"]).is_some() {
                     geste = Some(GesteProfil::SupprimerPoint(kp));
                 }
@@ -1131,7 +1218,7 @@ impl App {
             let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
             let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
             let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.row_info(&mut b, sub_id(PANNEAU_PROFILS, 100 + i), &vu.nom, None, &info, est) {
+            if cx.ligne_double(&mut b, sub_id(PANNEAU_PROFILS, 100 + i), &vu.nom, &info, est) {
                 choix = Some(if est { None } else { Some(x.id.clone()) });
             }
             if !est {
@@ -1212,6 +1299,9 @@ impl App {
                             Segment::Courbe(a, b, q) => format!("  {} courbe {} {}  {} {}  {} {}", i + 1, fr(a[0]), fr(a[1]), fr(b[0]), fr(b[1]), fr(q[0]), fr(q[1])),
                         });
                     }
+                    if !p.noeuds.is_empty() {
+                        l.push(format!("  nœuds : {}", points_pris(p).iter().map(|&k| p.noeud(k).code()).collect::<Vec<_>>().join(" ")));
+                    }
                     if let Some(d) = p.defaut() {
                         l.push(format!("  défaut : {d}"));
                     }
@@ -1285,7 +1375,7 @@ impl App {
                 if m.len() >= 4 {
                     let q = [lire_nombre(&m[2])?, lire_nombre(&m[3])?];
                     self.modifier_copie(|p| {
-                        deplacer_point(p, k, q);
+                        deplacer_noeud(p, k, q);
                         Ok(())
                     })?;
                 }
@@ -1318,13 +1408,28 @@ impl App {
                             return Err("ce segment n'est pas une courbe".into());
                         }
                         self.modifier_copie(|p| {
-                            poser_poignee(p, i, j, q);
+                            tirer_poignee(p, i, j, q);
                             Ok(())
                         })?;
                     }
                     Some(x) => return Err(format!("profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], pas {x}")),
                 }
                 Ok(etat(self))
+            }
+            "profil-noeud" => {
+                // profil-noeud <k> [libre|lisse|sym|auto] : choisir le point, et son type
+                let k = num(1)?;
+                let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
+                if !points_pris(&p).contains(&k) {
+                    return Err(format!("pas de point {k}"));
+                }
+                self.profil_choix = Some(ChoixProfil::Point(k));
+                if let Some(x) = m.get(2) {
+                    let t = Noeud::de_code(x).ok_or("profil-noeud <k> [libre|lisse|sym|auto]")?;
+                    self.modifier_copie(|p| typer_noeud(p, k, t))?;
+                }
+                let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
+                Ok(format!("point {k} : {}{}\n{}", p.noeud(k).nom(), if p.noeud_courbe(k) { "" } else { " (aucune courbe ne le touche)" }, etat(self)))
             }
             "profil-supprimer-point" => {
                 let k = num(1)?;

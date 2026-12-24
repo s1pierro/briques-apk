@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-1.90.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v1.90.1/briques-1.90.1.apk)
+**Télécharger :** [briques-2.10.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.10/briques-2.10.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -226,6 +226,13 @@ touchant deux points dont on donne la distance réelle (avec, au choix, ces deux
 points remis à l'horizontale et le premier sur l'origine), puis on règle son
 opacité, on la déplace, on la tourne, on la retourne (Miroir) ; son réglage
 reste dans le fichier du profil.
+Chaque point qu'une courbe touche a un type (2.00), choisi dans sa rubrique :
+Libre (poignées indépendantes, pour les angles), Lisse (poignées alignées ;
+tirer l'une fait tourner l'autre, et contre un segment droit la poignée le
+prolonge), Symétrique (alignées et de même longueur) ou Auto (poignées
+calculées d'après les points voisins ; en tirer une rend le point lisse). Les
+formes posent elles-mêmes les types qui leur vont, un point inséré dans une
+courbe est symétrique, et la toile marque les types d'une lettre (L, S, A).
 
 **Réseaux.** Un réseau est un ensemble de sommets 3D reliés par des arêtes, en
 millimètres, chaque sommet avec un rayon de cintrage ; il servira de chemin aux
