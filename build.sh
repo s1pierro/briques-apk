@@ -79,6 +79,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/rust-apk/$APP}"
 cargo build --release
 SO="$CARGO_TARGET_DIR/release/lib$APP.so"
 [ -f "$SO" ] || fail "$SO n'a pas été produit."
+# Chaque compilation laisse une copie de la bibliothèque (32 Mo) dans
+# release/build/$APP ; seule la plus récente sert : on efface les autres.
+( cd "$CARGO_TARGET_DIR/release/build/$APP" 2>/dev/null && ls -t | tail -n +2 | xargs -r rm -rf )
 
 # --- 2. APK de base (manifeste) ---------------------------------------------
 say "Empaquetage ($PACKER, $ANDROID_JAR)…"
