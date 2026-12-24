@@ -486,6 +486,7 @@ impl App {
         self.profil_choix = None;
         self.profil_forme = None;
         self.jeter_profil = false;
+        self.avis_profils = None;
         Ok(())
     }
 
@@ -668,7 +669,15 @@ impl App {
             GesteProfil::Recadrer => {
                 self.profil_vues.remove(&f);
             }
-            GesteProfil::Enregistrer => return self.enregistrer_profil().map(Some),
+            // La disquette qui s'efface dit assez que c'est enregistré ; reste
+            // l'avis des briques qui gardent l'ancienne copie (2.40)
+            GesteProfil::Enregistrer => {
+                let m = self.enregistrer_profil()?;
+                let id = self.profil_copie.as_ref().map(|c| c.profil.id.clone()).unwrap_or_default();
+                if !self.usages_profil(&id).is_empty() {
+                    return Ok(Some(m));
+                }
+            }
             GesteProfil::Abandonner => self.abandonner_profil()?,
             GesteProfil::Calque(c) => self.geste_calque_profil(f, c)?,
             GesteProfil::Forme(x) => {
@@ -1085,15 +1094,21 @@ impl App {
         let mut b = cx.body(sub_id(CORPS_PROFIL, f as usize), corps, &self.scrolls);
         let modifie = self.profil_copie.as_ref().is_some_and(|c| c.modifie);
         let lien = |k: usize| sub_id(LIENS_PROFIL, f as usize * 10_000 + k);
-        cx.section(&mut b, if modifie { "PROFIL (MODIFIÉ)" } else { "PROFIL" });
-        cx.note(&mut b, &format!("{} : {}", p.nom, resume(&p)));
+        let mut geste: Option<GesteProfil> = None;
+        // L'en-tête : le nom ; modifié, la disquette et l'abandon (2.40)
+        match cx.entete_copie(&mut b, lien(6), &p.nom, modifie) {
+            Some(true) => geste = Some(GesteProfil::Enregistrer),
+            Some(false) => geste = Some(GesteProfil::Abandonner),
+            None => {}
+        }
         if let Some(x) = &self.avis_profils {
             cx.note(&mut b, x);
         }
         if let Some(d) = p.defaut() {
             cx.note(&mut b, &format!("Inutilisable comme section : {d}."));
         }
-        let mut geste: Option<GesteProfil> = None;
+        // Les notes d'aide, à la fin de l'atelier (2.40)
+        let mut aide: Vec<&str> = Vec::new();
         let mut nouvelle: Option<Saisie> = None;
         let champs = |r: usize| move |j: usize| sub_id(CHAMPS_PROFIL, (f as usize * 8 + r) * 4 + j);
         match self.profil_choix {
@@ -1127,7 +1142,7 @@ impl App {
                     None => {}
                 }
             }
-            _ => cx.note(&mut b, "Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
+            _ => aide.push("Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
         }
         let t = if p.ferme { ["[fermé]", "ouvert"] } else { ["fermé", "[ouvert]"] };
         match cx.choix(&mut b, lien(3), &t) {
@@ -1180,12 +1195,8 @@ impl App {
         if let Some(g) = calques::corps_calque(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| lien(10 + k), champs(3), Champ::Calage, &p.id, etat) {
             geste = Some(GesteProfil::Calque(g));
         }
-        if modifie {
-            match cx.liens(&mut b, lien(6), &["Enregistrer", "Abandonner"]) {
-                Some(0) => geste = Some(GesteProfil::Enregistrer),
-                Some(_) => geste = Some(GesteProfil::Abandonner),
-                None => {}
-            }
+        for x in &aide {
+            cx.note(&mut b, x);
         }
         cx.body_end(b, &mut self.scrolls);
         if let Some(n) = nouvelle {

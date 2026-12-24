@@ -244,7 +244,8 @@ Prolonger ajoute un sommet un pas plus loin dans le prolongement, Relier à…,
 Couper l'arête, Supprimer ; champs pour le nom, la place et le cintrage.
 L'atelier s'ouvre sur le nom du réseau ; modifié, il passe en accent, entre une
 disquette qui l'enregistre et une flèche de retour qui abandonne les
-modifications ; les notes d'aide sont à la fin de l'atelier.
+modifications ; les notes d'aide sont à la fin de l'atelier. L'atelier du
+mode Profil a le même en-tête.
 Chaque cellule Réseau choisit sa vue : 3D, Iso (la caméra en isométrie), ou
 une vue d'axe orthogonale, Côté (XY), Dessus (XZ) ou Face (ZY), où un doigt
 déplace la vue, deux la zooment, et où un sommet glisse dans le plan ; en
