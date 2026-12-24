@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::profil::{Noeud, Profil, Segment, P};
+use crate::reseau::net;
 
 const PANNEAU_PROFILS: Id = id("panneau-profils");
 const CHAMPS_PROFIL: Id = id("champs-profil");
@@ -42,6 +43,8 @@ enum Prise {
     Point(usize),
     Poignee(usize, usize),
     Calage(usize),
+    /// Le point en attente d'insertion (2.50).
+    Insertion,
 }
 
 /// Le cadrage d'une cellule Profil : le profil cadré, le centre (mm),
@@ -74,7 +77,13 @@ const PAS: [f64; 6] = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
 enum GesteProfil {
     SupprimerPoint(usize),
     Basculer(usize),
+    /// Ouvrir l'insertion d'un point sur le segment (2.50).
+    OuvrirInsertion(usize),
+    /// La distance du point à insérer (mm).
+    DistanceInsertion(f64),
+    /// Valider l'insertion.
     Inserer(usize),
+    RenoncerInsertion,
     Fermer(bool),
     Pas(f64),
     Recadrer,
@@ -214,6 +223,56 @@ fn trace(a: P, g: &Segment) -> Vec<P> {
     }
 }
 
+/// Le point du côté (a, g) au paramètre t.
+fn point_cote(a: P, g: &Segment, t: f64) -> P {
+    match g {
+        Segment::Ligne(b) => entre(a, *b, t),
+        Segment::Courbe(c1, c2, b) => {
+            let u = 1.0 - t;
+            let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            [w0 * a[0] + w1 * c1[0] + w2 * c2[0] + w3 * b[0], w0 * a[1] + w1 * c1[1] + w2 * c2[1] + w3 * b[1]]
+        }
+    }
+}
+
+/// Les longueurs cumulées du côté (a, g), en mm, pour t = k / N (2.50).
+fn longueurs_cote(a: P, g: &Segment) -> Vec<f64> {
+    const N: usize = 256;
+    let mut l = vec![0.0];
+    let mut q0 = a;
+    for k in 1..=N {
+        let q = point_cote(a, g, k as f64 / N as f64);
+        l.push(l[k - 1] + ((q[0] - q0[0]).powi(2) + (q[1] - q0[1]).powi(2)).sqrt());
+        q0 = q;
+    }
+    l
+}
+
+/// Le paramètre t du côté qui se trouve à la distance `d` (mm) de son début,
+/// mesurée le long du côté.
+fn t_de_distance(l: &[f64], d: f64) -> f64 {
+    let n = l.len() - 1;
+    let d = d.clamp(0.0, l[n]);
+    let k = l.partition_point(|x| *x < d).clamp(1, n);
+    let (l0, l1) = (l[k - 1], l[k]);
+    let f = if l1 > l0 { (d - l0) / (l1 - l0) } else { 0.0 };
+    ((k - 1) as f64 + f) / n as f64
+}
+
+/// La distance, le long du côté, de son point le plus proche de `q`.
+fn distance_proche(a: P, g: &Segment, l: &[f64], q: P) -> f64 {
+    let n = l.len() - 1;
+    let mut best = (f64::MAX, 0.0);
+    for k in 0..=n {
+        let c = point_cote(a, g, k as f64 / n as f64);
+        let e = (c[0] - q[0]).powi(2) + (c[1] - q[1]).powi(2);
+        if e < best.0 {
+            best = (e, l[k]);
+        }
+    }
+    best.1
+}
+
 /// Les côtés du profil : (point de départ, segment) ; un profil fermé qui ne
 /// revient pas à son départ y gagne le côté droit qui le referme.
 fn cotes(p: &Profil) -> Vec<(P, Segment)> {
@@ -351,11 +410,31 @@ fn supprimer_point_seul(p: &mut Profil, k: usize) -> Result<(), String> {
 /// Un point inséré dans une courbe y est symétrique (la courbe coupée en son
 /// milieu y passe sans angle) ; ses voisins symétriques deviennent lisses, leur
 /// poignée de ce côté étant raccourcie.
-fn inserer_point(p: &mut Profil, i: usize) -> Result<usize, String> {
-    let courbe = matches!(cotes(p).get(i).ok_or("segment inconnu")?.1, Segment::Courbe(..));
+/// Insère un point sur le côté `i`, à la distance `d` (mm) de son début ; au
+/// milieu de sa longueur sans `d` (2.50).
+fn inserer_point(p: &mut Profil, i: usize, d: Option<f64>) -> Result<usize, String> {
+    let (a, g) = cotes(p).get(i).cloned().ok_or("segment inconnu")?;
+    let courbe = matches!(g, Segment::Courbe(..));
+    let l = longueurs_cote(a, &g);
+    let total = l[l.len() - 1];
+    let d = d.unwrap_or(total / 2.0);
+    if d <= 1e-6 || d >= total - 1e-6 {
+        return Err(format!("le point doit tomber entre les deux bouts du segment (0 à {} mm)", fr(net((total * 100.0).round() / 100.0))));
+    }
+    let t = t_de_distance(&l, d);
     p.noeuds_pleins();
-    let k = inserer_point_seul(p, i)?;
-    p.noeuds.insert(k, if courbe { Noeud::Symetrique } else { Noeud::Libre });
+    let k = inserer_point_seul(p, i, t)?;
+    // Dans une courbe, la coupe exacte donne deux poignées alignées : lisse les
+    // garde telles quelles ; symétrique seulement si elles sont égales (2.50.1)
+    let noeud = match (p.segments.get(k - 1), p.segments.get(k)) {
+        (Some(Segment::Courbe(_, c2, m)), Some(Segment::Courbe(c1, _, _))) if courbe => {
+            let (l0, l1) = (((m[0] - c2[0]).powi(2) + (m[1] - c2[1]).powi(2)).sqrt(), ((c1[0] - m[0]).powi(2) + (c1[1] - m[1]).powi(2)).sqrt());
+            if (l0 - l1).abs() <= 1e-6 * l0.max(l1).max(1.0) { Noeud::Symetrique } else { Noeud::Lisse }
+        }
+        _ if courbe => Noeud::Lisse,
+        _ => Noeud::Libre,
+    };
+    p.noeuds.insert(k, noeud);
     p.normaliser_noeuds();
     if courbe {
         for v in [k - 1, k + 1] {
@@ -368,22 +447,22 @@ fn inserer_point(p: &mut Profil, i: usize) -> Result<usize, String> {
     Ok(k)
 }
 
-fn inserer_point_seul(p: &mut Profil, i: usize) -> Result<usize, String> {
+fn inserer_point_seul(p: &mut Profil, i: usize, t: f64) -> Result<usize, String> {
     let (a, g) = cotes(p).get(i).cloned().ok_or("segment inconnu")?;
     if i == p.segments.len() {
-        p.segments.push(Segment::Ligne(milieu(a, p.depart)));
+        p.segments.push(Segment::Ligne(entre(a, p.depart, t)));
         return Ok(i + 1);
     }
     match g {
         Segment::Ligne(b) => {
-            p.segments[i] = Segment::Ligne(milieu(a, b));
+            p.segments[i] = Segment::Ligne(entre(a, b, t));
             p.segments.insert(i + 1, Segment::Ligne(b));
         }
         Segment::Courbe(c1, c2, b) => {
-            // de Casteljau à mi-course
-            let (p01, p12, p23) = (milieu(a, c1), milieu(c1, c2), milieu(c2, b));
-            let (p012, p123) = (milieu(p01, p12), milieu(p12, p23));
-            let m = milieu(p012, p123);
+            // de Casteljau au paramètre t
+            let (p01, p12, p23) = (entre(a, c1, t), entre(c1, c2, t), entre(c2, b, t));
+            let (p012, p123) = (entre(p01, p12, t), entre(p12, p23, t));
+            let m = entre(p012, p123, t);
             p.segments[i] = Segment::Courbe(p01, p012, m);
             p.segments.insert(i + 1, Segment::Courbe(p123, p23, b));
         }
@@ -485,6 +564,7 @@ impl App {
         };
         self.profil_choix = None;
         self.profil_forme = None;
+        self.profil_insertion = None;
         self.jeter_profil = false;
         self.avis_profils = None;
         Ok(())
@@ -535,6 +615,7 @@ impl App {
         }
         self.profil_copie = Some(CopieProfil { profil: p, modifie: false });
         self.profil_choix = None;
+        self.profil_insertion = None;
         Ok(())
     }
 
@@ -623,6 +704,12 @@ impl App {
                 let d = lire_nombre(t)?;
                 self.appliquer_calage(d)
             }
+            Champ::InsertionProfil => {
+                let x = lire_nombre(t)?;
+                let ins = self.profil_insertion.as_mut().ok_or("aucune insertion en cours")?;
+                ins.1 = x.max(0.0);
+                Ok(())
+            }
             Champ::FormeProfil(k) => {
                 let x = lire_nombre(t)?;
                 let mut fp = self.profil_forme.ok_or("aucune forme")?;
@@ -649,14 +736,28 @@ impl App {
                 self.profil_choix = None;
             }
             GesteProfil::Basculer(i) => self.modifier_copie(|p| basculer(p, i))?,
+            GesteProfil::OuvrirInsertion(i) => {
+                let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
+                let (a, g) = cotes(&p).get(i).cloned().ok_or("segment inconnu")?;
+                let l = longueurs_cote(a, &g);
+                self.profil_insertion = Some((i, l[l.len() - 1] / 2.0));
+            }
+            GesteProfil::DistanceInsertion(d) => {
+                if let Some(x) = self.profil_insertion.as_mut() {
+                    x.1 = d;
+                }
+            }
             GesteProfil::Inserer(i) => {
+                let d = self.profil_insertion.filter(|x| x.0 == i).map(|x| x.1);
                 let mut k = 0;
                 self.modifier_copie(|p| {
-                    k = inserer_point(p, i)?;
+                    k = inserer_point(p, i, d)?;
                     Ok(())
                 })?;
+                self.profil_insertion = None;
                 self.profil_choix = Some(ChoixProfil::Point(k));
             }
+            GesteProfil::RenoncerInsertion => self.profil_insertion = None,
             GesteProfil::Fermer(x) => {
                 self.modifier_copie(|p| {
                     p.ferme = x;
@@ -1001,6 +1102,22 @@ impl App {
                 cx.text_at(e[0] + r + 2.0 * dp, e[1] - r - 4.0 * dp, t, 12.0, POIGNEE);
             }
         }
+        // Le point en attente d'insertion, creux, sur son segment (2.50) ;
+        // l'insertion se ferme quand ce segment n'est plus le choisi
+        if self.profil_insertion.is_some_and(|x| choix != Some(ChoixProfil::Segment(x.0)) || x.0 >= cs.len()) {
+            self.profil_insertion = None;
+        }
+        let insertion = self.profil_insertion.map(|(i, d)| {
+            let (a, g) = &cs[i];
+            let l = longueurs_cote(*a, g);
+            let total = l[l.len() - 1];
+            (i, d.min(total), total, point_cote(*a, g, t_de_distance(&l, d)), l)
+        });
+        if let Some((_, _, _, q, _)) = &insertion {
+            let e = ecran(*q);
+            disque(cx, e, 7.5 * dp, col.accent);
+            disque(cx, e, 4.5 * dp, col.surface);
+        }
         // Les points A et B du calage
         let calage = self.profil_calage.clone().unwrap_or_default();
         if calage.len() == 2 {
@@ -1027,6 +1144,10 @@ impl App {
                 prises.push((Prise::Point(kp), q));
             }
         }
+        // Le point à insérer passe devant les autres
+        if let Some((_, _, _, q, _)) = &insertion {
+            prises.push((Prise::Insertion, *q));
+        }
         // Pendant le calage, seuls A et B se prennent
         if self.profil_calage.is_some() {
             prises = calage.iter().enumerate().map(|(i, q)| (Prise::Calage(i), *q)).collect();
@@ -1039,6 +1160,7 @@ impl App {
                 Prise::Point(k) => k * 4,
                 Prise::Poignee(i, j) => i * 4 + 1 + j,
                 Prise::Calage(i) => 99_990 + i,
+                Prise::Insertion => 99_980,
             };
             if let Some(d) = cx.ui.drag(sub_id(PRISES, f as usize * 100_000 + cle), Rect::new(e[0] - rayon, e[1] - rayon, 2.0 * rayon, 2.0 * rayon)) {
                 tenue = Some((*pr, [d.x, d.y], d.moved));
@@ -1053,11 +1175,23 @@ impl App {
             }
         } else if let Some((Prise::Calage(_), _, false)) = tenue {
             self.active = f;
+        } else if let Some((Prise::Insertion, pos, bouge)) = tenue {
+            // Il glisse le long de son segment, au dixième de mm
+            self.active = f;
+            if let (true, Some((i, _, _, _, l))) = (bouge, &insertion) {
+                let (a, g) = &cs[*i];
+                let d = (distance_proche(*a, g, l, plan(pos[0], pos[1])) * 10.0).round() / 10.0;
+                if !self.valider_saisie() {
+                    self.saisie = None;
+                }
+                self.profil_insertion = Some((*i, d));
+            }
         } else if let Some((pr, pos, bouge)) = tenue {
             self.active = f;
             let nouveau = Some(match pr {
                 Prise::Point(k) | Prise::Calage(k) => ChoixProfil::Point(k),
                 Prise::Poignee(i, _) => ChoixProfil::Segment(i),
+                Prise::Insertion => ChoixProfil::Segment(0),
             });
             // Le champ en cours vise ce qui était choisi : validé avant le changement
             if (nouveau != self.profil_choix || bouge) && !self.valider_saisie() {
@@ -1072,7 +1206,7 @@ impl App {
                     match pr {
                         Prise::Point(k) => deplacer_noeud(p, k, q),
                         Prise::Poignee(i, j) => tirer_poignee(p, i, j, q),
-                        Prise::Calage(_) => {}
+                        Prise::Calage(_) | Prise::Insertion => {}
                     }
                     Ok(())
                 });
@@ -1136,10 +1270,31 @@ impl App {
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(1), "contrôle 1", vec![(Champ::ControleProfil(0, 0), fr(c1[0])), (Champ::ControleProfil(0, 1), fr(c1[1]))], 0, &p.id);
                     rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(2), "contrôle 2", vec![(Champ::ControleProfil(1, 0), fr(c2[0])), (Champ::ControleProfil(1, 1), fr(c2[1]))], 0, &p.id);
                 }
-                match cx.liens(&mut b, lien(2), &[if courbe { "En segment droit" } else { "En courbe" }, "Insérer un point"]) {
-                    Some(0) => geste = Some(GesteProfil::Basculer(i)),
-                    Some(_) => geste = Some(GesteProfil::Inserer(i)),
-                    None => {}
+                match insertion.as_ref().filter(|x| x.0 == i) {
+                    // L'insertion en deux temps : le curseur, la distance, puis
+                    // Insérer (2.50)
+                    Some((_, d, total, _, _)) => {
+                        let (d, total) = (*d, *total);
+                        cx.note(&mut b, &format!("Point à insérer, sur {} mm :", fr(net((total * 100.0).round() / 100.0))));
+                        let mut v = if total > 0.0 { (d / total * 100.0) as f32 } else { 0.0 };
+                        let avant = v;
+                        cx.slider(&mut b, lien(8), "position", &format!("{} %", fr(net((v as f64).round()))), &mut v, 0.0, 100.0);
+                        if v != avant {
+                            geste = Some(GesteProfil::DistanceInsertion((v as f64).round() / 100.0 * total));
+                        }
+                        rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(6), "distance", vec![(Champ::InsertionProfil, fr(net((d * 100.0).round() / 100.0)))], 0, &p.id);
+                        match cx.liens(&mut b, lien(9), &["Insérer", "Renoncer"]) {
+                            Some(0) => geste = Some(GesteProfil::Inserer(i)),
+                            Some(_) => geste = Some(GesteProfil::RenoncerInsertion),
+                            None => {}
+                        }
+                        aide.push("Glisser le point creux le long du segment, ou régler sa distance depuis le début du segment.");
+                    }
+                    None => match cx.liens(&mut b, lien(2), &[if courbe { "En segment droit" } else { "En courbe" }, "Insérer un point"]) {
+                        Some(0) => geste = Some(GesteProfil::Basculer(i)),
+                        Some(_) => geste = Some(GesteProfil::OuvrirInsertion(i)),
+                        None => {}
+                    },
                 }
             }
             _ => aide.push("Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
@@ -1327,6 +1482,14 @@ impl App {
                         l.push(format!("  défaut : {d}"));
                     }
                     l.push(format!("  choisi : {:?}", s.profil_choix));
+                    if let Some((i, d)) = s.profil_insertion {
+                        if let Some((a, g)) = cotes(p).get(i) {
+                            let lg = longueurs_cote(*a, g);
+                            let total = lg[lg.len() - 1];
+                            let q = point_cote(*a, g, t_de_distance(&lg, d));
+                            l.push(format!("  insertion : segment {} à {} mm sur {} mm, en {} {}", i + 1, fr(net((d * 100.0).round() / 100.0)), fr(net((total * 100.0).round() / 100.0)), fr(net((q[0] * 1000.0).round() / 1000.0)), fr(net((q[1] * 1000.0).round() / 1000.0))));
+                        }
+                    }
                     if let Some(c) = &p.calque {
                         let lu = match s.photo_de(&c.fichier) {
                             Some(ph) => format!("lu {} × {} px", ph.w, ph.h),
@@ -1415,11 +1578,13 @@ impl App {
                     Some("droit") if courbe => self.modifier_copie(|p| basculer(p, i))?,
                     Some("courbe") | Some("droit") => {}
                     Some("inserer") => {
+                        let d = m.get(3).map(|x| lire_nombre(x)).transpose()?;
                         let mut k = 0;
                         self.modifier_copie(|p| {
-                            k = inserer_point(p, i)?;
+                            k = inserer_point(p, i, d)?;
                             Ok(())
                         })?;
+                        self.profil_insertion = None;
                         self.profil_choix = Some(ChoixProfil::Point(k));
                     }
                     Some(c @ ("c1" | "c2")) => {
@@ -1536,6 +1701,29 @@ impl App {
                 }
                 let v = self.profil_vues.get(&f).ok_or("pas de vue Profil dans la cellule active")?;
                 Ok(format!("vue de la cellule {f} : centre {} {}, {} px/mm, toile {} × {} px", fr(v.centre[0]), fr(v.centre[1]), fr(v.k), v.toile.w, v.toile.h))
+            }
+            "profil-insertion" => {
+                // profil-insertion [<i> [mm] | valider | renoncer] : l'insertion en
+                // deux temps de l'atelier (2.50)
+                match m.get(1).map(|x| x.as_str()) {
+                    None => {}
+                    Some("valider") => {
+                        let (i, _) = self.profil_insertion.ok_or("aucune insertion en cours")?;
+                        self.geste_profil(self.active, GesteProfil::Inserer(i))?;
+                    }
+                    Some("renoncer") => self.profil_insertion = None,
+                    Some(_) => {
+                        let i = num(1)?.checked_sub(1).ok_or("les segments se comptent depuis 1")?;
+                        let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
+                        cotes(&p).get(i).ok_or(format!("pas de segment {}", i + 1))?;
+                        self.profil_choix = Some(ChoixProfil::Segment(i));
+                        self.geste_profil(self.active, GesteProfil::OuvrirInsertion(i))?;
+                        if let Some(x) = m.get(2) {
+                            self.profil_insertion = Some((i, lire_nombre(x)?.max(0.0)));
+                        }
+                    }
+                }
+                Ok(etat(self))
             }
             "profil-pas" => {
                 let x = lire_nombre(&reste)?;

@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-2.30.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.30.1/briques-2.30.1.apk)
+**Télécharger :** [briques-2.50.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.50.1/briques-2.50.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -208,8 +208,10 @@ droits et de courbes de Bézier, ouvert ou fermé. Le panneau **Profils** tient
 la bibliothèque (cercle, ellipse, rectangle, rectangle arrondi et oblong au
 départ ; Nouveau, Copier, Supprimer) ; le mode **Profil** l'édite sur une
 grille aimantée : glisser les points et les poignées, toucher un segment pour
-le courber, le redresser ou y insérer un point, champs pour les cotes exactes,
-Enregistrer ou Abandonner. Une procédure reçoit un profil par un paramètre
+le courber, le redresser ou y insérer un point (en deux temps : un point creux
+qu'on glisse le long du segment, ou qu'on place par un curseur et sa distance
+en mm depuis le début du segment, puis *Insérer*), champs pour les cotes
+exactes, Enregistrer ou Abandonner. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
@@ -232,7 +234,8 @@ tirer l'une fait tourner l'autre, et contre un segment droit la poignée le
 prolonge), Symétrique (alignées et de même longueur) ou Auto (poignées
 calculées d'après les points voisins ; en tirer une rend le point lisse). Les
 formes posent elles-mêmes les types qui leur vont, un point inséré dans une
-courbe est symétrique, et la toile marque les types d'une lettre (L, S, A).
+courbe est lisse (symétrique si ses poignées sont égales) et la courbe garde sa
+forme, et la toile marque les types d'une lettre (L, S, A).
 
 **Réseaux.** Un réseau est un ensemble de sommets 3D reliés par des arêtes, en
 millimètres, chaque sommet avec un rayon de cintrage ; il servira de chemin aux
