@@ -33,6 +33,8 @@ pub(super) struct Repere {
     pub point: V,
     pub axe: V,
     pub source: String,
+    /// Le nom de la brique mesurée (le repère est dans son repère CSG).
+    pub brique: String,
 }
 
 #[derive(Default)]
@@ -232,6 +234,11 @@ impl App {
     /// Le repère de la mesure A, B, ou du milieu des deux (son axe va de A à B).
     fn garder_repere(&mut self, quoi: usize) -> Result<String, String> {
         let m = &self.metro.mesures;
+        let brique = match (quoi, m.as_slice()) {
+            (1, [_, b]) => b.brique.clone(),
+            (_, [a, ..]) => a.brique.clone(),
+            _ => String::new(),
+        };
         let (point, axe, source) = match (quoi, m.as_slice()) {
             (0, [a, ..]) => (a.face.centre, a.face.normale, format!("A, {}", decrire(&a.face))),
             (1, [_, b]) => (b.face.centre, b.face.normale, format!("B, {}", decrire(&b.face))),
@@ -248,7 +255,7 @@ impl App {
         };
         self.metro.numero += 1;
         let nom = format!("r{}", self.metro.numero);
-        self.metro.reperes.push(Repere { nom: nom.clone(), point, axe, source });
+        self.metro.reperes.push(Repere { nom: nom.clone(), point, axe, source, brique });
         Ok(format!("repère {nom} : point {} · axe {}", v4(point), v4(axe)))
     }
 
@@ -281,6 +288,18 @@ impl App {
             e.rotation = rot;
             Ok(Some(id.clone()))
         })
+    }
+
+    /// La position et l'orientation d'un slot posé sur le repère de rang `k` :
+    /// son origine sur le point, son axe Z selon l'axe du repère (à l'opposé si
+    /// `inverse`). Le repère doit venir de la brique `brique`.
+    pub(super) fn slot_sur_repere(&self, k: usize, inverse: bool, brique: &str) -> Result<([f64; 3], [f64; 4]), String> {
+        let r = self.metro.reperes.get(k).ok_or("repère inconnu")?;
+        if r.brique != brique {
+            return Err(format!("{} a été pris sur « {} », pas sur « {brique} »", r.nom, r.brique));
+        }
+        let axe = if inverse { metro::fois(r.axe, -1.0) } else { r.axe };
+        Ok((r.point, crate::slots::depuis_z(axe)))
     }
 
     /// L'icône de l'outil, dans le coin de la cellule (à l'accent s'il est armé).
@@ -496,7 +515,7 @@ impl App {
                 l.push(format!("A–B : {}", n4(metro::norme(metro::moins(pb, pa)))));
             }
             for r in &s.metro.reperes {
-                l.push(format!("{} : point {} · axe {} ({})", r.nom, v4(r.point), v4(r.axe), r.source));
+                l.push(format!("{} : point {} · axe {} ({} ; sur « {} »)", r.nom, v4(r.point), v4(r.axe), r.source, r.brique));
             }
             if let Some(a) = &s.metro.avis {
                 l.push(format!("avis : {a}"));

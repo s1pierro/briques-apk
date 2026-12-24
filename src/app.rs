@@ -65,7 +65,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau <id>] (copies de la brique : état, ou reprise de la bibliothèque), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau <id>] (copies de la brique : état, ou reprise de la bibliothèque), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur), slot-poser <rN> [inverse] (le slot choisi sur le repère, Z selon son axe ou à l'opposé)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 13] = [
@@ -501,6 +501,9 @@ enum GesteSlot {
     Droit,
     AjouterRepetition,
     RetirerRepetition(usize),
+    /// Poser le slot sur le repère de rang k de la métrologie (3.10), son axe Z
+    /// selon celui du repère, ou à l'opposé.
+    PoserRepere(usize, bool),
 }
 
 /// Le menu ouvert de la rubrique Structure de l'étape choisie.
@@ -1822,6 +1825,16 @@ impl App {
         if let Champ::Position(_) | Champ::Repetition(..) = champ {
             let s = e.brique.slots.iter_mut().find(|x| x.id == etape).ok_or("slot introuvable")?;
             let avant = s.clone();
+            // Un champ touché sans être changé : rien à appliquer (son texte peut
+            // arrondir la valeur)
+            let actuelle = match *champ {
+                Champ::Position(k) => Some(s.position[k]),
+                Champ::Repetition(r, j) if j > 0 => s.repetitions.get(r).map(|x| x.pas[j - 1]),
+                _ => None,
+            };
+            if actuelle.is_some_and(|v| fin(v) == texte.trim()) {
+                return Ok(());
+            }
             let x = lire_nombre(texte)?;
             match *champ {
                 Champ::Position(k) => s.position[k] = x,
@@ -2900,6 +2913,14 @@ impl App {
     fn geste_slot(&mut self, vi: usize, g: GesteSlot) -> Result<(), String> {
         let defaut = self.catalogue.as_ref().and_then(|c| c.meca()).and_then(|m| m.types.first()).map(|t| t.id.clone());
         let angle = self.angle_slot;
+        // Un repère se résout avant de prendre la copie de travail
+        let sur_repere = match g {
+            GesteSlot::PoserRepere(k, inverse) => {
+                let nom = self.verses.get(vi).and_then(|v| v.edition.as_ref()).map(|e| e.brique.nom.clone()).unwrap_or_default();
+                Some(self.slot_sur_repere(k, inverse, &nom)?)
+            }
+            _ => None,
+        };
         let graine = &mut self.graine;
         let e = self.verses.get_mut(vi).and_then(|v| v.edition.as_mut()).ok_or("pas de copie de travail")?;
         let i = e.slot.as_ref().and_then(|id| e.brique.slots.iter().position(|s| &s.id == id));
@@ -2952,6 +2973,13 @@ impl App {
                 let s = &mut sl[i.ok_or("aucun slot choisi")?];
                 if k < s.repetitions.len() {
                     s.repetitions.remove(k);
+                }
+            }
+            GesteSlot::PoserRepere(..) => {
+                let s = &mut sl[i.ok_or("aucun slot choisi")?];
+                if let Some((p, q)) = sur_repere {
+                    s.position = p;
+                    s.quaternion = q;
                 }
             }
         }
@@ -3092,7 +3120,7 @@ impl App {
                     }
                 }
             }
-            let pos: Vec<(Champ, String)> = (0..3).map(|k| (Champ::Position(k), fr(s.position[k]))).collect();
+            let pos: Vec<(Champ, String)> = (0..3).map(|k| (Champ::Position(k), fin(s.position[k]))).collect();
             rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(0), "position", pos, vi, &s.id);
             rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(1), "tourner de", vec![(Champ::Angle, fr(self.angle_slot))], vi, &s.id);
             let a = fr(self.angle_slot.abs());
@@ -3104,9 +3132,23 @@ impl App {
                 Some(k) => geste = Some(GesteSlot::Tourner(k / 2, if k % 2 == 0 { 90.0 } else { -90.0 })),
                 None => {}
             }
+            // Les repères de la métrologie (3.10) : le slot sur le point, son Z selon
+            // l'axe du repère, ou à l'opposé
+            if !self.metro.reperes.is_empty() {
+                let noms: Vec<String> = self.metro.reperes.iter().map(|x| x.nom.clone()).collect();
+                let r: Vec<&str> = noms.iter().map(|x| x.as_str()).collect();
+                cx.note(&mut b, "Poser sur (Z selon l'axe du repère) :");
+                if let Some(k) = cx.liens(&mut b, gid(6), &r) {
+                    geste = Some(GesteSlot::PoserRepere(k, false));
+                }
+                cx.note(&mut b, "Poser sur, Z inversé :");
+                if let Some(k) = cx.liens(&mut b, gid(7), &r) {
+                    geste = Some(GesteSlot::PoserRepere(k, true));
+                }
+            }
             for (k, rep) in s.repetitions.iter().enumerate() {
                 let mut ch = vec![(Champ::Repetition(k, 0), rep.nombre.to_string())];
-                ch.extend((0..3).map(|j| (Champ::Repetition(k, j + 1), fr(rep.pas[j]))));
+                ch.extend((0..3).map(|j| (Champ::Repetition(k, j + 1), fin(rep.pas[j]))));
                 rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, cle(2 + k), &format!("répét. {}", k + 1), ch, vi, &s.id);
             }
             let mut l = vec!["Ajouter une répétition".to_string()];
@@ -5530,7 +5572,7 @@ impl App {
                 }
                 Ok(r.trim_end().to_string())
             })(),
-            "slot" | "slot-type" | "slot-position" | "slot-tourner" | "slot-droit" | "slot-repetition" => (|| {
+            "slot" | "slot-type" | "slot-position" | "slot-tourner" | "slot-droit" | "slot-repetition" | "slot-poser" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
                 let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
                 let id = e.slot.clone();
@@ -5574,6 +5616,20 @@ impl App {
                         return Ok(format!("{} : orientation {}", s.id, slots::orientation(s.quaternion)));
                     }
                     "slot-droit" => GesteSlot::Droit,
+                    "slot-poser" => {
+                        let usage = "slot-poser <rN> [inverse]";
+                        let nom = m.get(1).ok_or(usage)?;
+                        let k = self.metro.reperes.iter().position(|r| &r.nom == nom).ok_or(format!("repère {nom} inconnu"))?;
+                        let inverse = match m.get(2).map(String::as_str) {
+                            None => false,
+                            Some("inverse") => true,
+                            _ => return Err(usage.into()),
+                        };
+                        self.geste_slot(vi, GesteSlot::PoserRepere(k, inverse))?;
+                        let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                        let s = e.slot.as_ref().and_then(|id| e.brique.slots.iter().find(|x| &x.id == id)).ok_or("aucun slot choisi")?;
+                        return Ok(format!("{} : position {} · orientation {}", s.id, s.position.iter().map(|x| fin(*x)).collect::<Vec<_>>().join(" "), slots::orientation(s.quaternion)));
+                    }
                     _ => match arg(1) {
                         "ajouter" => GesteSlot::AjouterRepetition,
                         "retirer" => GesteSlot::RetirerRepetition(arg(2).parse::<usize>().map_err(|_| "slot-repetition retirer <i>".to_string())?.wrapping_sub(1)),

@@ -56,7 +56,10 @@ recette, toute ligne propose alors *Orienter Z selon* (l'origine reste en place)
 et *Centrer l'origine sur* ce repère, calculés dans l'ordre des transformations
 de Briques (déplacer, puis tourner, puis mettre à l'échelle) et à travers les
 choses qui la contiennent. Une fois orientée, le z de son déplacement avance le
-long de l'axe.
+long de l'axe. Dans la Liste des slots (3.10), *Poser sur* rN met le slot choisi
+sur le point du repère, son axe Z selon l'axe du repère, ou à l'opposé (*Z
+inversé*) : deux slots joints font coïncider leurs repères, Z compris. Le repère
+doit avoir été pris sur la même brique.
 
 ## Modeler une brique
 
