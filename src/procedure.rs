@@ -409,6 +409,181 @@ fn extruder(l: &[[f64; 2]], h: f64) -> R<Piece> {
     piece(&sommets, faces, "extruder")
 }
 
+/// Un tableau reçu par le script est-il une liste de contours (2.90) plutôt
+/// qu'une liste de points ? Son premier élément est alors lui-même un
+/// tableau de points.
+fn est_contours(d: &Array) -> bool {
+    d.first().and_then(|x| x.read_lock::<Array>()).and_then(|a| a.first().map(|y| y.is::<Array>())).unwrap_or(false)
+}
+
+/// Des contours fermés reçus par le script (2.90) : sans leur point de
+/// fermeture répété, puis orientés par la règle pair-impair.
+fn contours(d: &Array, quoi: &str) -> R<Vec<Vec<[f64; 2]>>> {
+    let mut l = Vec::with_capacity(d.len());
+    for (i, c) in d.iter().enumerate() {
+        let a = c.read_lock::<Array>().ok_or(format!("{quoi} : le contour {} n'est pas un tableau de points", i + 1))?;
+        let mut p = points(&a, quoi)?;
+        p.dedup_by(|b, a| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
+        while p.len() > 1 && (p[0][0] - p[p.len() - 1][0]).hypot(p[0][1] - p[p.len() - 1][1]) < 1e-9 {
+            p.pop();
+        }
+        if p.len() < 3 {
+            return Err(format!("{quoi} : le contour {} a moins de trois points", i + 1).into());
+        }
+        l.push(p);
+    }
+    if l.is_empty() {
+        return Err(format!("{quoi} : aucun contour").into());
+    }
+    Ok(crate::profil::orienter(l))
+}
+
+/// Les triangles d'une face percée (2.90), en rangs dans les contours mis
+/// bout à bout ; refusés si leur aire ne fait pas celle de la matière (des
+/// contours qui se croisent ou se coupent).
+fn couvercle(c: &[Vec<[f64; 2]>], quoi: &str) -> R<Vec<[usize; 3]>> {
+    let mut rang = HashMap::new();
+    let mut o = 0;
+    for l in c {
+        for (k, p) in l.iter().enumerate() {
+            rang.entry((p[0].to_bits(), p[1].to_bits())).or_insert(o + k);
+        }
+        o += l.len();
+    }
+    let (pts, tris) = crate::profil::trianguler_avec_trous(c);
+    let attendue: f64 = c.iter().map(|l| crate::profil::aire(l)).sum();
+    let faite: f64 = tris.iter().map(|t| crate::profil::aire(&[pts[t[0]], pts[t[1]], pts[t[2]]])).sum();
+    if attendue <= 0.0 || (faite - attendue).abs() > 1e-6 * attendue.max(1.0) {
+        return Err(format!("{quoi} : les contours se croisent ou se coupent").into());
+    }
+    tris.iter()
+        .map(|t| -> R<[usize; 3]> {
+            let r = |i: usize| rang.get(&(pts[i][0].to_bits(), pts[i][1].to_bits())).copied().ok_or_else(|| Box::<EvalAltResult>::from(format!("{quoi} : point perdu")));
+            Ok([r(t[0])?, r(t[1])?, r(t[2])?])
+        })
+        .collect()
+}
+
+/// Des contours (2.90) extrudés comme un profil : les faces avant et arrière
+/// percées, une paroi le long de chaque contour.
+fn extruder_contours(c: &[Vec<[f64; 2]>], h: f64) -> R<Piece> {
+    if c.len() == 1 {
+        return extruder(&c[0], h);
+    }
+    if h <= 0.0 {
+        return Err("extruder : une hauteur positive".into());
+    }
+    let tris = couvercle(c, "extruder")?;
+    let n: usize = c.iter().map(Vec::len).sum();
+    let mut sommets: Vec<[f64; 3]> = Vec::with_capacity(2 * n);
+    for y in [-h / 2.0, h / 2.0] {
+        for l in c {
+            sommets.extend(l.iter().map(|p| [p[0], y, p[1]]));
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    let mut o = 0;
+    for l in c {
+        let m = l.len();
+        for k in 0..m {
+            let (a, b) = (o + k, o + (k + 1) % m);
+            faces.push(vec![a as u32, b as u32, (n + b) as u32, (n + a) as u32]);
+        }
+        o += m;
+    }
+    for t in tris {
+        faces.push(vec![(n + t[0]) as u32, (n + t[1]) as u32, (n + t[2]) as u32]);
+        faces.push(vec![t[2] as u32, t[1] as u32, t[0] as u32]);
+    }
+    piece(&sommets, faces, "extruder")
+}
+
+/// Des profils à plusieurs contours (2.90) accordés contour par contour :
+/// chacun porte le même nombre de contours ; les trous (ceux du premier
+/// profil) gardent leur sens inverse.
+fn accorder_contours(l: &[Vec<Vec<[f64; 2]>>], quoi: &str) -> R<Vec<Vec<Vec<[f64; 2]>>>> {
+    let nc = l[0].len();
+    if let Some(i) = l.iter().position(|p| p.len() != nc) {
+        return Err(format!("{quoi} : le profil {} a {} contours, le premier {nc}", i + 1, l[i].len()).into());
+    }
+    let mut r: Vec<Vec<Vec<[f64; 2]>>> = vec![Vec::with_capacity(nc); l.len()];
+    for c in 0..nc {
+        let trou = crate::profil::aire(&l[0][c]) < 0.0;
+        let a = crate::profil::accorder(&l.iter().map(|p| p[c].clone()).collect::<Vec<_>>()).map_err(|e| format!("{quoi} : contour {} : {e}", c + 1))?;
+        for (i, mut anneau) in a.into_iter().enumerate() {
+            if trou {
+                anneau[1..].reverse();
+            }
+            r[i].push(anneau);
+        }
+    }
+    Ok(r)
+}
+
+/// Des profils à plusieurs contours reliés d'une hauteur à la suivante (2.90).
+fn lofter_contours(l: &[Vec<Vec<[f64; 2]>>], hauteurs: &[f64]) -> R<Piece> {
+    if l.len() < 2 || l.len() != hauteurs.len() {
+        return Err(format!("lofter : au moins deux profils, et une hauteur par profil ({} profils, {} hauteurs)", l.len(), hauteurs.len()).into());
+    }
+    if hauteurs.windows(2).any(|w| w[1] <= w[0]) {
+        return Err("lofter : les hauteurs doivent croître".into());
+    }
+    if l.iter().all(|p| p.len() == 1) {
+        return lofter(&l.iter().map(|p| p[0].clone()).collect::<Vec<_>>(), hauteurs);
+    }
+    let l = accorder_contours(l, "lofter")?;
+    let der = l.len() - 1;
+    let (bas, haut) = (couvercle(&l[0], "lofter")?, couvercle(&l[der], "lofter")?);
+    let n: usize = l[0].iter().map(Vec::len).sum();
+    let mut sommets: Vec<[f64; 3]> = Vec::with_capacity(l.len() * n);
+    for (p, y) in l.iter().zip(hauteurs) {
+        for c in p {
+            sommets.extend(c.iter().map(|q| [q[0], *y, q[1]]));
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for i in 0..der {
+        let mut o = 0;
+        for c in &l[0] {
+            let m = c.len();
+            let s = |anneau: usize, k: usize| (anneau * n + o + k % m) as u32;
+            for k in 0..m {
+                let (a0, a1, b0, b1) = (s(i, k), s(i, k + 1), s(i + 1, k), s(i + 1, k + 1));
+                faces.push(vec![a0, a1, b1]);
+                faces.push(vec![a0, b1, b0]);
+            }
+            o += m;
+        }
+    }
+    for t in haut {
+        faces.push(vec![(der * n + t[0]) as u32, (der * n + t[1]) as u32, (der * n + t[2]) as u32]);
+    }
+    for t in bas {
+        faces.push(vec![t[2] as u32, t[1] as u32, t[0] as u32]);
+    }
+    piece(&sommets, faces, "lofter")
+}
+
+/// Chaque profil d'un tableau reçu par le script, en contours (2.90) : un
+/// profil donné par ses points y fait un seul contour.
+fn profils_contours(d: &Array, quoi: &str) -> R<Vec<Vec<Vec<[f64; 2]>>>> {
+    d.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let a = p.read_lock::<Array>().ok_or(format!("{quoi} : le profil {} n'est pas un tableau", i + 1))?;
+            if est_contours(&a) {
+                contours(&a, quoi)
+            } else {
+                Ok(vec![points(&a, quoi)?])
+            }
+        })
+        .collect()
+}
+
+fn tableau_contours(l: &[Vec<[f64; 2]>]) -> Array {
+    l.iter().map(|c| Dynamic::from_array(tableau(c))).collect()
+}
+
 /// Un tableau de profils reçu par le script.
 fn profils(d: &Array, quoi: &str) -> R<Vec<Vec<[f64; 2]>>> {
     d.iter()
@@ -662,12 +837,47 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
     e.register_fn("echelle", |p: Piece, x: Dynamic, y: Dynamic, z: Dynamic| -> R<Piece> { echelle(p, [num(&x)?, num(&y)?, num(&z)?]) });
     e.register_fn("reechantillonner", |l: Array, n: INT| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, true))) });
     e.register_fn("reechantillonner", |l: Array, n: INT, ferme: bool| -> R<Array> { Ok(tableau(&crate::profil::reechantillonner(&points(&l, "reechantillonner")?, n.max(0) as usize, ferme))) });
-    e.register_fn("extruder", |l: Array, h: Dynamic| -> R<Piece> { extruder(&points(&l, "extruder")?, num(&h)?) });
+    // Un profil, ou ses contours (2.90) : un tableau de tableaux de points
+    e.register_fn("extruder", |l: Array, h: Dynamic| -> R<Piece> {
+        if est_contours(&l) {
+            extruder_contours(&contours(&l, "extruder")?, num(&h)?)
+        } else {
+            extruder(&points(&l, "extruder")?, num(&h)?)
+        }
+    });
     e.register_fn("accorder", |l: Array| -> R<Array> {
+        // Des profils à plusieurs contours : accordés contour par contour (2.90)
+        if l.iter().any(|p| p.read_lock::<Array>().is_some_and(|a| est_contours(&a))) {
+            let r = accorder_contours(&profils_contours(&l, "accorder")?, "accorder")?;
+            return Ok(r.iter().map(|p| Dynamic::from_array(tableau_contours(p))).collect());
+        }
         let r = crate::profil::accorder(&profils(&l, "accorder")?).map_err(|e| format!("accorder : {e}"))?;
         Ok(r.iter().map(|p| Dynamic::from_array(tableau(p))).collect())
     });
     e.register_fn("melanger", |a: Array, b: Array, t: Dynamic| -> R<Array> {
+        if est_contours(&a) || est_contours(&b) {
+            // Contour par contour (2.90), sans réorienter : ils viennent d'accorder
+            let t = num(&t)?;
+            let un = |d: &Array| -> R<Vec<Vec<[f64; 2]>>> {
+                if est_contours(d) {
+                    d.iter().map(|c| points(&*c.read_lock::<Array>().ok_or("melanger : contour attendu")?, "melanger")).collect()
+                } else {
+                    Ok(vec![points(d, "melanger")?])
+                }
+            };
+            let (a, b) = (un(&a)?, un(&b)?);
+            if a.len() != b.len() {
+                return Err(format!("melanger : {} contours contre {}", a.len(), b.len()).into());
+            }
+            let mut r = Vec::with_capacity(a.len());
+            for (i, (p, q)) in a.iter().zip(&b).enumerate() {
+                if p.len() != q.len() {
+                    return Err(format!("melanger : contour {} : {} points contre {} (accorder les profils d'abord)", i + 1, p.len(), q.len()).into());
+                }
+                r.push(p.iter().zip(q).map(|(p, q)| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).collect::<Vec<_>>());
+            }
+            return Ok(tableau_contours(&r));
+        }
         let (a, b, t) = (points(&a, "melanger")?, points(&b, "melanger")?, num(&t)?);
         if a.len() != b.len() {
             return Err(format!("melanger : {} points contre {} (accorder les profils d'abord)", a.len(), b.len()).into());
@@ -676,6 +886,9 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
     });
     e.register_fn("lofter", |l: Array, h: Array| -> R<Piece> {
         let hauteurs: Vec<f64> = h.iter().map(num).collect::<R<_>>()?;
+        if l.iter().any(|p| p.read_lock::<Array>().is_some_and(|a| est_contours(&a))) {
+            return lofter_contours(&profils_contours(&l, "lofter")?, &hauteurs);
+        }
         lofter(&profils(&l, "lofter")?, &hauteurs)
     });
     e.register_fn("tubulure", |r: Map, ext: Array| tuber(&r, &ext, &Array::new(), 8));
@@ -723,6 +936,10 @@ pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: 
                 if let Some(d) = pr.defaut() {
                     return Err(format!("{nom} : profil « {} » inutilisable, {d}", pr.nom));
                 }
+                // Et tous ses contours (2.90) : orientés s'il est fermé, ses
+                // tracés tels quels s'il est ouvert
+                let c = if pr.ferme { pr.contours(niveau) } else { pr.traces_points(niveau) };
+                scope.push(format!("{nom}_contours"), tableau_contours(&c));
                 scope.push(nom, tableau(&pr.points(niveau)))
             }
             Genre::Reseau => {

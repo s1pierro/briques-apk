@@ -1338,7 +1338,7 @@ impl App {
         if let Some(d) = p.defaut() {
             cx.note(&mut b, &format!("Inutilisable comme section : {d}."));
         } else if p.ferme && p.traces().len() > 1 {
-            cx.note(&mut b, "Les procédures ne voient encore que le contour 1.");
+            cx.note(&mut b, "Dans une procédure, le paramètre seul ne donne que le contour 1 ; tous les contours : son nom suivi de _contours.");
         }
         // Les notes d'aide, à la fin de l'atelier (2.40)
         let mut aide: Vec<&str> = Vec::new();

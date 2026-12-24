@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-2.50.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.50.1/briques-2.50.1.apk)
+**Télécharger :** [briques-2.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.90/briques-2.90.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -219,7 +219,9 @@ deux, ou ouvre sa boucle, et *Retirer avec ses segments* enlève un point avec
 ses deux segments. Fermé, chaque tracé est un contour, et un contour posé dans
 un autre y fait un trou (règle pair-impair : la teinte et l'aire en tiennent
 compte) ; *Ajouter au profil*, dans la rubrique Forme, pose la forme réglée
-comme un tracé de plus. Une procédure reçoit un profil par un paramètre
+comme un tracé de plus ; une procédure reçoit tous les contours par le nom de
+son paramètre suivi de `_contours`, et `extruder(section_contours, 5)` perce
+la pièce. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un

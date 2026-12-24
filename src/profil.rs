@@ -698,15 +698,7 @@ impl Profil {
     /// pair-impair : un contour entouré d'un nombre pair d'autres est de la
     /// matière (sens direct), d'un nombre impair un trou (sens inverse).
     pub fn contours(&self, niveau: usize) -> Vec<Vec<P>> {
-        let mut l = self.traces_points(niveau);
-        let profondeurs = profondeurs(&l);
-        for (c, d) in l.iter_mut().zip(profondeurs) {
-            let direct = aire(c) >= 0.0;
-            if direct != (d % 2 == 0) && c.len() > 1 {
-                c[1..].reverse();
-            }
-        }
-        l
+        orienter(self.traces_points(niveau))
     }
 
     /// L'aire de la matière (2.80) : les contours de matière moins les trous.
@@ -775,6 +767,20 @@ fn dans(q: P, l: &[P]) -> bool {
         }
     }
     d
+}
+
+/// Des contours fermés orientés par la règle pair-impair (2.80) : la matière
+/// dans le sens direct, les trous dans le sens inverse. Chaque contour garde
+/// son premier point.
+pub fn orienter(mut l: Vec<Vec<P>>) -> Vec<Vec<P>> {
+    let profondeurs = profondeurs(&l);
+    for (c, d) in l.iter_mut().zip(profondeurs) {
+        let direct = aire(c) >= 0.0;
+        if direct != (d % 2 == 0) && c.len() > 1 {
+            c[1..].reverse();
+        }
+    }
+    l
 }
 
 /// Combien de contours entourent chacun (2.80) : pris au milieu de son

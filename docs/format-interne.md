@@ -331,6 +331,18 @@ départ. Pour s'en servir (1.30) :
   comme pour `extruder`, fermé par le premier et le dernier ; les profils sont
   accordés d'abord.
 
+Un paramètre `profil` nommé `section` donne aussi `section_contours` (2.90) :
+le tableau de tous ses contours, chacun un tableau de points ; fermé, la
+matière tourne dans le sens direct et les trous dans le sens inverse (règle
+pair-impair) ; ouvert, ce sont ses tracés tels quels. `section` seul reste le
+premier contour, et les procédures écrites avant n'en voient pas plus.
+`extruder`, `accorder`, `melanger` et `lofter` prennent aussi de tels
+tableaux de contours : les faces d'`extruder` et de `lofter` sont alors
+percées et chaque trou a sa paroi ; `accorder` et `lofter` relient les
+contours dans l'ordre, et tous les profils doivent en avoir le même nombre.
+Par exemple `extruder(section_contours, 5)` fait une rondelle d'un profil
+percé.
+
 Un paramètre `reseau` (1.60 : `param chemin : reseau = rs-coude`) désigne un
 réseau de la bibliothèque, copié dans la brique en `[… reseau <id>]` comme un
 profil ; le script le reçoit en `#{nom, sommets: [#{nom, x, y, z, cintrage},
@@ -380,9 +392,9 @@ revient à son départ, par un segment droit si son dernier point n'y est pas.
 la commande `M` du SVG. Chaque tracé revient ou non à son propre départ ; un
 profil fermé referme chacun d'eux, et ses contours suivent la règle
 pair-impair (2.80) : entouré d'un nombre impair d'autres, un contour est un
-trou. Les contours ne doivent ni se croiser ni se couper. Une procédure ne
-reçoit encore que le premier tracé. Les anciennes versions ignorent la clé
-`saut`.
+trou. Les contours ne doivent ni se croiser ni se couper. Une procédure
+reçoit le premier tracé par son paramètre, et tous les tracés par le même nom
+suivi de `_contours` (2.90). Les anciennes versions ignorent la clé `saut`.
 Au premier lancement, sans dossier `profils`, sont écrits : `pf-cercle`,
 `pf-ellipse`, `pf-rectangle`, `pf-rectangle-arrondi`, `pf-oblong` (et
 `pf-cercle-16` depuis la 1.60).
