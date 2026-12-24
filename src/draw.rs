@@ -124,6 +124,12 @@ impl DrawList {
         self.shaped(r, soft * 2.0, radius, soft, color);
     }
 
+    /// Un triangle plein, sans antialiasing : le remplissage d'un contour (2.60).
+    pub fn triangle(&mut self, a: [f32; 2], b: [f32; 2], c: [f32; 2], color: Color) {
+        let v = |p: [f32; 2]| Vertex { pos: p, local: [0.0, 0.0], shape: [1e6, 1e6, 0.0, 0.0], uv: [0.0, 0.0], color };
+        self.push([v(a), v(b), v(c), v(c)]);
+    }
+
     /// Trait à bouts ronds de `a` à `b`.
     pub fn line(&mut self, a: [f32; 2], b: [f32; 2], thick: f32, color: Color) {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);

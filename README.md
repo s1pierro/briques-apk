@@ -211,7 +211,9 @@ grille aimantée : glisser les points et les poignées, toucher un segment pour
 le courber, le redresser ou y insérer un point (en deux temps : un point creux
 qu'on glisse le long du segment, ou qu'on place par un curseur et sa distance
 en mm depuis le début du segment, puis *Insérer*), champs pour les cotes
-exactes, Enregistrer ou Abandonner. Une procédure reçoit un profil par un paramètre
+exactes, Enregistrer ou Abandonner. Fermé, l'intérieur du profil est teinté et
+son aire s'affiche à côté du choix fermé / ouvert ; ouvert, un anneau marque
+son arrivée, même quand elle revient sur le départ. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
@@ -254,7 +256,8 @@ une vue d'axe orthogonale, Côté (XY), Dessus (XZ) ou Face (ZY), où un doigt
 déplace la vue, deux la zooment, et où un sommet glisse dans le plan ; en
 partageant la cellule on compose plusieurs vues d'un même réseau. Le choix de
 la vue est posé dans le coin haut gauche de la vue, le pas de grille dans son
-coin bas droit (de même dans la toile du mode Profil). Chaque plan
+coin bas droit (de même dans la toile du mode Profil, où l'icône Recadrer
+passe aussi dans le coin haut droit). Chaque plan
 reçoit sa photo en calque, calée et réglée comme celle des profils, gardée
 dans le fichier du réseau.
 Une procédure reçoit un réseau par un paramètre `reseau` ; la procédure de

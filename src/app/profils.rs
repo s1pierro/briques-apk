@@ -18,6 +18,7 @@ const CORPS_PROFIL: Id = id("corps-profil");
 const LIENS_PROFIL: Id = id("liens-profil");
 const DOIGT_PROFIL: Id = id("doigt-profil");
 const GRILLE_PROFIL: Id = id("grille-profil");
+const RECADRER_PROFIL: Id = id("recadrer-profil");
 /// Les poignées des courbes.
 const POIGNEE: Color = [0x3B, 0x82, 0xF6, 255];
 
@@ -1059,6 +1060,16 @@ impl App {
                 }
             }
         }
+        // Fermé, l'intérieur légèrement teinté : la surface qu'une procédure
+        // prendra (2.60)
+        if p.ferme && p.defaut().is_none() {
+            let l = p.points(0);
+            let mut fond = col.accent;
+            fond[3] = 34;
+            for [a, b2, c2] in crate::profil::trianguler(&l) {
+                cx.dl.triangle(ecran(l[a]), ecran(l[b2]), ecran(l[c2]), fond);
+            }
+        }
         // Le contour, le côté choisi en accent
         let choix = self.profil_choix;
         let cs = cotes(&p);
@@ -1082,6 +1093,13 @@ impl App {
                         disque(cx, ecran(q), r - 1.5 * dp, col.surface);
                     }
                 }
+            }
+        }
+        // Ouvert, l'arrivée cerclée d'un anneau : la ligne s'arrête là, même
+        // quand elle revient sur son départ (2.60)
+        if !p.ferme {
+            if let Some(q) = p.point(p.segments.len()).filter(|_| !p.segments.is_empty()) {
+                cx.dl.secteur(ecran(q), 9.0 * dp, 11.0 * dp, 0.0, std::f32::consts::TAU, 0.0, col.texte);
             }
         }
         // Les points ; le départ en carré
@@ -1213,6 +1231,12 @@ impl App {
             }
         }
 
+        // Recadrer, dans le coin haut droit de la toile, comme en mode Réseau (2.60)
+        let (hc, mc) = ((cx.commande() * 0.8).round(), cx.ecart());
+        let recadrer = toile.h > hc + 2.0 * mc && toile.w > hc + 2.0 * mc && cx.icone_discrete(sub_id(RECADRER_PROFIL, f as usize), coin(toile, 0, hc, mc), Icon::Cadrer);
+        if recadrer {
+            self.active = f;
+        }
         // La grille, dans le coin bas droit de la toile (2.20)
         let pas_choisi = if toile.h > 80.0 * dp && toile.w > 160.0 * dp {
             let t = super::reseaux::grille_coin(&PAS, self.profil_pas);
@@ -1300,15 +1324,21 @@ impl App {
             _ => aide.push("Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
         }
         let t = if p.ferme { ["[fermé]", "ouvert"] } else { ["fermé", "[ouvert]"] };
+        let y0 = b.y;
         match cx.choix(&mut b, lien(3), &t) {
             Some(0) if !p.ferme => geste = Some(GesteProfil::Fermer(true)),
             Some(1) if p.ferme => geste = Some(GesteProfil::Fermer(false)),
             _ => {}
         }
+        // L'aire, à côté du switch, quand le contour fermé en a une (2.60)
+        if p.ferme && p.defaut().is_none() {
+            let a = crate::profil::aire(&p.points(0)).abs();
+            cx.text_right(b.x + b.w, (y0 + b.y) / 2.0, &format!("aire : {} mm²", fr(net((a * 100.0).round() / 100.0))), 14.0, col.pale);
+        }
         if let Some(k) = pas_choisi {
             geste = Some(GesteProfil::Pas(PAS[k]));
         }
-        if cx.liens(&mut b, lien(5), &["Recadrer"]).is_some() {
+        if recadrer {
             geste = Some(GesteProfil::Recadrer);
         }
         // Les formes cotées
@@ -1480,6 +1510,8 @@ impl App {
                     }
                     if let Some(d) = p.defaut() {
                         l.push(format!("  défaut : {d}"));
+                    } else if p.ferme {
+                        l.push(format!("  aire : {} mm²", fr(net((crate::profil::aire(&p.points(0)).abs() * 100.0).round() / 100.0))));
                     }
                     l.push(format!("  choisi : {:?}", s.profil_choix));
                     if let Some((i, d)) = s.profil_insertion {
