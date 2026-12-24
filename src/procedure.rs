@@ -336,8 +336,35 @@ fn assembler(plan: crate::tubulure::Plan, quoi: &str) -> R<Piece> {
 
 fn tuber(r: &Map, ext: &Array, int: &Array, seg: INT) -> R<Piece> {
     let r = reseau_de(r)?;
-    let ext = points(ext, "tubulure")?;
-    let int = points(int, "tubulure")?;
+    // Un profil percé (2.90.2) : ses contours, la matière et un trou, qui
+    // fait l'intérieur
+    let (ext, int) = if est_contours(ext) {
+        let c = contours(ext, "tubulure")?;
+        let (matiere, trous): (Vec<_>, Vec<_>) = c.into_iter().partition(|l| crate::profil::aire(l) > 0.0);
+        if matiere.len() != 1 || trous.len() > 1 {
+            return Err(format!("tubulure : un contour et au plus un trou ({} et {})", nb_contours(matiere.len()), match trous.len() {
+                0 | 1 => format!("{} trou", trous.len()),
+                n => format!("{n} trous"),
+            })
+            .into());
+        }
+        if !int.is_empty() && !trous.is_empty() {
+            return Err("tubulure : le profil extérieur est déjà percé, l'intérieur est de trop".into());
+        }
+        let mut matiere = matiere;
+        let ext = matiere.remove(0);
+        let int = match trous.into_iter().next() {
+            // Le trou, remis dans le sens direct comme un profil
+            Some(mut t) => {
+                t[1..].reverse();
+                t
+            }
+            None => points(int, "tubulure")?,
+        };
+        (ext, int)
+    } else {
+        (points(ext, "tubulure")?, points(int, "tubulure")?)
+    };
     let plan = crate::tubulure::tubulure(&r, &ext, (!int.is_empty()).then_some(int.as_slice()), seg.max(1) as usize).map_err(|e| format!("tubulure : {e}"))?;
     assembler(plan, "tubulure")
 }
@@ -504,7 +531,7 @@ fn extruder_contours(c: &[Vec<[f64; 2]>], h: f64) -> R<Piece> {
 fn accorder_contours(l: &[Vec<Vec<[f64; 2]>>], quoi: &str) -> R<Vec<Vec<Vec<[f64; 2]>>>> {
     let nc = l[0].len();
     if let Some(i) = l.iter().position(|p| p.len() != nc) {
-        return Err(format!("{quoi} : le profil {} a {} contours, le premier {nc}", i + 1, l[i].len()).into());
+        return Err(format!("{quoi} : le profil {} a {}, le premier en a {nc}", i + 1, nb_contours(l[i].len())).into());
     }
     let mut r: Vec<Vec<Vec<[f64; 2]>>> = vec![Vec::with_capacity(nc); l.len()];
     for c in 0..nc {
@@ -518,6 +545,11 @@ fn accorder_contours(l: &[Vec<Vec<[f64; 2]>>], quoi: &str) -> R<Vec<Vec<Vec<[f64
         }
     }
     Ok(r)
+}
+
+/// « 1 contour », « 2 contours » (2.90.1).
+fn nb_contours(n: usize) -> String {
+    format!("{n} contour{}", if n > 1 { "s" } else { "" })
 }
 
 /// Des profils à plusieurs contours reliés d'une hauteur à la suivante (2.90).
@@ -867,7 +899,7 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
             };
             let (a, b) = (un(&a)?, un(&b)?);
             if a.len() != b.len() {
-                return Err(format!("melanger : {} contours contre {}", a.len(), b.len()).into());
+                return Err(format!("melanger : {} contre {}", nb_contours(a.len()), b.len()).into());
             }
             let mut r = Vec::with_capacity(a.len());
             for (i, (p, q)) in a.iter().zip(&b).enumerate() {

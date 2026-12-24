@@ -1,13 +1,16 @@
 //! nom = Tubulure
-//! description = Un profil balayé le long des arêtes d'un réseau. Coudes cintrés au rayon de chaque sommet (onglet vif à 0) ; à un nœud, les deux arêtes les plus alignées (135° au moins) forment le passage et les autres s'y piquent ; sans passage, une rotule comble le nœud. Creuse : le profil intérieur est retiré, ouvert aux bouts libres. Cotes en mm.
+//! description = Un profil balayé le long des arêtes d'un réseau. Coudes cintrés au rayon de chaque sommet (onglet vif à 0) ; à un nœud, les deux arêtes les plus alignées (135° au moins) forment le passage et les autres s'y piquent ; sans passage, une rotule comble le nœud. Creuse : le profil intérieur est retiré, ouvert aux bouts libres ; un profil extérieur percé (un anneau) donne toujours un tube creux, par son trou. Cotes en mm.
 //! param reseau : reseau = rs-coude -- le chemin des tubes
 //! param exterieur : profil = pf-cercle -- la section des tubes
 //! param creuse : choix oui|non = oui
-//! param interieur : profil = pf-cercle-16 -- doit tenir dans l'extérieur ; si creuse = oui
+//! param interieur : profil = pf-cercle-16 -- doit tenir dans l'extérieur ; si creuse = oui et que l'extérieur n'est pas percé
 
 // Segments d'un quart de tour, dans les coudes et les rotules, selon le niveau
 let segments = [12, 8, 5, 3][niveau];
-if creuse == "oui" {
+if exterieur_contours.len() > 1 {
+    // Un profil percé (2.90.2) : son trou fait l'intérieur
+    tubulure(reseau, exterieur_contours, [], segments)
+} else if creuse == "oui" {
     tubulure(reseau, exterieur, interieur, segments)
 } else {
     tubulure(reseau, exterieur, [], segments)

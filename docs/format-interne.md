@@ -358,7 +358,10 @@ donner des noms). Pour s'en servir :
   sphérique du rayon qui englobe le profil. Avec `interieur` (non vide : `[]`
   la laisse pleine), l'union des tubes intérieurs est retirée, ouverte aux
   bouts libres. `segments` : par quart de tour (8 par défaut). Un coude plus
-  serré que le profil est refusé ;
+  serré que le profil est refusé. `exterieur` peut aussi être un tableau de
+  contours (2.90.2, `exterieur_contours`) : un contour et au plus un trou, le
+  trou faisant l'intérieur (`interieur` doit alors être `[]`). La procédure
+  Tubulure s'en sert dès que son profil extérieur est percé ;
 - `balayer(profil, chemin)`, `balayer(profil, chemin, rayon)`,
   `balayer(profil, chemin, rayon, segments)` : le profil balayé le long d'un
   chemin de points `[[x, y, z], …]`, coudes cintrés à `rayon` (0 : onglets) ;
