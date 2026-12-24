@@ -775,7 +775,7 @@ fn textes_seuls(a: &Arbre, choses: &[Chose], l: &Ligne) -> (String, String) {
         }
         Ligne::Transformation { genre, valeurs, .. } => {
             let deg = if *genre == 1 { "°" } else { "" };
-            let v = (0..3).map(|k| format!("{} {}{deg}", ["x", "y", "z"][k], fr(valeurs[k]))).collect::<Vec<_>>().join(" · ");
+            let v = (0..3).map(|k| format!("{} {}{deg}", ["x", "y", "z"][k], fin(valeurs[k]))).collect::<Vec<_>>().join(" · ");
             (["transl.", "rot.", "éch."][*genre].to_string(), v)
         }
         Ligne::Repetition { etape } => ("répéter".to_string(), resume_etape(a, &a.etapes[*etape])),

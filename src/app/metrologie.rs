@@ -49,10 +49,9 @@ pub(super) struct Metrologie {
     numero: usize,
 }
 
-/// Un nombre à quatre décimales au plus, en français.
+/// Un nombre à six décimales au plus, en français.
 fn n4(x: f64) -> String {
-    let y = (x * 1e4).round() / 1e4;
-    fr(if y == 0.0 { 0.0 } else { y })
+    fin(x)
 }
 
 fn v4(v: V) -> String {

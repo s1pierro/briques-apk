@@ -583,9 +583,9 @@ fn valeur_champ(e: &Etape, c: &Champ) -> String {
         Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::CalageReseau => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
-            fr(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
+            fin(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
         }
-        Champ::Vecteur(t, i) => fr([e.translation, e.rotation, e.echelle][*t][*i]),
+        Champ::Vecteur(t, i) => fin([e.translation, e.rotation, e.echelle][*t][*i]),
     }
 }
 
@@ -700,9 +700,17 @@ fn fr(x: f64) -> String {
     court(x).replace('.', ",")
 }
 
+/// Un nombre à la française, à 6 décimales au plus (sans zéros inutiles) : pour
+/// les champs de saisie et les transformations, où 3 décimales cachent un écart.
+fn fin(x: f64) -> String {
+    let s = format!("{x:.6}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.replace('.', ",") }
+}
+
 /// Les transformations propres d'une étape, en clair (vide si aucune).
 fn transformations(e: &Etape) -> String {
-    let t = |v: [f64; 3]| v.iter().map(|x| fr(*x)).collect::<Vec<_>>().join(" ");
+    let t = |v: [f64; 3]| v.iter().map(|x| fin(*x)).collect::<Vec<_>>().join(" ");
     let mut l = Vec::new();
     if e.translation != [0.0; 3] {
         l.push(format!("déplacée {}", t(e.translation)));
@@ -2264,6 +2272,14 @@ impl App {
     /// est refusée.
     fn valider_saisie(&mut self) -> bool {
         let Some(s) = self.saisie.take() else { return true };
+        // Un champ touché sans être changé : rien à appliquer (son texte peut
+        // arrondir la valeur)
+        if let Champ::Nombre(_) | Champ::Vecteur(..) = s.champ {
+            let et = self.verses.get(s.verse).and_then(|v| v.edition.as_ref()).and_then(|e| e.brique.csg.as_ref()).and_then(|a| a.etape(&s.etape));
+            if et.is_some_and(|et| valeur_champ(et, &s.champ) == s.ed.texte.trim()) {
+                return true;
+            }
+        }
         // Le nom d'une chose, saisi dans son titre (Recette) : il ne touche pas sa
         // forme (voir structure::nommer_chose)
         if s.champ == Champ::Nom && self.ligne_recette.as_ref().is_some_and(|l| l.verse == s.verse && l.etape == s.etape && l.partie == recette::Partie::Titre) {
