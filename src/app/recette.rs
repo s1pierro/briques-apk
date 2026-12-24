@@ -240,6 +240,9 @@ pub(super) enum GesteRecette {
     /// Déplier ou replier la liste des aspects d'une primitive (son étape), sinon
     /// de toute la brique.
     DeplierAspect(Option<String>),
+    /// Orienter (vrai) ou centrer l'étape (son id) sur le repère de rang k de la
+    /// métrologie (3.00).
+    Repere(String, usize, bool),
 }
 
 /// Le sélecteur d'aspect : « Aspect : <nom> » et sa pastille, une ligne qui déplie
@@ -834,7 +837,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure], profils: &[Arc<crate::profil::Profil>], reseaux: &[Arc<crate::reseau::Reseau>]) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure], profils: &[Arc<crate::profil::Profil>], reseaux: &[Arc<crate::reseau::Reseau>], reperes: &[String]) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -976,6 +979,20 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 let v = valeur_champ(op, &c);
                 rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + 50 + k) * 4 + j), libelle, vec![(c, v)], s.verse, &op.id);
             }
+        }
+    }
+    // Les repères de la métrologie (3.00) : orienter l'axe Z de l'étape (son
+    // origine reste en place), ou centrer son origine
+    if !de_chose && !reperes.is_empty() && s.partie != Partie::Repetition {
+        let lien_r = |k: usize| sub_id(ATELIER, 2_000_000 + f as usize * 1000 + k);
+        let noms: Vec<&str> = reperes.iter().map(|x| x.as_str()).collect();
+        cx.note(b, "Orienter Z selon :");
+        if let Some(k) = cx.liens_serres(b, lien_r(0), &noms) {
+            *geste = Some(GesteRecette::Repere(et.id.clone(), k, true));
+        }
+        cx.note(b, "Centrer l'origine sur :");
+        if let Some(k) = cx.liens_serres(b, lien_r(100), &noms) {
+            *geste = Some(GesteRecette::Repere(et.id.clone(), k, false));
         }
     }
     // Les gestes, ou le menu ouvert
@@ -1210,6 +1227,7 @@ impl App {
         let bibliotheque: Vec<crate::procedure::Procedure> = self.catalogue.as_ref().map(|c| c.procedures.clone()).unwrap_or_default();
         let profils_bib = self.bibliotheque_profils();
         let reseaux_bib = self.bibliotheque_reseaux();
+        let reperes: Vec<String> = self.metro.reperes.iter().map(|r| r.nom.clone()).collect();
         if menu == Some(MenuRecette::Nouvelle) {
             cx.note(&mut b, "La nouvelle chose commence par :");
             let n = structure::PRIMITIVES.len();
@@ -1336,7 +1354,7 @@ impl App {
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
                     let y0 = y - h_titre;
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib);
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &reperes);
                     bloc = Some((y0, y));
                 }
                 // Les lignes, puis le trait orange de la chose
@@ -1395,7 +1413,7 @@ impl App {
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
                         let y0 = y_avant;
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib);
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &reperes);
                         // Après l'étape choisie et son atelier : insérer après elle
                         y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
                         bloc = Some((y0, y));
@@ -1652,6 +1670,7 @@ impl App {
             }
             GesteRecette::ValeurProcedure(etape, nom, v) => self.valeur_etape(vi, &etape, &nom, &v)?,
             GesteRecette::Unite(etape, u) => self.modifier(vi, &etape, &Champ::Nombre("unite".into()), &format!("{u}"))?,
+            GesteRecette::Repere(etape, k, orienter) => self.appliquer_repere(vi, &etape, k, orienter)?,
             GesteRecette::MajProfil(etape, id) => {
                 let p = self.bibliotheque_profils().into_iter().find(|q| q.id == id).ok_or(format!("profil {id} absent de la bibliothèque"))?;
                 self.structurer(vi, |a, _| {

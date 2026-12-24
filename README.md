@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-2.90.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v2.90.2/briques-2.90.2.apk)
+**Télécharger :** [briques-3.00.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.00.2/briques-3.00.2.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -44,6 +44,19 @@ Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
 (le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.
 L'agencement des cellules, leurs caméras et leurs réglages sont gardés d'une
 session à l'autre.
+
+**Métrologie** (3.00) : dans une cellule Visualisation ou Modeleur, l'icône de
+la face (coin haut droit, à gauche de l'éclairage) arme l'outil. Un toucher sur
+la pièce explore la face qui le porte : disque (son diamètre), anneau (ses deux
+diamètres), autre face plane (son aire), ou point d'une surface courbe ; avec
+son centre et sa normale, dans l'unité de la brique. Deux mesures A et B donnent
+leur distance, leurs écarts et l'angle de leurs normales. *Repère A*, *Repère B*
+ou *Repère milieu* (axe de A vers B) gardent un repère r1, r2… ; dans la
+recette, toute ligne propose alors *Orienter Z selon* (l'origine reste en place)
+et *Centrer l'origine sur* ce repère, calculés dans l'ordre des transformations
+de Briques (déplacer, puis tourner, puis mettre à l'échelle) et à travers les
+choses qui la contiennent. Une fois orientée, le z de son déplacement avance le
+long de l'axe.
 
 ## Modeler une brique
 
