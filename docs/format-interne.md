@@ -311,7 +311,10 @@ Fonctions offertes, sur des pièces (volumes fermés) :
 - `triangles(p)`, `volume(p)`.
 
 Un paramètre `profil` arrive en tableau de points `[[x, y], …]` (en mm) : ses
-courbes découpées selon `niveau` (24, 12, 6 ou 3 pas par courbe), un profil
+courbes découpées selon `niveau` (3.20 : assez de pas pour que les cordes ne
+s'écartent pas de la courbe de plus de 0,02 %, 0,06 %, 0,2 % ou 0,5 % de la
+diagonale du profil ; au moins 2 pas pour une courbe qui n'est pas droite, au
+plus 24, 12, 6 ou 3), un profil
 fermé sans répéter son départ et tourné dans le sens direct, en commençant à son
 départ. Pour s'en servir (1.30) :
 

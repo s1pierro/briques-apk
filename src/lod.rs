@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 /// À changer quand le calcul change de résultat : tous les caches deviennent
 /// périmés.
-const VERSION_CALCUL: u32 = 2;
+const VERSION_CALCUL: u32 = 3;
 
 /// L'empreinte de la géométrie d'une brique à un niveau : ce qui ne change pas la
 /// forme (nom, famille, slots, date) n'y entre pas.

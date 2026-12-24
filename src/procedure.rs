@@ -31,7 +31,7 @@
 //! Un paramètre de genre `profil` (`param section : profil = pf-cercle`) désigne
 //! un profil de la bibliothèque (`crate::profil`), copié dans la brique ; le
 //! script le reçoit en tableau de points `[[x, y], …]`, ses courbes découpées
-//! selon `niveau`, fermé sans répéter son départ et tourné dans le sens direct.
+//! selon `niveau` (3.20 : selon une tolérance, voir `Profil::tolerance`), fermé sans répéter son départ et tourné dans le sens direct.
 //! Pour s'en servir : `reechantillonner(profil, n)` (`n` points à égale distance
 //! le long du contour, depuis son départ ; `reechantillonner(profil, n, false)`
 //! pour un contour ouvert), `extruder(profil, h)` (le profil dans le plan XZ,

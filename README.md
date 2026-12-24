@@ -238,7 +238,9 @@ compte) ; *Ajouter au profil*, dans la rubrique Forme, pose la forme réglée
 comme un tracé de plus ; une procédure reçoit tous les contours par le nom de
 son paramètre suivi de `_contours`, et `extruder(section_contours, 5)` perce
 la pièce. Une procédure reçoit un profil par un paramètre
-`profil`, découpé en points selon le niveau de détail
+`profil`, découpé en points selon le niveau de détail (3.20 : chaque courbe
+selon une tolérance, une part de la taille du profil, d'autant moins de points
+qu'elle est petite ou peu courbée)
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
 profil à un autre le long de Y, tronçons droits aux deux bouts, sommets gardés

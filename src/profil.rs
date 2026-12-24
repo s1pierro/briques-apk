@@ -166,6 +166,25 @@ fn nb(x: f64) -> String {
     format!("{x}")
 }
 
+/// Le découpage des courbes selon le niveau de détail (3.20) : l'écart permis
+/// entre une courbe et ses cordes, en part de la diagonale du profil (pour un
+/// profil de 250 mm : 0,05, 0,15, 0,5 et 1,25 mm)…
+const TOLERANCES: [f64; 4] = [2e-4, 6e-4, 2e-3, 5e-3];
+/// … et les pas d'une courbe au plus, ceux d'avant la 3.20.
+const PAS_MAX: [usize; 4] = [24, 12, 6, 3];
+
+/// Les pas d'une courbe de Bézier cubique pour que ses cordes ne s'en
+/// écartent pas de plus de `tol` (formule de Wang : n ≥ √(¾ · M / tol), M le
+/// plus grand écart second des points de contrôle) ; un pas pour une courbe
+/// droite, sinon au moins 2 et au plus `max`.
+fn pas_courbe(p0: P, a: P, b: P, p3: P, tol: f64, max: usize) -> usize {
+    let m = (p0[0] - 2.0 * a[0] + b[0]).hypot(p0[1] - 2.0 * a[1] + b[1]).max((a[0] - 2.0 * b[0] + p3[0]).hypot(a[1] - 2.0 * b[1] + p3[1]));
+    if m < 1e-12 {
+        return 1;
+    }
+    ((0.75 * m / tol).sqrt().ceil() as usize).clamp(2, max.max(2))
+}
+
 fn nombres(v: &str) -> Result<Vec<f64>, String> {
     v.split_whitespace().map(|x| x.replace(',', ".").parse::<f64>().ok().filter(|x| x.is_finite()).ok_or(format!("« {x} » n'est pas un nombre"))).collect()
 }
@@ -634,9 +653,19 @@ impl Profil {
         self.traces().into_iter().map(|(s, e)| self.points_trace(s, e, niveau)).collect()
     }
 
+    /// La tolérance du découpage des courbes au niveau de détail `niveau`
+    /// (3.20) : l'écart permis entre une courbe et ses cordes, une part de la
+    /// diagonale de la boîte du profil (points de contrôle compris).
+    pub fn tolerance(&self, niveau: usize) -> f64 {
+        let (a, b) = self.boite();
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+        d * TOLERANCES[niveau.min(3)]
+    }
+
     /// Les points du tracé de `s` à `e`.
     fn points_trace(&self, s: usize, e: usize, niveau: usize) -> Vec<P> {
-        let pas = [24, 12, 6, 3][niveau.min(3)];
+        let max = PAS_MAX[niveau.min(3)];
+        let tol = self.tolerance(niveau);
         let d = self.point(s).unwrap_or_default();
         let mut l = vec![d];
         let mut prec = d;
@@ -644,6 +673,7 @@ impl Profil {
             match g {
                 Segment::Ligne(p) | Segment::Saut(p) => l.push(*p),
                 Segment::Courbe(a, b, p) => {
+                    let pas = pas_courbe(prec, *a, *b, *p, tol, max);
                     for k in 1..=pas {
                         let t = k as f64 / pas as f64;
                         let u = 1.0 - t;
