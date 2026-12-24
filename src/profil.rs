@@ -694,9 +694,50 @@ impl Profil {
     }
 
     /// Ce qui l'empêche de servir de section fermée, s'il y a lieu.
+    /// Fermé, les contours de chaque tracé (2.80), orientés par la règle
+    /// pair-impair : un contour entouré d'un nombre pair d'autres est de la
+    /// matière (sens direct), d'un nombre impair un trou (sens inverse).
+    pub fn contours(&self, niveau: usize) -> Vec<Vec<P>> {
+        let mut l = self.traces_points(niveau);
+        let profondeurs = profondeurs(&l);
+        for (c, d) in l.iter_mut().zip(profondeurs) {
+            let direct = aire(c) >= 0.0;
+            if direct != (d % 2 == 0) && c.len() > 1 {
+                c[1..].reverse();
+            }
+        }
+        l
+    }
+
+    /// L'aire de la matière (2.80) : les contours de matière moins les trous.
+    pub fn aire_matiere(&self) -> f64 {
+        self.contours(0).iter().map(|c| aire(c)).sum()
+    }
+
     pub fn defaut(&self) -> Option<String> {
-        if self.ferme && self.traces().len() > 1 {
-            return Some(format!("{} contours fermés : les trous ne sont pas encore pris en charge", self.traces().len()));
+        let n = self.traces().len();
+        if self.ferme && n > 1 {
+            // Chaque contour pour lui-même, puis deux à deux (2.80)
+            let l = self.traces_points(0);
+            for (i, c) in l.iter().enumerate() {
+                if c.len() < 3 {
+                    return Some(format!("le contour {} a moins de trois points", i + 1));
+                }
+                if aire(c).abs() < 1e-9 {
+                    return Some(format!("le contour {} n'a pas d'aire", i + 1));
+                }
+                if croise(c) {
+                    return Some(format!("le contour {} se croise", i + 1));
+                }
+            }
+            for i in 0..n {
+                for j in i + 1..n {
+                    if se_coupent(&l[i], &l[j]) {
+                        return Some(format!("les contours {} et {} se coupent", i + 1, j + 1));
+                    }
+                }
+            }
+            return None;
         }
         let l = self.points(0);
         if self.ferme && l.len() < 3 {
@@ -721,6 +762,165 @@ impl Profil {
 pub fn aire(l: &[P]) -> f64 {
     let n = l.len();
     (0..n).map(|i| l[i][0] * l[(i + 1) % n][1] - l[(i + 1) % n][0] * l[i][1]).sum::<f64>() / 2.0
+}
+
+/// Le point `q` est-il dans le contour fermé `l` ? (rayon vers +x)
+fn dans(q: P, l: &[P]) -> bool {
+    let n = l.len();
+    let mut d = false;
+    for i in 0..n {
+        let (a, b) = (l[i], l[(i + 1) % n]);
+        if (a[1] > q[1]) != (b[1] > q[1]) && q[0] < a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            d = !d;
+        }
+    }
+    d
+}
+
+/// Combien de contours entourent chacun (2.80) : pris au milieu de son
+/// premier côté, pour ne pas tomber sur un sommet partagé.
+fn profondeurs(l: &[Vec<P>]) -> Vec<usize> {
+    l.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let Some(&a) = c.first() else { return 0 };
+            let b = c.get(1).copied().unwrap_or(a);
+            let q = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            l.iter().enumerate().filter(|&(j, o)| j != i && o.len() >= 3 && dans(q, o)).count()
+        })
+        .collect()
+}
+
+/// Deux côtés se coupent-ils franchement ?
+fn coupe(a: P, b: P, c: P, d: P) -> bool {
+    let (d1, d2, d3, d4) = (vect(c, d, a), vect(c, d, b), vect(a, b, c), vect(a, b, d));
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+/// Deux contours fermés se coupent-ils ? (2.80)
+fn se_coupent(l: &[P], m: &[P]) -> bool {
+    let (n, k) = (l.len(), m.len());
+    (0..n).any(|i| (0..k).any(|j| coupe(l[i], l[(i + 1) % n], m[j], m[(j + 1) % k])))
+}
+
+/// Les contours d'un profil fermé (orientés par `Profil::contours`) en
+/// triangles (2.80) : chaque trou est relié à la matière qui l'entoure par
+/// une coupure, puis le tout est découpé en oreilles. Rend les points et les
+/// triangles.
+pub fn trianguler_avec_trous(contours: &[Vec<P>]) -> (Vec<P>, Vec<[usize; 3]>) {
+    let prof = profondeurs(contours);
+    let mut points = Vec::new();
+    let mut tris = Vec::new();
+    for (i, ext) in contours.iter().enumerate() {
+        if prof[i] % 2 == 1 || ext.len() < 3 {
+            continue;
+        }
+        // Ses trous : un cran plus profonds, et dedans
+        let mut trous: Vec<&Vec<P>> = contours
+            .iter()
+            .enumerate()
+            .filter(|&(j, c)| j != i && prof[j] == prof[i] + 1 && c.len() >= 3 && c.first().is_some_and(|q| dans(*q, ext)))
+            .map(|(_, c)| c)
+            .collect();
+        // Les trous les plus à droite d'abord
+        let xmax = |c: &Vec<P>| c.iter().map(|q| q[0]).fold(f64::MIN, f64::max);
+        trous.sort_by(|a, b| xmax(b).total_cmp(&xmax(a)));
+        let mut poly: Vec<P> = ext.clone();
+        for (t, h) in trous.iter().enumerate() {
+            let im = (0..h.len()).max_by(|&a, &b| h[a][0].total_cmp(&h[b][0])).unwrap_or(0);
+            let m = h[im];
+            // Le sommet du contour le plus proche que la coupure atteint sans
+            // traverser de côté (ni du contour, ni des trous restants)
+            let mut ordre: Vec<usize> = (0..poly.len()).collect();
+            ordre.sort_by(|&a, &b| {
+                let d = |q: P| (q[0] - m[0]).powi(2) + (q[1] - m[1]).powi(2);
+                d(poly[a]).total_cmp(&d(poly[b]))
+            });
+            let libre = |v: P| {
+                let n = poly.len();
+                let bord = (0..n).any(|i| {
+                    let (a, b) = (poly[i], poly[(i + 1) % n]);
+                    a != v && b != v && coupe(m, v, a, b)
+                });
+                let autres = trous[t..].iter().any(|o| {
+                    let k = o.len();
+                    (0..k).any(|j| {
+                        let (a, b) = (o[j], o[(j + 1) % k]);
+                        a != m && b != m && coupe(m, v, a, b)
+                    })
+                });
+                !bord && !autres
+            };
+            let Some(&iv) = ordre.iter().find(|&&iv| libre(poly[iv])) else { continue };
+            let v = poly[iv];
+            let mut nouveau: Vec<P> = poly[..=iv].to_vec();
+            for k in 0..=h.len() {
+                nouveau.push(h[(im + k) % h.len()]);
+            }
+            nouveau.push(v);
+            nouveau.extend_from_slice(&poly[iv + 1..]);
+            poly = nouveau;
+        }
+        let base = points.len();
+        for [a, b, c] in oreilles(&poly) {
+            tris.push([base + a, base + b, base + c]);
+        }
+        points.extend(poly);
+    }
+    (points, tris)
+}
+
+/// Les oreilles d'un contour qui peut repasser par les mêmes points (les
+/// coupures vers les trous) : un point confondu avec un coin du triangle ne
+/// l'empêche pas d'être une oreille.
+fn oreilles(l: &[P]) -> Vec<[usize; 3]> {
+    let mut reste: Vec<usize> = (0..l.len()).collect();
+    let mut tris = Vec::new();
+    let mut garde = 0;
+    while reste.len() > 3 {
+        let n = reste.len();
+        let mut coupe_faite = false;
+        for i in 0..n {
+            let (ia, ib, ic) = (reste[(i + n - 1) % n], reste[i], reste[(i + 1) % n]);
+            let (a, b, c) = (l[ia], l[ib], l[ic]);
+            if vect(a, b, c) <= 1e-12 {
+                continue;
+            }
+            let dedans = reste.iter().any(|&j| {
+                let q = l[j];
+                j != ia && j != ib && j != ic && q != a && q != b && q != c && vect(a, b, q) >= 0.0 && vect(b, c, q) >= 0.0 && vect(c, a, q) >= 0.0
+            });
+            if dedans {
+                continue;
+            }
+            tris.push([ia, ib, ic]);
+            reste.remove(i);
+            coupe_faite = true;
+            break;
+        }
+        if !coupe_faite {
+            // Plus d'oreille franche : le sommet le plus plat part sans triangle
+            garde += 1;
+            if garde > l.len() {
+                break;
+            }
+            let n = reste.len();
+            let plat = (0..n).min_by(|&i, &j| {
+                let f = |i: usize| vect(l[reste[(i + n - 1) % n]], l[reste[i]], l[reste[(i + 1) % n]]).abs();
+                f(i).total_cmp(&f(j))
+            });
+            match plat {
+                Some(i) => {
+                    reste.remove(i);
+                }
+                None => break,
+            }
+        }
+    }
+    if reste.len() == 3 && vect(l[reste[0]], l[reste[1]], l[reste[2]]) > 1e-12 {
+        tris.push([reste[0], reste[1], reste[2]]);
+    }
+    tris
 }
 
 fn vect(o: P, a: P, b: P) -> f64 {

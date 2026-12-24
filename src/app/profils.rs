@@ -101,6 +101,8 @@ enum GesteProfil {
     CentreForme(bool),
     /// Remplacer le contour par la forme.
     Remplacer,
+    /// Ajouter la forme au profil, comme un tracé de plus (2.80).
+    AjouterForme,
     /// Le type d'un point (2.00).
     TypeNoeud(usize, Noeud),
 }
@@ -849,6 +851,7 @@ impl App {
                 }
             }
             GesteProfil::Remplacer => self.remplacer_contour()?,
+            GesteProfil::AjouterForme => self.ajouter_forme()?,
             GesteProfil::TypeNoeud(k, t) => self.modifier_copie(|p| typer_noeud(p, k, t))?,
         }
         Ok(None)
@@ -863,6 +866,20 @@ impl App {
             p.segments = n.segments;
             p.noeuds = n.noeuds;
             p.ferme = true;
+            Ok(())
+        })?;
+        self.profil_choix = None;
+        Ok(())
+    }
+
+    /// Ajoute la forme en réglage au profil choisi, comme un tracé de plus
+    /// (2.80) : dans un contour fermé, elle y fait un trou.
+    fn ajouter_forme(&mut self) -> Result<(), String> {
+        let n = self.profil_forme.ok_or("aucune forme")?.contour()?;
+        self.modifier_copie(|p| {
+            let mut t = p.decouper();
+            t.extend(n.decouper());
+            p.recomposer(t);
             Ok(())
         })?;
         self.profil_choix = None;
@@ -1114,11 +1131,12 @@ impl App {
         }
         // Fermé, l'intérieur légèrement teinté : la surface qu'une procédure
         // prendra (2.60)
+        // (les trous laissés vides, 2.80)
         if p.ferme && p.defaut().is_none() {
-            let l = p.points(0);
+            let (l, tris) = crate::profil::trianguler_avec_trous(&p.contours(0));
             let mut fond = col.accent;
             fond[3] = 34;
-            for [a, b2, c2] in crate::profil::trianguler(&l) {
+            for [a, b2, c2] in tris {
                 cx.dl.triangle(ecran(l[a]), ecran(l[b2]), ecran(l[c2]), fond);
             }
         }
@@ -1156,14 +1174,15 @@ impl App {
                 }
             }
         }
-        // Les points ; le départ en carré
+        // Les points ; le départ de chaque tracé en carré (2.80)
+        let departs: Vec<usize> = p.traces().iter().map(|t| t.0).collect();
         for kp in points_pris(&p) {
             let Some(q) = p.point(kp) else { continue };
             let e = ecran(q);
             let sel = choix == Some(ChoixProfil::Point(kp));
             let r = if sel { 7.0 * dp } else { 5.0 * dp };
             let teinte = if sel { col.accent } else { col.texte };
-            if kp == 0 {
+            if kp == 0 || departs.contains(&kp) {
                 cx.dl.rrect(Rect::new(e[0] - r, e[1] - r, 2.0 * r, 2.0 * r), 1.5 * dp, teinte);
             } else {
                 disque(cx, e, r, teinte);
@@ -1318,6 +1337,8 @@ impl App {
         }
         if let Some(d) = p.defaut() {
             cx.note(&mut b, &format!("Inutilisable comme section : {d}."));
+        } else if p.ferme && p.traces().len() > 1 {
+            cx.note(&mut b, "Les procédures ne voient encore que le contour 1.");
         }
         // Les notes d'aide, à la fin de l'atelier (2.40)
         let mut aide: Vec<&str> = Vec::new();
@@ -1396,7 +1417,7 @@ impl App {
         }
         // L'aire, à côté du switch, quand le contour fermé en a une (2.60)
         if p.ferme && p.defaut().is_none() {
-            let a = crate::profil::aire(&p.points(0)).abs();
+            let a = p.aire_matiere().abs();
             cx.text_right(b.x + b.w, (y0 + b.y) / 2.0, &format!("aire : {} mm²", fr(net((a * 100.0).round() / 100.0))), 14.0, col.pale);
         }
         if let Some(k) = pas_choisi {
@@ -1423,8 +1444,9 @@ impl App {
                 Some(_) => geste = Some(GesteProfil::CentreForme(false)),
                 None => {}
             }
-            match cx.liens(&mut b, lien(32), &["Remplacer le contour", "Fermer"]) {
+            match cx.liens(&mut b, lien(32), &["Remplacer le contour", "Ajouter au profil", "Fermer"]) {
                 Some(0) => geste = Some(GesteProfil::Remplacer),
+                Some(1) => geste = Some(GesteProfil::AjouterForme),
                 Some(_) => geste = Some(GesteProfil::Forme(None)),
                 None => {}
             }
@@ -1576,7 +1598,7 @@ impl App {
                     if let Some(d) = p.defaut() {
                         l.push(format!("  défaut : {d}"));
                     } else if p.ferme {
-                        l.push(format!("  aire : {} mm²", fr(net((crate::profil::aire(&p.points(0)).abs() * 100.0).round() / 100.0))));
+                        l.push(format!("  aire : {} mm²", fr(net((p.aire_matiere().abs() * 100.0).round() / 100.0))));
                     }
                     l.push(format!("  choisi : {:?}", s.profil_choix));
                     if let Some((i, d)) = s.profil_insertion {
@@ -1781,11 +1803,13 @@ impl App {
                 Ok(etat(self))
             }
             "profil-forme" => {
-                // profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy]
-                let usage = "profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy]";
+                // profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter]
+                let usage = "profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter]";
                 let forme = m.get(1).and_then(|x| Forme::de_nom(x)).ok_or(usage)?;
                 let n = forme.cotes().1;
-                let v: Vec<f64> = m[2..].iter().map(|x| lire_nombre(x)).collect::<Result<_, _>>()?;
+                let ajouter = m.last().is_some_and(|x| x == "ajouter");
+                let fin = m.len() - usize::from(ajouter);
+                let v: Vec<f64> = m[2..fin].iter().map(|x| lire_nombre(x)).collect::<Result<_, _>>()?;
                 if v.len() != n && v.len() != n + 2 {
                     return Err(usage.into());
                 }
@@ -1796,7 +1820,11 @@ impl App {
                 }
                 fp.contour()?;
                 self.profil_forme = Some(fp);
-                self.remplacer_contour()?;
+                if ajouter {
+                    self.ajouter_forme()?;
+                } else {
+                    self.remplacer_contour()?;
+                }
                 Ok(etat(self))
             }
             "profil-vue" => {

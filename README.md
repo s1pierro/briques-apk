@@ -216,7 +216,10 @@ son aire s'affiche à côté du choix fermé / ouvert ; ouvert, un anneau marque
 son arrivée, même quand elle revient sur le départ. Ouvert, un profil peut
 faire plusieurs lignes (des tracés) : *Supprimer le segment* coupe un tracé en
 deux, ou ouvre sa boucle, et *Retirer avec ses segments* enlève un point avec
-ses deux segments. Une procédure reçoit un profil par un paramètre
+ses deux segments. Fermé, chaque tracé est un contour, et un contour posé dans
+un autre y fait un trou (règle pair-impair : la teinte et l'aire en tiennent
+compte) ; *Ajouter au profil*, dans la rubrique Forme, pose la forme réglée
+comme un tracé de plus. Une procédure reçoit un profil par un paramètre
 `profil`, découpé en points selon le niveau de détail
 (`reechantillonner`, `extruder`, `accorder`, `melanger`, `lofter` ;
 procédures de départ « Extrusion de profil » et « Transition », qui passe d'un
