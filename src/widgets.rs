@@ -787,7 +787,7 @@ impl Cx<'_> {
     /// Une ligne de liste à deux étages (2.10) : le nom sur toute la largeur, la
     /// légende dessous, plus petite et pâle ; aussi haute que les deux, pour un
     /// toucher aussi large qu'une ligne simple sans son vide. Vrai au toucher.
-    pub fn ligne_double(&mut self, b: &mut Body, id: Id, titre: &str, legende: &str, selected: bool) -> bool {
+    pub fn ligne_double(&mut self, b: &mut Body, id: Id, titre: &str, swatch: Option<Color>, legende: &str, selected: bool) -> bool {
         let (dp, c) = (self.dp, self.couleurs());
         let (t1, t2) = (16.0, 13.5);
         let (h1, h2) = (self.px(t1) * 1.15, if legende.is_empty() { 0.0 } else { self.px(t2) * 1.15 });
@@ -797,11 +797,19 @@ impl Cx<'_> {
         if self.ui.pressed(id) || selected {
             self.dl.rrect(r.inset(2.0 * dp), self.theme.rayon(r.h) * 0.45, c.puce);
         }
-        let titre = self.raccourcir(titre, t1, b.w);
-        self.label(b.x, r.y + marge + h1 / 2.0, &titre, t1, if selected { c.accent } else { c.texte });
+        // La pastille, centrée sur les deux étages
+        let mut x = b.x;
+        if let Some(sw) = swatch {
+            let s = 22.0 * dp;
+            self.dl.rrect(Rect::new(x, r.cy() - s / 2.0, s, s), s * 0.27 * self.theme.arrondi.max(0.2), sw);
+            x += s + 10.0 * dp;
+        }
+        let w = b.x + b.w - x;
+        let titre = self.raccourcir(titre, t1, w);
+        self.label(x, r.y + marge + h1 / 2.0, &titre, t1, if selected { c.accent } else { c.texte });
         if !legende.is_empty() {
-            let legende = self.raccourcir(legende, t2, b.w);
-            self.label(b.x, r.y + marge + h1 + h2 / 2.0, &legende, t2, c.pale);
+            let legende = self.raccourcir(legende, t2, w);
+            self.label(x, r.y + marge + h1 + h2 / 2.0, &legende, t2, c.pale);
         }
         b.y += r.h;
         clicked
@@ -943,21 +951,35 @@ impl Cx<'_> {
     /// Une rangée de liens texte, passant à la ligne s'il le faut. Renvoie le rang du
     /// lien touché.
     pub fn liens(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {
-        self.liens_dans(b, id, liens, 36.0, 20.0)
+        self.liens_dans(b, id, liens, 36.0, 20.0, false)
     }
 
     /// Des liens serrés, pour les ateliers : rangées moins hautes, moins espacés.
     pub fn liens_serres(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {
-        self.liens_dans(b, id, liens, 28.0, 16.0)
+        self.liens_dans(b, id, liens, 28.0, 16.0, false)
     }
 
-    fn liens_dans(&mut self, b: &mut Body, id: Id, liens: &[&str], hauteur: f32, ecart: f32) -> Option<usize> {
+    /// Une rangée de choix (2.10.1) : les éléments en couleur normale, ceux qui
+    /// sont choisis (écrits « [nom] ») en couleur d'accent, sans les crochets.
+    pub fn choix(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {
+        self.liens_dans(b, id, liens, 36.0, 20.0, true)
+    }
+
+    /// Des choix serrés, pour les ateliers.
+    pub fn choix_serres(&mut self, b: &mut Body, id: Id, liens: &[&str]) -> Option<usize> {
+        self.liens_dans(b, id, liens, 28.0, 16.0, true)
+    }
+
+    fn liens_dans(&mut self, b: &mut Body, id: Id, liens: &[&str], hauteur: f32, ecart: f32, choix: bool) -> Option<usize> {
         let (dp, c) = (self.dp, self.couleurs());
         let h = hauteur * dp * self.theme.texte;
         let ecart = ecart * dp;
         let (mut x, mut y) = (b.x, b.y);
         let mut touche = None;
         for (i, l) in liens.iter().enumerate() {
+            // Un choix : « [nom] » est l'élément choisi
+            let choisi = choix && l.len() > 2 && l.starts_with('[') && l.ends_with(']');
+            let l = if choisi { &l[1..l.len() - 1] } else { *l };
             let w = self.measure(l, 15.0);
             if x > b.x && x + w > b.x + b.w {
                 (x, y) = (b.x, y + h);
@@ -967,7 +989,13 @@ impl Cx<'_> {
             if self.ui.click(k, zone, Some(b.id)) {
                 touche = Some(i);
             }
-            self.label(x, y + h / 2.0, l, 15.0, if self.ui.pressed(k) { c.texte } else { c.accent });
+            let teinte = match (self.ui.pressed(k), choix && !choisi) {
+                (true, true) => c.accent,
+                (true, false) => c.texte,
+                (false, true) => c.texte,
+                (false, false) => c.accent,
+            };
+            self.label(x, y + h / 2.0, l, 15.0, teinte);
             x += w + ecart;
         }
         b.y = y + h;

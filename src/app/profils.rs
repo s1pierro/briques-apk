@@ -892,7 +892,7 @@ impl App {
             cx.note(&mut b, "Aucun profil choisi : en toucher un ci-dessous ou dans le panneau Profils.");
             let mut choix = None;
             for (i, x) in self.bibliotheque_profils().iter().enumerate() {
-                if cx.ligne_double(&mut b, sub_id(LIENS_PROFIL, f as usize * 10_000 + 100 + i), &x.nom, &resume(x), false) {
+                if cx.ligne_double(&mut b, sub_id(LIENS_PROFIL, f as usize * 10_000 + 100 + i), &x.nom, None, &resume(x), false) {
                     choix = Some(x.id.clone());
                 }
             }
@@ -1093,7 +1093,7 @@ impl App {
                     let actuel = p.noeud(kp);
                     let t: Vec<String> = Noeud::TOUS.iter().map(|x| if *x == actuel { format!("[{}]", x.nom()) } else { x.nom().to_string() }).collect();
                     cx.note(&mut b, "Nœud :");
-                    if let Some(i) = cx.liens(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    if let Some(i) = cx.choix(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                         geste = Some(GesteProfil::TypeNoeud(kp, Noeud::TOUS[i]));
                     }
                 }
@@ -1118,14 +1118,14 @@ impl App {
             _ => cx.note(&mut b, "Toucher un point pour le glisser ou le régler, un segment pour le choisir."),
         }
         let t = if p.ferme { ["[fermé]", "ouvert"] } else { ["fermé", "[ouvert]"] };
-        match cx.liens(&mut b, lien(3), &t) {
+        match cx.choix(&mut b, lien(3), &t) {
             Some(0) if !p.ferme => geste = Some(GesteProfil::Fermer(true)),
             Some(1) if p.ferme => geste = Some(GesteProfil::Fermer(false)),
             _ => {}
         }
         cx.note(&mut b, "Grille, en mm :");
         let t: Vec<String> = PAS.iter().map(|x| if (x - self.profil_pas).abs() < 1e-12 { format!("[{}]", fr(*x)) } else { fr(*x) }).collect();
-        if let Some(k) = cx.liens(&mut b, lien(4), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(k) = cx.choix(&mut b, lien(4), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             geste = Some(GesteProfil::Pas(PAS[k]));
         }
         if cx.liens(&mut b, lien(5), &["Recadrer"]).is_some() {
@@ -1135,7 +1135,7 @@ impl App {
         let forme = self.profil_forme;
         cx.note(&mut b, "Forme :");
         let t: Vec<String> = Forme::TOUTES.iter().map(|x| if forme.is_some_and(|fp| fp.forme == *x) { format!("[{}]", x.nom()) } else { x.nom().to_string() }).collect();
-        if let Some(k) = cx.liens(&mut b, lien(30), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(k) = cx.choix(&mut b, lien(30), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             let x = Forme::TOUTES[k];
             geste = Some(GesteProfil::Forme((forme.map(|fp| fp.forme) != Some(x)).then_some(x)));
         }
@@ -1218,7 +1218,7 @@ impl App {
             let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
             let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
             let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.ligne_double(&mut b, sub_id(PANNEAU_PROFILS, 100 + i), &vu.nom, &info, est) {
+            if cx.ligne_double(&mut b, sub_id(PANNEAU_PROFILS, 100 + i), &vu.nom, None, &info, est) {
                 choix = Some(if est { None } else { Some(x.id.clone()) });
             }
             if !est {

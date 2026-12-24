@@ -851,7 +851,7 @@ impl App {
             cx.note(&mut b, "Aucun réseau choisi : en toucher un ci-dessous ou dans le panneau Profils et réseaux.");
             let mut choix = None;
             for (i, x) in self.bibliotheque_reseaux().iter().enumerate() {
-                if cx.ligne_double(&mut b, sub_id(LIENS_RESEAU, f as usize * 10_000 + 100 + i), &x.nom, &resume(x), false) {
+                if cx.ligne_double(&mut b, sub_id(LIENS_RESEAU, f as usize * 10_000 + 100 + i), &x.nom, None, &resume(x), false) {
                     choix = Some(x.id.clone());
                 }
             }
@@ -1080,7 +1080,7 @@ impl App {
         let vues: [(&str, bool); 5] = [("3D", axe.is_none()), ("Iso", false), ("Côté", axe.is_some_and(|a| a.plan == Plan::XY)), ("Dessus", axe.is_some_and(|a| a.plan == Plan::XZ)), ("Face", axe.is_some_and(|a| a.plan == Plan::ZY))];
         let t: Vec<String> = vues.iter().map(|(n, x)| if *x { format!("[{n}]") } else { n.to_string() }).collect();
         cx.note(&mut b, "Vue :");
-        match cx.liens(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        match cx.choix(&mut b, lien(7), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             Some(0) => geste = Some(GesteReseau::Vue(None)),
             Some(1) => geste = Some(GesteReseau::Iso),
             Some(k) => geste = Some(GesteReseau::Vue(Some(Plan::TOUS[k - 2]))),
@@ -1107,7 +1107,7 @@ impl App {
         }
         cx.note(&mut b, "Grille, en mm :");
         let t: Vec<String> = PAS.iter().map(|x| if (x - self.reseau_pas).abs() < 1e-12 { format!("[{}]", fr(*x)) } else { fr(*x) }).collect();
-        if let Some(k) = cx.liens(&mut b, lien(5), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(k) = cx.choix(&mut b, lien(5), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             geste = Some(GesteReseau::Pas(PAS[k]));
         }
         if modifie {
@@ -1154,7 +1154,7 @@ impl App {
             let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
             let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
             let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.ligne_double(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, &info, est) {
+            if cx.ligne_double(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, None, &info, est) {
                 choix = Some(if est { None } else { Some(x.id.clone()) });
             }
             if !est {

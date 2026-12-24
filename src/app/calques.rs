@@ -77,7 +77,7 @@ pub(super) fn corps_calque(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie
                     cx.note(b, "A et B se glissent au doigt. Leur distance réelle :");
                     rangee_champs(cx, b, saisie, clavier, nouvelle, cle, "en mm", vec![(champ, fr((vu * 100.0).round() / 100.0))], 0, objet);
                     let t = [if e.horizontale { "[A–B horizontal]" } else { "A–B horizontal" }, if e.origine { "[A sur l'origine]" } else { "A sur l'origine" }];
-                    match cx.liens(b, lien(2), &t) {
+                    match cx.choix(b, lien(2), &t) {
                         Some(0) => geste = Some(GesteCalque::Horizontale(!e.horizontale)),
                         Some(_) => geste = Some(GesteCalque::Origine(!e.origine)),
                         None => {}
@@ -94,14 +94,17 @@ pub(super) fn corps_calque(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie
                             if (x - cq.opacite).abs() < 1e-9 { format!("[{s}]") } else { s }
                         })
                         .collect();
-                    if let Some(k) = cx.liens(b, lien(4), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    if let Some(k) = cx.choix(b, lien(4), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                         geste = Some(GesteCalque::Opacite(OPACITES[k]));
                     }
-                    let deplacer = if e.deplacer { "[Déplacer]" } else { "Déplacer" };
-                    match cx.liens(b, lien(5), &["Caler", deplacer, "Tourner d'un quart", if cq.miroir { "[Miroir]" } else { "Miroir" }]) {
+                    // Les actions en accent, les bascules (Déplacer, Miroir) à part
+                    match cx.liens(b, lien(5), &["Caler", "Tourner d'un quart"]) {
                         Some(0) => geste = Some(GesteCalque::Caler(true)),
-                        Some(1) => geste = Some(GesteCalque::Deplacer(!e.deplacer)),
-                        Some(2) => geste = Some(GesteCalque::Tourner),
+                        Some(_) => geste = Some(GesteCalque::Tourner),
+                        None => {}
+                    }
+                    match cx.choix(b, lien(9), &[if e.deplacer { "[Déplacer]" } else { "Déplacer" }, if cq.miroir { "[Miroir]" } else { "Miroir" }]) {
+                        Some(0) => geste = Some(GesteCalque::Deplacer(!e.deplacer)),
                         Some(_) => geste = Some(GesteCalque::Miroir),
                         None => {}
                     }

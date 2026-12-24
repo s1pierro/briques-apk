@@ -64,7 +64,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], profil-noeud <k> [libre|lisse|sym|auto] (type du point), profil-supprimer-point <k>, profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] (remplace le contour), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer|c1 x y|c2 x y], profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau <id>] (copies de la brique : état, ou reprise de la bibliothèque), profil-supprimer-point <k>, profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] (remplace le contour), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), catalogue [relire], meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type|liaison>, meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i>, meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|bornes i min max pas|amortissement i v>, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 13] = [
@@ -2067,7 +2067,7 @@ impl App {
         cx.section(b, "IMPORTER UN MAILLAGE");
         let a = self.import_analyse.as_ref();
         let noms: Vec<String> = self.import_fichiers.iter().map(|f| choix(f.clone(), a.is_some_and(|a| &a.fichier == f))).collect();
-        if let Some(i) = cx.liens(b, sub_id(IMPORT, 0), &noms.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(i) = cx.choix(b, sub_id(IMPORT, 0), &noms.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             g = Some(GesteImport::Fichier(self.import_fichiers[i].clone()));
         }
         let Some(a) = a else {
@@ -2083,12 +2083,12 @@ impl App {
         }
         cx.note(b, "Échelle (un OBJ est souvent en millimètres) :");
         let e: Vec<String> = ECHELLES.iter().map(|x| choix(format!("× {}", fr(*x)), *x == a.echelle)).collect();
-        if let Some(i) = cx.liens(b, sub_id(IMPORT, 1), &e.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(i) = cx.choix(b, sub_id(IMPORT, 1), &e.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             g = Some(GesteImport::Echelle(ECHELLES[i]));
         }
         cx.note(b, "Origine :");
         let o: Vec<String> = Origine::TOUTES.iter().map(|x| choix(x.nom().into(), *x == a.origine)).collect();
-        if let Some(i) = cx.liens(b, sub_id(IMPORT, 2), &o.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+        if let Some(i) = cx.choix(b, sub_id(IMPORT, 2), &o.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
             g = Some(GesteImport::Origine(Origine::TOUTES[i]));
         }
         if let Some(i) = cx.liens(b, sub_id(IMPORT, 3), &["Ajouter à la brique", "Nouvelle brique"]) {
@@ -2487,7 +2487,7 @@ impl App {
         // Un aspect choisi : (étape, sinon la brique ; aspect, vide pour aucun)
         let mut aspect_choisi: Option<(Option<String>, String)> = None;
         let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
-        // Les liens « aucun · brut de fonte · … », celui en place entre crochets
+        // Les choix « aucun · brut de fonte · … », celui en place en accent
         let liens_aspects = |actuel: &str| -> Vec<String> {
             std::iter::once(("".to_string(), "aucun".to_string())).chain(aspects.iter().cloned()).map(|(id, nom)| if id == actuel { format!("[{nom}]") } else { nom }).collect()
         };
@@ -2513,7 +2513,7 @@ impl App {
             if !aspects.is_empty() {
                 cx.note(&mut b, "Aspect de la brique (ses faces sans aspect propre) :");
                 let l = liens_aspects(&e.brique.aspect);
-                if let Some(k) = cx.liens(&mut b, sub_id(ASPECT_BRIQUE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                if let Some(k) = cx.choix(&mut b, sub_id(ASPECT_BRIQUE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                     aspect_choisi = Some((None, if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
                 }
             }
@@ -2646,7 +2646,7 @@ impl App {
             if !aspects.is_empty() && (structure::PRIMITIVES.contains(&et.genre.as_str()) || et.genre == "maillage" || et.genre == "procedure") {
                 cx.note(&mut b, "Aspect (une soustraction imprime celui de son outil) :");
                 let l = liens_aspects(&et.aspect);
-                if let Some(k) = cx.liens(&mut b, sub_id(ASPECT_ETAPE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                if let Some(k) = cx.choix(&mut b, sub_id(ASPECT_ETAPE, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                     aspect_choisi = Some((Some(et.id.clone()), if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
                 }
             }
@@ -4532,7 +4532,7 @@ impl App {
                 for (i, br) in c.briques().iter().enumerate() {
                     let choisie = self.brique_choisie() == Some(&br.id);
                     let info = format!("{} slots", br.slots.iter().map(|s| s.compte()).sum::<usize>());
-                    if cx.row_info(&mut b, sub_id(LIGNES, i), &br.nom, Some(self.teinte_brique(br)), &info, choisie) {
+                    if cx.ligne_double(&mut b, sub_id(LIGNES, i), &br.nom, Some(self.teinte_brique(br)), &info, choisie) {
                         choix_brique = Some(if choisie { None } else { Some(br.id.clone()) });
                     }
                     if !choisie {
@@ -4651,7 +4651,7 @@ impl App {
                 let montree = self.verse_de(self.active).map(|v| v.assemblage.id.clone()).filter(|id| !id.is_empty());
                 for (i, k) in c.constructions.iter().enumerate() {
                     let est = montree.as_ref() == Some(&k.id);
-                    if cx.row_info(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &briques(k.instances.len(), false), est) {
+                    if cx.ligne_double(&mut b, sub_id(LIGNES, 400 + i), &k.nom, None, &briques(k.instances.len(), false), est) {
                         importer = Some(i);
                     }
                     if !est {
@@ -4890,7 +4890,7 @@ impl App {
                 1 => "1 brique".to_string(),
                 n => format!("{n} briques"),
             });
-            if cx.row_info(&mut b, sub_id(PANNEAU_ASPECTS, 100 + i), &a.nom, Some(a.couleur), &info, est) {
+            if cx.ligne_double(&mut b, sub_id(PANNEAU_ASPECTS, 100 + i), &a.nom, Some(a.couleur), &info, est) {
                 choix = Some(if est { None } else { Some(a.id.clone()) });
             }
             if !est {
@@ -4933,7 +4933,7 @@ impl App {
             }
             let niveaux = [("mat", 0.0), ("satiné", 0.3), ("brillant", 0.6), ("poli", 0.9)];
             let l: Vec<String> = niveaux.iter().map(|(n, x)| if (a.brillance - x).abs() < 1e-9 { format!("[{n}]") } else { n.to_string() }).collect();
-            if let Some(k) = cx.liens(&mut b, sub_id(PANNEAU_ASPECTS, 3), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            if let Some(k) = cx.choix(&mut b, sub_id(PANNEAU_ASPECTS, 3), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                 reglage = Some((2, niveaux[k].1.to_string()));
             }
             cx.note(&mut b, &match usages.len() {

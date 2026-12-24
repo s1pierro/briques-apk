@@ -101,7 +101,7 @@ impl App {
         for (i, t) in m.types.iter().enumerate() {
             let usagers: Vec<&str> = briques.iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).map(|br| br.nom.as_str()).collect();
             let est = choix.as_deref() == Some(t.id.as_str());
-            if cx.row_info(b, sub_id(LIGNES_MECA, i), &t.nom, None, &super::briques(usagers.len(), false), est) {
+            if cx.ligne_double(b, sub_id(LIGNES_MECA, i), &t.nom, None, &super::briques(usagers.len(), false), est) {
                 geste = Some(GesteMeca::Choisir(if est { None } else { Some(t.id.clone()) }));
             }
             if !est {
@@ -125,10 +125,8 @@ impl App {
         if !inconnus.is_empty() {
             cx.section(b, "TYPES ABSENTS DE LA MÉCA");
             for (i, (t, br)) in inconnus.iter().enumerate() {
-                cx.row_info(b, sub_id(LIGNES_MECA, 200 + i), t, None, "", false);
-                if !br.is_empty() {
-                    cx.note(b, &format!("Utilisé par {}", br.join(", ")));
-                }
+                let usage = if br.is_empty() { String::new() } else { format!("Utilisé par {}", br.join(", ")) };
+                cx.ligne_double(b, sub_id(LIGNES_MECA, 200 + i), t, None, &usage, false);
             }
         }
         // Les liaisons
@@ -138,7 +136,7 @@ impl App {
         for (i, l) in m.liaisons.iter().enumerate() {
             let est = choix.as_deref() == Some(l.id.as_str());
             let genre = if l.genre == "weld" { "soudée".to_string() } else { format!("{} ddl", l.ddl.len()) };
-            if cx.row_info(b, sub_id(LIGNES_MECA, 300 + i), &l.nom, None, &genre, est) {
+            if cx.ligne_double(b, sub_id(LIGNES_MECA, 300 + i), &l.nom, None, &genre, est) {
                 geste = Some(GesteMeca::Choisir(if est { None } else { Some(l.id.clone()) }));
             }
             let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{} + {}", nom_type(a), nom_type(z))).collect();

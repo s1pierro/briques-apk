@@ -118,6 +118,12 @@ fn nombre(s: &str) -> Option<f64> {
 }
 
 /// Lit l'en-tête d'un script ; l'id est le nom du fichier.
+/// Deux scripts pareils ligne à ligne (2.10.2) : une brique relit le sien sans
+/// le retour à la ligne final que le fichier de la bibliothèque garde.
+pub fn meme_texte(a: &str, b: &str) -> bool {
+    a.lines().eq(b.lines())
+}
+
 pub fn lire(id: &str, texte: &str) -> Procedure {
     let mut p = Procedure { id: id.into(), nom: id.into(), description: String::new(), echelle: ECHELLE, parametres: Vec::new(), texte: texte.into(), refus: Vec::new() };
     for (n, l) in texte.lines().enumerate() {

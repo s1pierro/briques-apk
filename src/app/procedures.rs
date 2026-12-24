@@ -211,7 +211,7 @@ impl App {
             let est = self.procedure_choisie.as_deref() == Some(p.id.as_str());
             let n = p.parametres.len();
             let info = if p.refus.is_empty() { format!("{n} paramètre{}", if n > 1 { "s" } else { "" }) } else { format!("en-tête : {} erreur{}", p.refus.len(), if p.refus.len() > 1 { "s" } else { "" }) };
-            if cx.row_info(&mut b, lien(i), &p.nom, None, &info, est) {
+            if cx.ligne_double(&mut b, lien(i), &p.nom, None, &info, est) {
                 choix = Some(if est { None } else { Some(p.id.clone()) });
             }
             if !est {
@@ -234,7 +234,7 @@ impl App {
                     Genre::Choix(l) => {
                         cx.note(&mut b, &if x.aide.is_empty() { format!("{} :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
                         let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
-                        if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                        if let Some(k) = cx.choix(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                             valeur = Some((x.nom.clone(), l[k].clone()));
                         }
                     }
@@ -244,7 +244,7 @@ impl App {
                             cx.note(&mut b, &format!("Réseau {v} absent de la bibliothèque."));
                         }
                         let t: Vec<String> = reseaux.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
-                        if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                        if let Some(k) = cx.choix(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                             valeur = Some((x.nom.clone(), reseaux[k].id.clone()));
                         }
                     }
@@ -254,7 +254,7 @@ impl App {
                             cx.note(&mut b, &format!("Profil {v} absent de la bibliothèque."));
                         }
                         let t: Vec<String> = profils.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
-                        if let Some(k) = cx.liens(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                        if let Some(k) = cx.choix(&mut b, lien(1000 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                             valeur = Some((x.nom.clone(), profils[k].id.clone()));
                         }
                     }
@@ -270,7 +270,7 @@ impl App {
             let k = self.echelle_essai(p);
             cx.note(&mut b, &format!("Échelle : 1 mm du script = {} unité", clair(k)));
             let t: Vec<String> = procedure::ECHELLES.iter().map(|e| if (e - k).abs() < 1e-12 { format!("[×{}]", clair(*e)) } else { format!("×{}", clair(*e)) }).collect();
-            if let Some(i) = cx.liens(&mut b, lien(2000), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            if let Some(i) = cx.choix(&mut b, lien(2000), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                 valeur = Some(("echelle".into(), format!("{}", procedure::ECHELLES[i])));
             }
             if !essai.is_empty() && cx.liens(&mut b, lien(2001), &["Valeurs par défaut"]).is_some() {

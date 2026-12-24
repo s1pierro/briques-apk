@@ -243,8 +243,8 @@ pub(super) enum GesteRecette {
 }
 
 /// Le sélecteur d'aspect : « Aspect : <nom> » et sa pastille, une ligne qui déplie
-/// ou replie la liste des aspects (« aucun » d'abord, celui en place entre
-/// crochets). Rend `Some(None)` au toucher de la ligne, `Some(Some(id))` à celui
+/// ou replie la liste des aspects (« aucun » d'abord, celui en place en
+/// accent). Rend `Some(None)` au toucher de la ligne, `Some(Some(id))` à celui
 /// d'un aspect de la liste (vide : aucun).
 /// Une ligne de l'atelier, comme celles du sélecteur d'aspect : une icône dans sa
 /// couleur à la place de la pastille, le libellé ; surlignée si elle est dépliée.
@@ -408,7 +408,7 @@ fn selecteur_aspect(cx: &mut Cx, b: &mut Body, id: Id, aspects: &[(String, Strin
     if ouvert {
         let l: Vec<String> = std::iter::once("aucun".to_string()).chain(aspects.iter().map(|a| a.1.clone())).enumerate().map(|(k, nom)| if (k == 0 && actuel.is_empty()) || (k > 0 && aspects[k - 1].0 == actuel) { format!("[{nom}]") } else { nom }).collect();
         let l: Vec<&str> = l.iter().map(|x| x.as_str()).collect();
-        let k = if serre { cx.liens_serres(b, sub_id(id, 1), &l) } else { cx.liens(b, sub_id(id, 1), &l) };
+        let k = if serre { cx.choix_serres(b, sub_id(id, 1), &l) } else { cx.choix(b, sub_id(id, 1), &l) };
         if let Some(k) = k {
             touche = Some(Some(if k == 0 { String::new() } else { aspects[k - 1].0.clone() }));
         }
@@ -886,7 +886,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                         crate::procedure::Genre::Choix(l) => {
                             cx.note(b, &if x.aide.is_empty() { format!("{} :", x.nom) } else { format!("{} ({}) :", x.nom, x.aide) });
                             let t: Vec<String> = l.iter().map(|c| if *c == v { format!("[{c}]") } else { c.clone() }).collect();
-                            if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            if let Some(k) = cx.choix_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                                 *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), l[k].clone()));
                             }
                         }
@@ -899,7 +899,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                                 });
                             }
                             let t: Vec<String> = profils.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
-                            if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            if let Some(k) = cx.choix_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                                 *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), profils[k].id.clone()));
                             }
                             // La bibliothèque en a une autre version
@@ -921,7 +921,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                                 });
                             }
                             let t: Vec<String> = reseaux.iter().map(|q| if q.id == v { format!("[{}]", q.nom) } else { q.nom.clone() }).collect();
-                            if let Some(k) = cx.liens_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            if let Some(k) = cx.choix_serres(b, lien(10 + j), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                                 *geste = Some(GesteRecette::ValeurProcedure(et.id.clone(), x.nom.clone(), reseaux[k].id.clone()));
                             }
                             // La bibliothèque en a une autre version
@@ -947,11 +947,11 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                 let clair = |x: f64| format!("{x}").replace('.', ",");
                 cx.note(b, &format!("Unité : 1 mm du script = {} unité", clair(u)));
                 let t: Vec<String> = crate::procedure::ECHELLES.iter().map(|e| if (e - u).abs() < 1e-12 { format!("[×{}]", clair(*e)) } else { format!("×{}", clair(*e)) }).collect();
-                if let Some(k) = cx.liens_serres(b, lien(1), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                if let Some(k) = cx.choix_serres(b, lien(1), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
                     *geste = Some(GesteRecette::Unite(et.id.clone(), crate::procedure::ECHELLES[k]));
                 }
                 // La bibliothèque en a une autre version
-                if bibliotheque.iter().any(|x| x.id == p.id && x.texte != p.texte) {
+                if bibliotheque.iter().any(|x| x.id == p.id && !crate::procedure::meme_texte(&x.texte, &p.texte)) {
                     cx.note(b, "Une version plus récente est dans la bibliothèque.");
                     if cx.liens_serres(b, lien(2), &["Mettre à jour"]).is_some() {
                         *geste = Some(GesteRecette::MettreAJour(et.id.clone()));
@@ -1782,6 +1782,9 @@ impl App {
             let (va, vb) = (volume(&ia)?, volume(&ib)?);
             return Ok(crate::chanfrein::decrire(&va, &vb, d, segs)?.join("\n"));
         }
+        if quoi == "maj" {
+            return self.piloter_maj(vi, m.get(2).map(String::as_str), m.get(3).map(String::as_str));
+        }
         if quoi == "jonction" {
             // Le chanfrein de la jonction de la ligne choisie : d [segs]
             let p = match self.choix_recette(vi).map(|s| &s.partie) {
@@ -1852,10 +1855,76 @@ impl App {
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()
+    }
+
+    /// Les copies que la brique du verse `vi` garde (2.10.1) : (genre, id, nom,
+    /// état face à la bibliothèque : à jour, changée, absente ; pour une
+    /// procédure, une étape qui l'exécute).
+    fn copies_brique(&self, vi: usize) -> Result<Vec<(&'static str, String, String, Option<bool>, String)>, String> {
+        let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail dans le verse de la cellule active")?;
+        let a = e.brique.csg.as_ref().ok_or("pas d'arbre CSG")?;
+        let (bp, br) = (self.bibliotheque_profils(), self.bibliotheque_reseaux());
+        let mut l = Vec::new();
+        for p in &a.procedures {
+            let etape = a.etapes.iter().find(|x| x.procedure == p.id).map(|x| x.id.clone()).unwrap_or_default();
+            l.push(("procedure", p.id.clone(), p.nom.clone(), self.procedure(&p.id).map(|q| crate::procedure::meme_texte(&q.texte, &p.texte)), etape));
+        }
+        for p in &a.profils {
+            l.push(("profil", p.id.clone(), p.nom.clone(), bp.iter().find(|q| q.id == p.id).map(|q| q.as_ref() == p.as_ref()), String::new()));
+        }
+        for r in &a.reseaux {
+            l.push(("reseau", r.id.clone(), r.nom.clone(), br.iter().find(|q| q.id == r.id).map(|q| q.as_ref() == r.as_ref()), String::new()));
+        }
+        Ok(l)
+    }
+
+    /// recette maj [tout | procedure|profil|reseau <id>] : sans argument, les
+    /// copies de la brique et leur état ; sinon les copies changées dans la
+    /// bibliothèque en reprennent la version (le « Mettre à jour » de la Recette).
+    fn piloter_maj(&mut self, vi: usize, genre: Option<&str>, id: Option<&str>) -> Result<String, String> {
+        let usage = "recette maj [tout | procedure|profil|reseau <id>]";
+        let copies = self.copies_brique(vi)?;
+        let decrire = |l: &[(&'static str, String, String, Option<bool>, String)]| -> String {
+            if l.is_empty() {
+                return "la brique ne garde aucune copie de procédure, de profil ni de réseau".into();
+            }
+            l.iter().map(|(g, id, nom, etat, _)| format!("{g} {id} « {nom} » : {}", match etat {
+                Some(true) => "à jour",
+                Some(false) => "changé dans la bibliothèque",
+                None => "absent de la bibliothèque",
+            })).collect::<Vec<_>>().join("\n")
+        };
+        let cibles: Vec<&(&'static str, String, String, Option<bool>, String)> = match (genre, id) {
+            (None, _) => return Ok(decrire(&copies)),
+            (Some("tout"), _) => copies.iter().filter(|c| c.3 == Some(false)).collect(),
+            (Some(g @ ("procedure" | "profil" | "reseau")), Some(id)) => {
+                let c = copies.iter().find(|c| c.0 == g && c.1 == id).ok_or(format!("la brique ne garde pas de copie du {g} {id}"))?;
+                match c.3 {
+                    None => return Err(format!("{g} {id} absent de la bibliothèque : la brique garde sa copie")),
+                    Some(true) => return Ok(format!("{g} {id} déjà à jour\n{}", decrire(&copies))),
+                    Some(false) => vec![c],
+                }
+            }
+            _ => return Err(usage.into()),
+        };
+        let choisie = self.verses[vi].edition.as_ref().and_then(|e| e.choisie.clone()).unwrap_or_default();
+        let gestes: Vec<GesteRecette> = cibles
+            .iter()
+            .map(|(g, id, _, _, etape)| match *g {
+                "procedure" => GesteRecette::MettreAJour(etape.clone()),
+                "profil" => GesteRecette::MajProfil(choisie.clone(), id.clone()),
+                _ => GesteRecette::MajReseau(choisie.clone(), id.clone()),
+            })
+            .collect();
+        let n = gestes.len();
+        for g in gestes {
+            self.geste_recette(vi, g)?;
+        }
+        Ok(format!("{n} copie{} mise{} à jour\n{}", if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" }, decrire(&self.copies_brique(vi)?)))
     }
 
     /// Pour le pilote : les recettes de la brique de la cellule active, lignes
