@@ -2,4 +2,4 @@
 //! description = Un profil de la bibliothèque, posé dans le plan XZ (x → X, y → Z), extrudé le long de Y et centré. Cotes en mm.
 //! param profil : profil = pf-rectangle-arrondi -- la section
 //! param hauteur : nombre 0.1..1000 = 10 -- en mm
-extruder(profil, hauteur)
+extruder(profil_contours, hauteur)
