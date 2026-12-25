@@ -47,7 +47,9 @@ const FANTOME_POSE: f32 = 0.5;
 const SELECTIONNEE: f32 = 0.6;
 /// La transparence qui fait dessiner un glyphe au travers des briques (rendu).
 const AU_TRAVERS: f32 = 2.0;
-/// Les crans par défaut : 16 par tour (rBang), 20 sur la course d'une glissière.
+/// Les crans par défaut à l'assemblage : 16 par tour (rBang), 20 sur la course
+/// d'une glissière. En simulation (le graphe d'un assemblage verrouillé), un degré
+/// de liberté sans pas se règle en continu (3.70).
 const CRANS_TOUR: f64 = 16.0;
 const CRANS_COURSE: f64 = 20.0;
 
@@ -182,7 +184,7 @@ struct Reglage {
     cran: f64,
 }
 
-fn reglages(ddl: &[Ddl]) -> Vec<Reglage> {
+fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
     let mut r = Vec::new();
     for d in ddl {
         let axe = norme(d.axe.map(|x| x as f64));
@@ -200,11 +202,18 @@ fn reglages(ddl: &[Ddl]) -> Vec<Reglage> {
             }
             let bornes = d.min.zip(d.max).map(|(a, b)| (a as f64, b as f64)).filter(|(a, b)| a < b);
             let (lo, hi) = bornes.unwrap_or(if jeu == Jeu::Rotation { (-180.0, 180.0) } else { (-1.0, 1.0) });
-            let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(if jeu == Jeu::Rotation { 360.0 / CRANS_TOUR } else { (hi - lo) / CRANS_COURSE });
+            let defaut = if continu { 0.0 } else if jeu == Jeu::Rotation { 360.0 / CRANS_TOUR } else { (hi - lo) / CRANS_COURSE };
+            let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(defaut);
             r.push(Reglage { jeu, axe, lo, hi, cran });
         }
     }
     r
+}
+
+/// Les graduations du cadran d'une rotation : une par cran, celle du zéro seule
+/// pour un réglage continu.
+fn graduations(r: &Reglage) -> u32 {
+    if r.cran > 0.0 { (360.0 / r.cran).round().clamp(1.0, 360.0) as u32 } else { 1 }
 }
 
 fn norme(v: [f64; 3]) -> [f64; 3] {
@@ -846,7 +855,7 @@ impl App {
     /// Le cadran d'un réglage, gardé (selon ses graduations).
     fn cadran(&self, r: &Reglage) -> Arc<Maillage> {
         let cle = match r.jeu {
-            Jeu::Rotation => format!("r{}", (360.0 / r.cran).round().clamp(1.0, 360.0)),
+            Jeu::Rotation => format!("r{}", graduations(r)),
             Jeu::Translation => format!("t{:.4} {:.4} {:.4}", r.lo, r.hi, r.cran),
         };
         self.cadrans
@@ -854,7 +863,7 @@ impl App {
             .entry(cle)
             .or_insert_with(|| {
                 Arc::new(match r.jeu {
-                    Jeu::Rotation => crate::glyphes::cadran_rotation((360.0 / r.cran).round().clamp(1.0, 360.0) as u32),
+                    Jeu::Rotation => crate::glyphes::cadran_rotation(graduations(r)),
                     Jeu::Translation => crate::glyphes::cadran_translation(r.lo as f32, r.hi as f32, r.cran as f32),
                 })
             })
@@ -893,7 +902,7 @@ impl App {
             }
             // Les cadrans de la jonction choisie, et leurs curseurs
             if let Some(j) = choisie.and_then(|j| self.jonction_vue(&pieces, i, j)) {
-                for r in reglages(&j.ddl) {
+                for r in reglages(&j.ddl, false) {
                     let q = unite(slots::produit(j.pivot.1, slots::depuis_z(r.axe)));
                     o.push((self.cadran(&r), placement(en_f32(j.pivot.0), en_f32(q)), AU_TRAVERS));
                     let x = valeur(j.mien, j.pivot, &r);
@@ -988,7 +997,7 @@ impl App {
         // Les curseurs de la jonction choisie
         let mut nouvelle: Option<Pose> = None;
         if let (Some(j), Some(inst)) = (sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)), sel.inst) {
-            let regl = reglages(&j.ddl);
+            let regl = reglages(&j.ddl, false);
             let m = cx.ecart();
             // Une réglette étroite empile nom et piste : plus haute
             let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
@@ -1099,7 +1108,7 @@ impl App {
         let pieces = self.pieces(v);
         let cadre = |(inst, slot): &(usize, String)| pieces.iter().find(|p| p.inst.unwrap_or(0) == *inst).and_then(|p| p.slots().into_iter().find(|x| x.0 == *slot)).map(|x| (x.1, x.2));
         let ((t1, mien), (t2, pivot)) = (cadre(mien)?, cadre(fixe)?);
-        let regl = reglages(&self.liaison_entre(&t1, &t2)?.ddl);
+        let regl = reglages(&self.liaison_entre(&t1, &t2)?.ddl, true);
         // Les classes entraînées : depuis la choisie, sans franchir la liaison
         let mut vues = vec![false; g.classes.len()];
         vues[s] = true;
@@ -1176,7 +1185,8 @@ impl App {
                     let x = valeur(lc.mien, lc.pivot, r);
                     let mut v = x as f32;
                     let (titre, montre) = match r.jeu {
-                        Jeu::Rotation => ("Pivot", format!("{}°", fr(x.round()))),
+                        Jeu::Rotation if r.cran > 0.0 => ("Pivot", format!("{}°", fr(x.round()))),
+                        Jeu::Rotation => ("Pivot", format!("{}°", fr((x * 10.0).round() / 10.0))),
                         Jeu::Translation => ("Glissière", fr((x * 1000.0).round() / 1000.0)),
                     };
                     if cx.curseur(sub_id(CURSEURS, f as usize * 16 + 9 + k), rect, titre, &montre, &mut v, r.lo as f32, r.hi as f32, r.cran as f32) {
@@ -1219,7 +1229,8 @@ impl App {
                 }
                 if choisie == Some(e) {
                     for (k, r) in lc.regl.iter().enumerate() {
-                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, cran {})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, valeur(lc.mien, lc.pivot, r), r.lo, r.hi, r.cran);
+                        let cran = if r.cran > 0.0 { format!("cran {}", r.cran) } else { "continu".into() };
+                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, valeur(lc.mien, lc.pivot, r), r.lo, r.hi);
                     }
                 }
             }
@@ -1368,7 +1379,7 @@ impl App {
                     s += &format!("  jonction {} : slot {} sur instance {} slot {}, « {} »{choisie}, écran {}\n", n + 1, j.j.slot, j.j.autre + 1, j.j.slot_autre, j.liaison, ecran(j.pivot.0).unwrap_or("hors vue".into()));
                 }
                 if let Some(j) = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)) {
-                    for (k, r) in reglages(&j.ddl).iter().enumerate() {
+                    for (k, r) in reglages(&j.ddl, false).iter().enumerate() {
                         let nom = if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" };
                         s += &format!("  réglage {} : {nom} {:.3} ({}..{}, cran {})\n", k + 1, valeur(j.mien, j.pivot, r), r.lo, r.hi, r.cran);
                     }
@@ -1524,7 +1535,7 @@ impl App {
                     let pieces = self.pieces(v);
                     let i = pieces.iter().position(|p| p.inst == sel.inst).ok_or("brique introuvable")?;
                     let j = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)).ok_or("aucune jonction choisie")?;
-                    let regl = reglages(&j.ddl);
+                    let regl = reglages(&j.ddl, false);
                     let r = regl.get(k.max(1) - 1).ok_or(format!("pas de réglage {k}"))?;
                     let cible = if r.cran > 0.0 { (cible / r.cran).round() * r.cran } else { cible }.clamp(r.lo, r.hi);
                     (sel.inst.ok_or("la brique seule ne se règle pas")?, jouer(pieces[i].pose, j.pivot, r, cible - valeur(j.mien, j.pivot, r)))
