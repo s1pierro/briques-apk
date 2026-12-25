@@ -6,7 +6,7 @@ points d'accroche (slots), puis on les assemble selon des liaisons mécaniques ;
 une fois un assemblage verrouillé, Briques en calcule le graphe cinématique et
 permet de faire jouer ses articulations.
 
-<p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
+<p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
 **Télécharger :** [briques-3.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.50/briques-3.50.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
