@@ -366,6 +366,9 @@ pub struct Construction {
     pub liaisons: Vec<Liaison>,
     /// Les aspects qu'utilisent ses briques embarquées.
     pub aspects: Vec<Aspect>,
+    /// L'instance dont la classe d'équivalence est le bâti (3.90) : elle ne bouge
+    /// jamais quand le mécanisme joue. Vide : la classe qui a le plus de briques.
+    pub bati: String,
 }
 
 /// Une couleur `#rrggbb` (le dièse est facultatif) ; rien si elle est mal écrite.

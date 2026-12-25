@@ -590,6 +590,9 @@ pub fn ecrire_construction(k: &Construction) -> String {
     t.mettre("id", &k.id);
     t.mettre("nom", &k.nom);
     t.mettre("modifiee", &k.modifiee);
+    if !k.bati.is_empty() {
+        t.mettre("bati", &k.bati);
+    }
     for i in &k.instances {
         let mut s = Section::new(&["instance", &i.id]);
         s.mettre("brique", &i.brique);
@@ -630,7 +633,7 @@ pub fn lire_construction(texte: &str) -> Result<Construction, String> {
     let d = lire(texte)?;
     d.verifier(EXT_CONSTRUCTION)?;
     let t = d.tete();
-    let mut k = Construction { id: t.texte("id"), nom: t.texte("nom"), modifiee: t.texte("modifiee"), ..Default::default() };
+    let mut k = Construction { id: t.texte("id"), nom: t.texte("nom"), modifiee: t.texte("modifiee"), bati: t.texte("bati"), ..Default::default() };
     if k.id.is_empty() {
         return Err("construction sans id".into());
     }

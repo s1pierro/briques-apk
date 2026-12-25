@@ -17,7 +17,10 @@
 //! Une cellule verrouillée (le cadenas de sa barre) est figée : ni sélection, ni
 //! réglage, ni dépôt ; un doigt posé sur une de ses briques emporte tout son
 //! assemblage, qui s'accroche en bloc par le slot capturé, dans une cellule de
-//! n'importe quel mode (à l'origine d'un verse vide).
+//! n'importe quel mode (à l'origine d'un verse vide). Lâché dans sa propre
+//! cellule sur un slot compatible et libre d'une autre classe, il ferme une
+//! boucle (module `boucle`) : le mécanisme y amène le slot attrapé en ne jouant
+//! que sur ses liaisons.
 //!
 //! Une liaison dont deux degrés de liberté d'assemblage ont des axes opposés
 //! (rBang : +Z et -Z) permet deux sens : la brique se retourne d'un demi-tour
@@ -32,6 +35,8 @@
 
 use super::*;
 use crate::modele::{Ddl, Liaison};
+
+mod boucle;
 use crate::slots::Quat;
 
 /// La capture du doigt posé sur une brique.
@@ -40,8 +45,10 @@ const JONCTIONS: Id = id("jonctions-assembleur");
 const CURSEURS: Id = id("curseurs-assembleur");
 const RETIRER: Id = id("retirer-assembleur");
 const RETOURNER: Id = id("retourner-assembleur");
-/// La distance sous laquelle deux slots coïncident, donc sont occupés (rBang).
-const COINCIDENCE: f64 = 0.12;
+/// La distance sous laquelle deux slots coïncident, donc sont occupés : 0,01
+/// unité (1 mm à 100 mm l'unité, 0,08 mm au tenon Lego de 8 mm ; rBang prenait
+/// 0,12, trop large à l'échelle d'un véhicule).
+pub(super) const COINCIDENCE: f64 = 0.01;
 /// La transparence de la copie en cours de pose, et de la brique sélectionnée.
 const FANTOME_POSE: f32 = 0.5;
 const SELECTIONNEE: f32 = 0.6;
@@ -214,6 +221,36 @@ fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
 /// pour un réglage continu.
 fn graduations(r: &Reglage) -> u32 {
     if r.cran > 0.0 { (360.0 / r.cran).round().clamp(1.0, 360.0) as u32 } else { 1 }
+}
+
+/// Deux slots (repères `a` et `b`) sont joints par la liaison `l` s'ils
+/// coïncident ; par une liaison qui glisse, aussi s'ils sont sur un même axe de
+/// translation (axes parallèles, l'un sur l'axe de l'autre) et écartés le long de
+/// cet axe au plus de sa course (3.80.1 : une glissière ouverte reste une liaison).
+pub(super) fn jointes(l: &Liaison, a: Pose, b: Pose) -> bool {
+    let d: [f64; 3] = std::array::from_fn(|i| a.0[i] - b.0[i]);
+    let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if dd < COINCIDENCE * COINCIDENCE {
+        return true;
+    }
+    l.ddl.iter().filter(|x| x.genre == "translation" || x.genre == "cylindrical").any(|x| {
+        let u = norme(x.axe.map(|c| c as f64));
+        let (ua, ub) = (slots::tourner(a.1, u), slots::tourner(b.1, u));
+        if (ua[0] * ub[0] + ua[1] * ub[1] + ua[2] * ub[2]).abs() < 0.999 {
+            return false;
+        }
+        let k = d[0] * ub[0] + d[1] * ub[1] + d[2] * ub[2];
+        (dd - k * k).max(0.0).sqrt() < COINCIDENCE && k.abs() <= course(x) + COINCIDENCE
+    })
+}
+
+/// La course d'un degré de liberté de translation : la plus grande de ses bornes
+/// (1 sans bornes, comme son curseur).
+fn course(d: &Ddl) -> f64 {
+    match (d.min, d.max) {
+        (Some(lo), Some(hi)) if lo < hi => (lo as f64).abs().max((hi as f64).abs()),
+        _ => 1.0,
+    }
 }
 
 fn norme(v: [f64; 3]) -> [f64; 3] {
@@ -459,6 +496,13 @@ impl App {
             .collect()
     }
 
+    /// La plus grande distance à laquelle deux slots peuvent être joints : la
+    /// coïncidence, ou la course d'une liaison qui glisse.
+    pub(super) fn portee(&self) -> f64 {
+        let glisse = self.meca_vue().into_iter().flat_map(|m| m.liaisons.iter()).flat_map(|l| l.ddl.iter()).filter(|d| d.genre == "translation" || d.genre == "cylindrical").map(course);
+        glisse.fold(0.0, f64::max) + COINCIDENCE
+    }
+
     /// La liaison de la méca qui relie ces deux types de slots (la première, comme
     /// rBang).
     pub(super) fn liaison_entre(&self, a: &str, b: &str) -> Option<&Liaison> {
@@ -469,13 +513,14 @@ impl App {
     /// autre brique, par une liaison.
     fn jonctions(&self, pieces: &[Piece], i: usize) -> Vec<JonctionVue> {
         let mut r = Vec::new();
+        let portee = self.portee();
         let autres: Vec<(usize, String, String, Pose)> = pieces.iter().filter(|p| p.inst != pieces[i].inst).filter_map(|p| Some((p.inst?, p))).flat_map(|(k, p)| p.slots().into_iter().map(move |(id, t, s)| (k, id, t, s))).collect();
         for (id, t, s) in pieces[i].slots() {
             for (k, id2, t2, s2) in &autres {
-                if distance(s.0, s2.0) >= COINCIDENCE {
+                if distance(s.0, s2.0) >= portee {
                     continue;
                 }
-                if let Some(l) = self.liaison_entre(&t, t2) {
+                if let Some(l) = self.liaison_entre(&t, t2).filter(|l| jointes(l, s, *s2)) {
                     r.push(JonctionVue { j: Jonction { slot: id.clone(), autre: *k, slot_autre: id2.clone() }, mien: s, pivot: *s2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() });
                 }
             }
@@ -540,6 +585,13 @@ impl App {
                     self.selection.insert(f, Selection { inst: g.prise.inst, jonction: None });
                 }
                 return;
+            }
+            // Dans sa propre cellule verrouillée : fermer une boucle
+            if g.prise.tout {
+                if let Some(&(f, r)) = placees.iter().find(|(f, r)| *f == g.prise.de && r.contains(x, y)) {
+                    self.avis_assemblage = Some(self.lacher_fermeture(&g.prise, f, r, x, y));
+                    return;
+                }
             }
             self.avis_assemblage = Some(match self.cibler(&g.prise, placees, x, y) {
                 Some(c) => self.poser(&g.prise, &c).unwrap_or_else(|e| e),

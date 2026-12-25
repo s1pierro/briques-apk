@@ -2,11 +2,18 @@
 //! Assembleur de son verse est verrouillée, et le mode Graphe qui le présente.
 //!
 //! Comme rBang (AsmVerse.computeComponents) : une jonction (deux slots qui
-//! coïncident par une liaison de la méca) est rigide si sa liaison n'a aucun
+//! coïncident par une liaison de la méca, ou sur un même axe de glissière, dans
+//! sa course) est rigide si sa liaison n'a aucun
 //! degré de liberté de simulation ; les briques reliées par des jonctions rigides
 //! forment une classe d'équivalence. Les autres jonctions entre deux classes sont
 //! les liaisons cinématiques, arêtes du graphe ; celles d'une même liaison entre
 //! les deux mêmes classes, coaxiales, n'en font qu'une (signalée « ×n »).
+//!
+//! Le bâti (3.90) : la classe qui ne bouge jamais quand le mécanisme joue. Celle
+//! d'une instance choisie (« Prendre pour bâti », au bas de la classe touchée ;
+//! gardé dans la construction), sinon la plus encombrante (3.90.1 : la somme des
+//! volumes des boîtes de ses briques ; un cadre l'emporte sur une roue faite d'une
+//! jante et d'un pneu).
 //!
 //! La mobilité, de Grübler généralisée : M = 6(n − c − l) + Σf, n classes, c
 //! composantes connexes du graphe, l liaisons, f leurs degrés de liberté.
@@ -14,8 +21,6 @@
 use super::*;
 
 const NOEUDS: Id = id("noeuds-graphe");
-/// Deux slots coïncident sous cette distance (rBang).
-const COINCIDENCE: f64 = 0.12;
 /// Deux jonctions sont coaxiales si leurs axes sont parallèles et leurs pivots sur
 /// une même droite, à cette distance près.
 const COAXIAL: f64 = 0.1;
@@ -278,14 +283,15 @@ impl App {
             return None;
         }
         let slots: Vec<_> = pieces.iter().map(|p| p.slots()).collect();
+        let portee = self.portee();
         // Les jonctions : (i, j, liaison, slot de i, slot de j, pivot, rotation du pivot)
         let mut jonctions = Vec::new();
         for i in 0..pieces.len() {
             for j in i + 1..pieces.len() {
-                for (ia, ta, (pa, _)) in &slots[i] {
+                for (ia, ta, (pa, qa)) in &slots[i] {
                     for (ib, tb, (pb, qb)) in &slots[j] {
-                        if longueur(sous(*pa, *pb)) < COINCIDENCE {
-                            if let Some(l) = self.liaison_entre(ta, tb) {
+                        if longueur(sous(*pa, *pb)) < portee {
+                            if let Some(l) = self.liaison_entre(ta, tb).filter(|l| assembleur::jointes(l, (*pa, *qa), (*pb, *qb))) {
                                 jonctions.push((i, j, l, ia.clone(), ib.clone(), *pb, *qb));
                             }
                         }
@@ -377,6 +383,44 @@ impl App {
         }
     }
 
+    /// Le bâti du verse `vi` : sa classe, et vrai s'il a été choisi. La classe de
+    /// l'instance choisie, sinon la plus encombrante (la première à égalité).
+    pub(super) fn bati(&self, vi: usize) -> Option<(usize, bool)> {
+        let v = self.verses.get(vi)?;
+        let g = v.graphe.as_ref()?;
+        let k = &v.assemblage;
+        if !k.bati.is_empty() {
+            let choisie = k.instances.iter().position(|x| x.id == k.bati).and_then(|i| g.classes.iter().position(|c| c.contains(&i)));
+            if let Some(c) = choisie {
+                return Some((c, true));
+            }
+        }
+        let pieces = self.pieces(v);
+        let volume = |i: usize| pieces.iter().find(|p| p.inst == Some(i)).map_or(0.0, |p| (0..3).map(|k| (p.m.max[k] - p.m.min[k]).max(0.0) as f64).product::<f64>());
+        let encombrement: Vec<f64> = g.classes.iter().map(|c| c.iter().map(|i| volume(*i)).sum()).collect();
+        (0..g.classes.len()).max_by(|a, b| encombrement[*a].total_cmp(&encombrement[*b]).then(b.cmp(a))).map(|c| (c, false))
+    }
+
+    /// Prend la classe `c` du verse `vi` pour bâti (rien : le bâti automatique) ;
+    /// l'assemblage devient un brouillon.
+    pub(super) fn choisir_bati(&mut self, vi: usize, c: Option<usize>) -> Result<String, String> {
+        let g = self.verses.get(vi).and_then(|v| v.graphe.clone()).ok_or("pas de graphe : verrouiller une cellule Assembleur du verse")?;
+        let id = match c {
+            Some(c) => {
+                let i = *g.classes.get(c).and_then(|x| x.first()).ok_or(format!("pas de classe {}", c + 1))?;
+                self.verses[vi].assemblage.instances.get(i).map(|x| x.id.clone()).ok_or("instance introuvable")?
+            }
+            None => String::new(),
+        };
+        if self.verses[vi].assemblage.bati == id {
+            return Ok("Le bâti est déjà celui-là.".into());
+        }
+        self.brouillon_mut(vi)?.bati = id;
+        self.ecrire_brouillon(vi)?;
+        let (b, choisi) = self.bati(vi).ok_or("pas de bâti")?;
+        Ok(format!("Bâti : classe {}{}.", b + 1, if choisi { "" } else { " (automatique : la plus grande)" }))
+    }
+
     /// La classe choisie du verse `vi` : les rangs d'instance de ses briques.
     pub(super) fn instances_choisies(&self, vi: usize) -> Option<&[usize]> {
         let g = self.verses.get(vi)?.graphe.as_ref()?;
@@ -462,8 +506,11 @@ impl App {
             cx.dl.rrect(etiquette, 4.0 * dp, [sr, sg, sb, 200]);
             cx.centered(etiquette, &t, 12.0, col.texte);
         }
-        // Les classes : un pavé arrondi, son numéro et sa légende dedans
+        // Les classes : un pavé arrondi, son numéro et sa légende dedans ; le bâti
+        // posé sur le symbole de la masse
+        let bati = self.bati(vi);
         let mut touchee = None;
+        let mut masse = None;
         for (i, cl) in g.classes.iter().enumerate() {
             let p = ou(i);
             let (numero, legende) = (format!("{}", i + 1), briques(cl.len(), false));
@@ -473,6 +520,9 @@ impl App {
                 cx.dl.rrect(rect.inset(-3.0 * dp), 10.0 * dp, col.accent);
             }
             let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
+            if bati.is_some_and(|(b, _)| b == i) {
+                masse = Some((p[0], rect.bottom()));
+            }
             cx.dl.rrect(rect, 8.0 * dp, [cr, cg, cb, 255]);
             cx.centered(Rect::new(rect.x, rect.y + 2.0 * dp, w, 18.0 * dp), &numero, 14.0, [255, 255, 255, 255]);
             cx.centered(Rect::new(rect.x, rect.y + 19.0 * dp, w, 16.0 * dp), &legende, 11.5, [255, 255, 255, 225]);
@@ -480,21 +530,56 @@ impl App {
                 touchee = Some(i);
             }
         }
+        // Le symbole de la masse sous le bâti, par-dessus les pavés voisins
+        if let Some((x, y)) = masse {
+            let y0 = y + 5.0 * dp;
+            let [r0, g0, b0, _] = col.fond;
+            cx.dl.rrect(Rect::new(x - 18.0 * dp, y, 36.0 * dp, 18.0 * dp), 4.0 * dp, [r0, g0, b0, 220]);
+            cx.dl.line([x, y], [x, y0], 2.0 * dp, col.texte);
+            for (k, l) in [14.0f32, 9.0, 4.0].iter().enumerate() {
+                let yk = y0 + 4.0 * dp * k as f32;
+                cx.dl.line([x - l * dp, yk], [x + l * dp, yk], 2.0 * dp, col.texte);
+            }
+        }
         // Les briques de la classe choisie, au bas
+        let mut bati_voulu: Option<Option<usize>> = None;
         if let (Some(i), Some(lignes)) = (choisie, lignes) {
             let haut = h * (lignes.len().min(6) as f32 + 1.0) + 8.0 * dp;
             let b = Rect::new(c.x + 8.0 * dp, c.bottom() - haut - 8.0 * dp, c.w - 16.0 * dp, haut);
             let [sr, sg, sb, _] = col.surface;
             cx.dl.rrect(b, 8.0 * dp, [sr, sg, sb, 235]);
             let [cr, cg, cb] = COULEURS[i % COULEURS.len()];
-            let titre = cx.raccourcir(&format!("Classe {} : {}", i + 1, briques(g.classes[i].len(), false)), 13.0, b.w - 20.0 * dp);
-            cx.text_at(b.x + 10.0 * dp, b.y + 4.0 * dp + h / 2.0, &titre, 13.0, [cr, cg, cb, 255]);
+            // À droite du titre : prendre la classe pour bâti, ou revenir au bâti
+            // automatique ; « bâti » au titre de celle qui l'est
+            let est_bati = bati.filter(|(x, _)| *x == i);
+            let lien = match est_bati {
+                None => Some("Prendre pour bâti"),
+                Some((_, true)) => Some("Bâti automatique"),
+                Some((_, false)) => None,
+            };
+            let yl = b.y + 4.0 * dp + h / 2.0;
+            let wl = lien.map_or(0.0, |t| cx.measure(t, 12.5) + 16.0 * dp);
+            if let Some(t) = lien {
+                cx.text_right(b.right() - 10.0 * dp, yl, t, 12.5, col.accent);
+                if cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + 999), Rect::new(b.right() - wl - 4.0 * dp, yl - h / 2.0 - 4.0 * dp, wl + 4.0 * dp, h + 8.0 * dp), None) {
+                    bati_voulu = Some(if est_bati.is_some() { None } else { Some(i) });
+                }
+            }
+            let titre = format!("Classe {} : {}{}", i + 1, briques(g.classes[i].len(), false), if est_bati.is_some() { " · bâti" } else { "" });
+            let titre = cx.raccourcir(&titre, 13.0, b.w - 20.0 * dp - wl);
+            cx.text_at(b.x + 10.0 * dp, yl, &titre, 13.0, [cr, cg, cb, 255]);
             for (k, t) in lignes.iter().take(6).enumerate() {
                 let t = if k == 5 && lignes.len() > 6 { "…".to_string() } else { cx.raccourcir(t, 12.5, b.w - 24.0 * dp) };
                 cx.text_at(b.x + 16.0 * dp, b.y + 4.0 * dp + h * (k as f32 + 1.5), &t, 12.5, col.texte);
             }
         }
         cx.clip(None);
+        if let Some(b) = bati_voulu {
+            self.active = f;
+            if let Err(e) = self.choisir_bati(vi, b) {
+                self.avis_assemblage = Some(e);
+            }
+        }
         if let Some(i) = touchee {
             self.active = f;
             if choisie == Some(i) {
@@ -517,6 +602,9 @@ impl App {
         }
         for e in &g.aretes {
             s += &format!("liaison {}–{} : {} « {} », {} ddl{}\n", e.a + 1, e.b + 1, e.genre, e.liaison, e.f, if e.n > 1 { format!(", {} jonctions coaxiales", e.n) } else { String::new() });
+        }
+        if let Some((b, choisi)) = self.bati(vi) {
+            s += &format!("bâti : classe {}{}\n", b + 1, if choisi { " (choisi)" } else { " (automatique)" });
         }
         if let Some(i) = self.classe_choisie.get(&vi) {
             s += &format!("classe choisie : {}\n", i + 1);
