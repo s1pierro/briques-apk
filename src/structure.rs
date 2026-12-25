@@ -603,7 +603,7 @@ pub fn libre(a: &Arbre, id: &str) -> bool {
 /// déliés. Partie d'une chose existante, elle l'a pour départ (voir
 /// `depart_chose`). Renvoie l'id de l'enveloppe.
 pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<String, String> {
-    let n = a.etapes.iter().filter_map(|e| e.nom.strip_prefix("Chose ").and_then(|k| k.parse::<u32>().ok())).max().unwrap_or(0) + 1;
+    let n = numero_chose(a);
     let pid = match debut {
         // Une chose existante : le départ de la nouvelle, dans son marqueur
         Autre::Etape(c) => {
@@ -618,6 +618,53 @@ pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<
     e.renvois.push(("a".into(), pid));
     a.etapes.push(e);
     Ok(id)
+}
+
+/// Le numéro de la prochaine « Chose n ».
+fn numero_chose(a: &Arbre) -> u32 {
+    a.etapes.iter().filter_map(|e| e.nom.strip_prefix("Chose ").and_then(|k| k.parse::<u32>().ok())).max().unwrap_or(0) + 1
+}
+
+/// Le mode Recette (3.40) : enveloppe la forme `id` (une primitive ou une
+/// procédure) dans une chose neuve, à la place qu'elle occupait ; ce qui la
+/// renvoyait renvoie à la chose, la géométrie ne change pas. Au départ d'une
+/// chose (en a, ou en src), la chose neuve passe dans un marqueur de départ,
+/// sans quoi la lecture la déroulerait sur place. La forme garde ses
+/// transformations. Une forme nommée donne son nom à la chose et reprend le nom
+/// de son genre (celui de sa procédure) ; sinon la chose est « Chose n ».
+/// Renvoie l'étape de la chose.
+pub fn envelopper(a: &mut Arbre, id: &str, graine: &mut u64) -> Result<String, String> {
+    let i = position(a, id)?;
+    if !a.etapes[i].renvois.is_empty() {
+        return Err("seule une primitive ou une procédure s'enveloppe dans une chose".into());
+    }
+    let renvois: Vec<(usize, usize)> = a.etapes.iter().enumerate().flat_map(|(j, e)| e.renvois.iter().enumerate().filter(|(_, (_, r))| r == id).map(move |(k, _)| (j, k))).collect();
+    if renvois.len() > 1 {
+        return Err("cette forme sert à plusieurs endroits : elle est déjà une chose".into());
+    }
+    let e = &a.etapes[i];
+    let generique: String = if e.genre == "procedure" { a.procedure(&e.procedure).map_or_else(|| libelle("procedure").to_string(), |p| p.nom.clone()) } else { libelle(&e.genre).into() };
+    let nom = if nommee(e) && e.nom != generique {
+        std::mem::replace(&mut a.etapes[i].nom, generique)
+    } else {
+        format!("Chose {}", numero_chose(a))
+    };
+    let w = nouvel_id(a, graine);
+    let mut c = neuve(w.clone(), "union");
+    c.nom = nom;
+    c.renvois.push(("a".into(), id.into()));
+    a.etapes.push(c);
+    match renvois.first() {
+        Some(&(j, k)) => {
+            let cible = if a.etapes[j].renvois[k].0 == "b" { w.clone() } else { marquer_depart(a, &w, graine) };
+            a.etapes[j].renvois[k].1 = cible;
+        }
+        // La racine, ou une forme libre : la chose prend sa place
+        None if a.racine == id => a.racine = w.clone(),
+        None => {}
+    }
+    ordonner(a);
+    Ok(w)
 }
 
 /// Le mode Recette : donne le nom `nom` à la chose `id`. Une chose qui n'est

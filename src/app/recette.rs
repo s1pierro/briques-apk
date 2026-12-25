@@ -230,6 +230,9 @@ pub(super) enum GesteRecette {
     Racine,
     /// Dissoudre la chose au départ (la ligne choisie) dans celle qui l'emploie.
     Dissoudre,
+    /// Envelopper la primitive ou la procédure de la ligne choisie dans une
+    /// chose neuve (3.40).
+    Envelopper,
     /// Une copie indépendante et libre de la chose choisie (son titre).
     Dupliquer,
     /// Monter (vrai) ou descendre la ligne choisie d'un cran dans sa chose.
@@ -1070,6 +1073,9 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
                         l.push((t, GesteRecette::Deplacer(m)));
                     }
                 }
+                if matches!(ligne, Some(Ligne::Primitive { .. })) {
+                    l.push(("Envelopper dans une chose", GesteRecette::Envelopper));
+                }
                 if par.is_some() {
                     l.push(("Retirer la ligne", GesteRecette::Retirer { confirme: false }));
                 } else {
@@ -1738,6 +1744,22 @@ impl App {
                 self.menu_recette = None;
                 self.ligne_recette = haut.and_then(|h| choisir(h, Partie::Titre));
             }
+            GesteRecette::Envelopper => {
+                let s = sel.ok_or("aucune ligne choisie")?;
+                if !matches!(s.partie, Partie::Operande(_)) {
+                    return Err("choisis d'abord la ligne d'une primitive ou d'une procédure".into());
+                }
+                let mut chose = None;
+                self.structurer(vi, |a, gr| {
+                    let w = structure::envelopper(a, &s.etape, gr)?;
+                    chose = Some(w.clone());
+                    Ok(Some(w))
+                })?;
+                self.menu_recette = None;
+                // La chose neuve est choisie par son titre : la renommer, lui
+                // ajouter des lignes
+                self.ligne_recette = chose.and_then(|c| choisir(c, Partie::Titre));
+            }
             GesteRecette::Racine => {
                 let id = titre()?;
                 self.structurer(vi, |a, _| structure::prendre_racine(a, &id).map(|_| Some(id.clone())))?;
@@ -1871,10 +1893,11 @@ impl App {
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
             "dissoudre" => GesteRecette::Dissoudre,
+            "envelopper" => GesteRecette::Envelopper,
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

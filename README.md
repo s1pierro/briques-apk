@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.30.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.30.1/briques-3.30.1.apk)
+**Télécharger :** [briques-3.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.40/briques-3.40.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -113,7 +113,12 @@ l'échange garde un sens (une soustraction ne commence pas une chose). Une chose
 peut en prendre une autre pour départ : elle reste alors une chose, sur sa
 ligne, au lieu de se fondre dans celle qui l'emploie ; une chose peut ainsi
 n'être que l'union d'autres choses. *Dissoudre la chose*, sur ce départ, fait
-de ses étapes les premières de la chose qui l'emploie.
+de ses étapes les premières de la chose qui l'emploie. *Envelopper dans une
+chose*, sur une ligne primitive ou procédure, la place dans une chose neuve, à
+la même place et sans changer la géométrie, pour lui ajouter des étapes (un
+cylindre moins son passage d'axe, par exemple) : la chose prend le nom de la
+forme si elle en a un, la forme celui de son genre, sinon la chose est
+« Chose n » ; la forme garde ses transformations.
 
 Une chose que rien n'utilise est *libre* : elle est montrée en tête, un cube
 en pointillés devant son nom. *Nouvelle chose* en crée une (« Chose n »), qui
