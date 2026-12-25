@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.90.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.90.1/briques-3.90.1.apk)
+**Télécharger :** [briques-4.00.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.00.1/briques-4.00.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -155,7 +155,9 @@ elle-même : rotation, translation, ou aucun pour une liaison rigide ; sans pas
 donné, elle se règle en continu). Tout cela s'édite dans le panneau Méca.
 Deux slots sont joints quand ils coïncident à 0,01 unité près (1 mm à l'échelle
 d'un véhicule de 100 mm l'unité) ou, par une glissière, quand l'un est sur l'axe
-de l'autre et dans sa course.
+de l'autre et dans sa course. Une course se lit dans le sens de la paire de la
+liaison : le premier type mesuré depuis le second (la tige enfoncée dans le
+fourreau est négative, sa pleine détente à 0).
 
 ## Assembler
 
@@ -180,23 +182,30 @@ graphe, dessiné par le mode Graphe avec la **mobilité** de l'assemblage
 sont regroupées.
 
 Dans la cellule verrouillée, toucher une brique choisit sa classe ; ses
-liaisons apparaissent, et leurs réglettes font tourner ou glisser la classe et
-tout ce qui en dépend autour de l'articulation, en continu ou au pas des degrés
-de liberté de simulation de la liaison.
+liaisons apparaissent, et leurs réglettes font tourner ou glisser, autour de
+l'articulation, le côté opposé au **bâti** et tout ce qui en dépend, en continu
+ou au pas des degrés de liberté de simulation de la liaison. Le bâti ne bouge
+jamais : c'est la classe la plus encombrante (la somme des volumes des boîtes
+de ses briques), ou celle choisie par « Prendre pour bâti » au bas d'une classe
+touchée dans le mode Graphe (le choix est gardé dans la construction ; le bâti
+porte le symbole de la masse).
 
 Pour **fermer une boucle**, glisser dans la cellule verrouillée un slot libre
 sur un slot compatible et libre d'une autre classe : Briques cherche, par
 moindres carrés amortis, les valeurs des liaisons du chemin qui relie les deux
-classes dans le graphe. Le **bâti** ne bouge pas : c'est la classe la plus
-encombrante (la somme des volumes des boîtes de ses briques), ou celle choisie par « Prendre pour bâti » au bas d'une classe
-touchée dans le mode Graphe (le choix est gardé dans la construction ; le bâti
-porte le symbole de la masse). Les deux slots bougent chacun de son côté de la
+classes dans le graphe. Les deux slots bougent chacun de son côté de la
 boucle, et la solution retenue est celle qui bouge le moins (le déplacement de
 toutes les briques entraînées), dans les bornes des liaisons, course de la
-liaison qui ferme comprise. Les deux slots
-coïncident alors, et le graphe compte la nouvelle liaison ; sinon rien ne
-bouge, et l'avis dit l'écart qui reste. Une liaison prise dans une boucle
-fermée ne se règle pas encore.
+liaison qui ferme comprise. Les deux slots coïncident alors, et le graphe
+compte la nouvelle liaison ; sinon rien ne bouge, et l'avis dit l'écart qui
+reste.
+
+La réglette d'une liaison **prise dans une boucle** la mène : les autres
+liaisons de la boucle suivent pour la garder fermée, de la façon qui bouge le
+moins (un arbre couvrant du graphe, enraciné au bâti ; chaque liaison hors de
+l'arbre est une condition de fermeture). Au-delà de ce que le mécanisme
+permet (une course épuisée, un point mort), il s'arrête à la position la plus
+avancée et l'avis signale la butée ; une boucle sans mobilité ne bouge pas.
 
 ![Trois cellules : un assemblage verrouillé, une classe tournée de 45° sur son pivot, et le graphe de ses classes](docs/captures/graphe.png)
 

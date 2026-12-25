@@ -171,6 +171,18 @@ struct LiaisonClasse {
     regl: Vec<Reglage>,
     /// Les rangs d'instance des briques entraînées, ou pourquoi rien ne bouge.
     mobiles: Result<Vec<usize>, String>,
+    /// Prise dans une boucle (4.00) : les autres liaisons suivent.
+    boucle: bool,
+    /// Le signe des valeurs montrées (4.00.1) : celui de la paire de la liaison,
+    /// pour que les bornes se lisent dans son sens (+1 pour deux types identiques).
+    signe: f64,
+}
+
+impl LiaisonClasse {
+    /// La valeur montrée du réglage `r`, dans le sens de la paire.
+    fn montree(&self, r: &Reglage) -> f64 {
+        self.signe * valeur(self.mien, self.pivot, r)
+    }
 }
 
 /// Un degré de liberté réglable : rotation ou translation le long d'un axe (une
@@ -223,11 +235,46 @@ fn graduations(r: &Reglage) -> u32 {
     if r.cran > 0.0 { (360.0 / r.cran).round().clamp(1.0, 360.0) as u32 } else { 1 }
 }
 
-/// Deux slots (repères `a` et `b`) sont joints par la liaison `l` s'ils
-/// coïncident ; par une liaison qui glisse, aussi s'ils sont sur un même axe de
-/// translation (axes parallèles, l'un sur l'axe de l'autre) et écartés le long de
-/// cet axe au plus de sa course (3.80.1 : une glissière ouverte reste une liaison).
-pub(super) fn jointes(l: &Liaison, a: Pose, b: Pose) -> bool {
+/// Le sens de mesure de la liaison `l` entre un slot de type `ta` (mesuré) et un
+/// slot de type `tb` (le pivot), 4.00.1 : +1 si sa paire s'écrit (ta, tb), −1 si
+/// elle ne s'écrit que (tb, ta) ; 0 pour deux types identiques, dont la course
+/// compte alors dans les deux sens. La glissière (tige, fourreau) : la tige
+/// enfoncée, mesurée depuis le fourreau, est négative.
+pub(super) fn sens(l: &Liaison, ta: &str, tb: &str) -> f64 {
+    if ta == tb {
+        0.0
+    } else if l.paires.iter().any(|(x, y)| x == ta && y == tb) {
+        1.0
+    } else if l.paires.iter().any(|(x, y)| x == tb && y == ta) {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// Les bornes d'un degré de liberté de translation (-1..1 sans bornes, comme son
+/// curseur).
+pub(super) fn bornes(d: &Ddl) -> (f64, f64) {
+    d.min.zip(d.max).map(|(a, b)| (a as f64, b as f64)).filter(|(a, b)| a < b).unwrap_or((-1.0, 1.0))
+}
+
+/// L'avance `k` (du slot mesuré depuis le pivot, le long de l'axe) ramenée dans
+/// les bornes `lo..hi` lues dans le sens `s` (dans les deux sens pour 0).
+pub(super) fn dans_course(k: f64, s: f64, lo: f64, hi: f64) -> f64 {
+    if s == 0.0 {
+        let c = lo.abs().max(hi.abs());
+        k.clamp(-c, c)
+    } else {
+        s * (s * k).clamp(lo, hi)
+    }
+}
+
+/// Deux slots (repères `a` et `b`, de types `ta` et `tb`) sont joints par la
+/// liaison `l` s'ils coïncident ; par une liaison qui glisse, aussi s'ils sont sur
+/// un même axe de translation (axes parallèles, l'un sur l'axe de l'autre) et
+/// écartés le long de cet axe dans sa course (3.80.1 : une glissière ouverte reste
+/// une liaison ; 4.00.1 : la course lue dans le sens de la paire).
+pub(super) fn jointes(l: &Liaison, ta: &str, a: Pose, tb: &str, b: Pose) -> bool {
     let d: [f64; 3] = std::array::from_fn(|i| a.0[i] - b.0[i]);
     let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     if dd < COINCIDENCE * COINCIDENCE {
@@ -240,7 +287,8 @@ pub(super) fn jointes(l: &Liaison, a: Pose, b: Pose) -> bool {
             return false;
         }
         let k = d[0] * ub[0] + d[1] * ub[1] + d[2] * ub[2];
-        (dd - k * k).max(0.0).sqrt() < COINCIDENCE && k.abs() <= course(x) + COINCIDENCE
+        let (lo, hi) = bornes(x);
+        (dd - k * k).max(0.0).sqrt() < COINCIDENCE && (k - dans_course(k, sens(l, ta, tb), lo, hi)).abs() <= COINCIDENCE
     })
 }
 
@@ -520,7 +568,7 @@ impl App {
                 if distance(s.0, s2.0) >= portee {
                     continue;
                 }
-                if let Some(l) = self.liaison_entre(&t, t2).filter(|l| jointes(l, s, *s2)) {
+                if let Some(l) = self.liaison_entre(&t, t2).filter(|l| jointes(l, &t, s, t2, *s2)) {
                     r.push(JonctionVue { j: Jonction { slot: id.clone(), autre: *k, slot_autre: id2.clone() }, mien: s, pivot: *s2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() });
                 }
             }
@@ -1146,25 +1194,34 @@ impl App {
         g.aretes.iter().enumerate().filter(|(_, e)| e.a == s || e.b == s).map(|(k, _)| k).collect()
     }
 
-    /// La liaison `e` du graphe du verse `vi`, vue depuis sa classe choisie : le
-    /// slot de son côté, le pivot (le slot de l'autre côté, qui ne bouge pas), ses
-    /// degrés de liberté de simulation, et les briques qu'elle entraîne : la classe
-    /// choisie et tout ce qui y pend sans passer par cette liaison. Si l'autre
-    /// côté y pend aussi, la liaison est prise dans une boucle : rien ne bouge.
+    /// La liaison `e` du graphe du verse `vi`, vue depuis sa classe choisie (4.00) :
+    /// le slot du côté qui bouge (opposé au bâti ; sans bâti dans la composante, le
+    /// côté de la classe choisie), le pivot (le slot de l'autre côté), ses degrés de
+    /// liberté de simulation, et les briques qu'elle entraîne : ce qui pend de son
+    /// côté sans passer par cette liaison. Si l'autre côté y pend aussi, la
+    /// liaison est prise dans une boucle : les autres liaisons suivront.
     fn liaison_classe(&self, vi: usize, e: usize) -> Option<LiaisonClasse> {
         let v = self.verses.get(vi)?;
         let g = v.graphe.as_ref()?;
         let s = *self.classe_choisie.get(&vi)?;
         let a = g.aretes.get(e)?;
-        let (mien, fixe, autre) = if a.a == s { (&a.bout_a, &a.bout_b, a.b) } else if a.b == s { (&a.bout_b, &a.bout_a, a.a) } else { return None };
+        if a.a != s && a.b != s {
+            return None;
+        }
+        let racine = self.racine_reglage(vi, g, e, s);
+        let ar = boucle::arbre(g, racine, e);
+        let enfant = if ar.venue[a.a].map(|x| x.0) == Some(e) { a.a } else { a.b };
+        let (mien, fixe, autre) = if enfant == a.a { (&a.bout_a, &a.bout_b, a.b) } else { (&a.bout_b, &a.bout_a, a.a) };
         let pieces = self.pieces(v);
         let cadre = |(inst, slot): &(usize, String)| pieces.iter().find(|p| p.inst.unwrap_or(0) == *inst).and_then(|p| p.slots().into_iter().find(|x| x.0 == *slot)).map(|x| (x.1, x.2));
         let ((t1, mien), (t2, pivot)) = (cadre(mien)?, cadre(fixe)?);
-        let regl = reglages(&self.liaison_entre(&t1, &t2)?.ddl, true);
-        // Les classes entraînées : depuis la choisie, sans franchir la liaison
+        let li = self.liaison_entre(&t1, &t2)?;
+        let regl = reglages(&li.ddl, true);
+        let signe = if sens(li, &t1, &t2) < 0.0 { -1.0 } else { 1.0 };
+        // Ce qui pend du côté qui bouge, sans franchir la liaison
         let mut vues = vec![false; g.classes.len()];
-        vues[s] = true;
-        let mut file = vec![s];
+        vues[enfant] = true;
+        let mut file = vec![enfant];
         while let Some(c) = file.pop() {
             for (k, x) in g.aretes.iter().enumerate() {
                 let suivante = if x.a == c { x.b } else if x.b == c { x.a } else { continue };
@@ -1174,26 +1231,29 @@ impl App {
                 }
             }
         }
-        let mobiles = if vues[autre] {
-            Err(format!("Boucle fermée : la classe {} rejoint la classe {} par un autre chemin.", s + 1, autre + 1))
-        } else {
-            Ok((0..g.classes.len()).filter(|c| vues[*c]).flat_map(|c| g.classes[c].iter().copied()).collect())
-        };
-        Some(LiaisonClasse { mien, pivot, regl, mobiles })
+        let boucle = vues[autre];
+        let mobiles = Ok(if boucle { Vec::new() } else { (0..g.classes.len()).filter(|c| vues[*c]).flat_map(|c| g.classes[c].iter().copied()).collect() });
+        Some(LiaisonClasse { mien, pivot, regl, mobiles, boucle, signe })
     }
 
     /// Joue le réglage `k` de la liaison choisie du verse `vi` de `delta` : chaque
-    /// brique entraînée tourne (ou glisse) autour du pivot.
-    fn jouer_classe(&mut self, vi: usize, k: usize, delta: f64) -> Result<(), String> {
+    /// brique entraînée tourne (ou glisse) autour du pivot ; prise dans une boucle,
+    /// les autres liaisons suivent (module `boucle`). `delta` dans le sens de la
+    /// paire (celui des valeurs montrées). Un avis à montrer (une butée).
+    fn jouer_classe(&mut self, vi: usize, k: usize, delta: f64) -> Result<Option<String>, String> {
         let e = self.liaison_vue(vi).ok_or("aucune liaison choisie")?;
         let lc = self.liaison_classe(vi, e).ok_or("liaison introuvable")?;
+        let delta = lc.signe * delta;
+        if lc.boucle {
+            return self.jouer_boucle(vi, e, k, delta);
+        }
         let r = lc.regl.get(k).ok_or(format!("pas de réglage {}", k + 1))?;
         let mobiles = lc.mobiles?;
         let poses: Vec<(usize, Pose)> = self.pieces(&self.verses[vi]).iter().filter_map(|p| Some((p.inst?, p.pose))).filter(|(i, _)| mobiles.contains(i)).map(|(i, p)| (i, jouer(p, lc.pivot, r, delta))).collect();
         for (i, p) in poses {
             self.placer(vi, i, p)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Une cellule verrouillée dont le verse a une classe choisie : toucher un cube
@@ -1234,7 +1294,7 @@ impl App {
                 for (k, r) in lc.regl.iter().enumerate() {
                     let rect = Rect::new(c.x + m, y, c.w - 2.0 * m, h);
                     y += h + m;
-                    let x = valeur(lc.mien, lc.pivot, r);
+                    let x = lc.montree(r);
                     let mut v = x as f32;
                     let (titre, montre) = match r.jeu {
                         Jeu::Rotation if r.cran > 0.0 => ("Pivot", format!("{}°", fr(x.round()))),
@@ -1247,8 +1307,9 @@ impl App {
                 }
                 if let Some((k, d)) = jeu {
                     self.active = f;
-                    if let Err(e) = self.jouer_classe(vi, k, d) {
-                        self.avis_assemblage = Some(e);
+                    match self.jouer_classe(vi, k, d) {
+                        Ok(Some(a)) | Err(a) => self.avis_assemblage = Some(a),
+                        Ok(None) => {}
                     }
                 }
             }
@@ -1276,13 +1337,14 @@ impl App {
             s += &format!("  liaison de classe {} : {}–{} « {} »{}", n + 1, a.a + 1, a.b + 1, a.liaison, if choisie == Some(e) { " (choisie)" } else { "" });
             if let Some(lc) = self.liaison_classe(vi, e) {
                 match &lc.mobiles {
+                    _ if lc.boucle => s += ", prise dans une boucle : les autres liaisons suivent",
                     Ok(m) => s += &format!(", entraîne {}", briques(m.len(), false)),
                     Err(x) => s += &format!(", {x}"),
                 }
                 if choisie == Some(e) {
                     for (k, r) in lc.regl.iter().enumerate() {
                         let cran = if r.cran > 0.0 { format!("cran {}", r.cran) } else { "continu".into() };
-                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, valeur(lc.mien, lc.pivot, r), r.lo, r.hi);
+                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi);
                     }
                 }
             }
@@ -1317,10 +1379,13 @@ impl App {
                 let lc = self.liaison_classe(vi, e).ok_or("liaison introuvable")?;
                 let r = lc.regl.get(k.max(1) - 1).ok_or(format!("pas de réglage {k}"))?;
                 let cible = if r.cran > 0.0 { (cible / r.cran).round() * r.cran } else { cible }.clamp(r.lo, r.hi);
-                let d = cible - valeur(lc.mien, lc.pivot, r);
-                self.jouer_classe(vi, k.max(1) - 1, d)?;
+                let d = cible - lc.montree(r);
+                let avis = self.jouer_classe(vi, k.max(1) - 1, d)?;
                 self.brouillon_a_ecrire = None;
                 self.ecrire_brouillon(vi)?;
+                if let Some(a) = avis {
+                    return Ok(format!("{a}\n{}", self.decrire_liaisons_classe(vi)));
+                }
             }
         }
         Ok(self.decrire_liaisons_classe(vi))

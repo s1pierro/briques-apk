@@ -291,7 +291,7 @@ impl App {
                 for (ia, ta, (pa, qa)) in &slots[i] {
                     for (ib, tb, (pb, qb)) in &slots[j] {
                         if longueur(sous(*pa, *pb)) < portee {
-                            if let Some(l) = self.liaison_entre(ta, tb).filter(|l| assembleur::jointes(l, (*pa, *qa), (*pb, *qb))) {
+                            if let Some(l) = self.liaison_entre(ta, tb).filter(|l| assembleur::jointes(l, ta, (*pa, *qa), tb, (*pb, *qb))) {
                                 jonctions.push((i, j, l, ia.clone(), ib.clone(), *pb, *qb));
                             }
                         }
