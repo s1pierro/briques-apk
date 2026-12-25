@@ -543,6 +543,7 @@ impl App {
         }
         // Les briques de la classe choisie, au bas
         let mut bati_voulu: Option<Option<usize>> = None;
+        let mut recentrer = false;
         if let (Some(i), Some(lignes)) = (choisie, lignes) {
             let haut = h * (lignes.len().min(6) as f32 + 1.0) + 8.0 * dp;
             let b = Rect::new(c.x + 8.0 * dp, c.bottom() - haut - 8.0 * dp, c.w - 16.0 * dp, haut);
@@ -558,12 +559,23 @@ impl App {
                 Some((_, false)) => None,
             };
             let yl = b.y + 4.0 * dp + h / 2.0;
-            let wl = lien.map_or(0.0, |t| cx.measure(t, 12.5) + 16.0 * dp);
+            let mut wl = lien.map_or(0.0, |t| cx.measure(t, 12.5) + 16.0 * dp);
             if let Some(t) = lien {
                 cx.text_right(b.right() - 10.0 * dp, yl, t, 12.5, col.accent);
                 if cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + 999), Rect::new(b.right() - wl - 4.0 * dp, yl - h / 2.0 - 4.0 * dp, wl + 4.0 * dp, h + 8.0 * dp), None) {
                     bati_voulu = Some(if est_bati.is_some() { None } else { Some(i) });
                 }
+            }
+            // Le bâti : recentrer la construction sur lui (4.10.1)
+            if est_bati.is_some() {
+                let t = "Recentrer";
+                let w = cx.measure(t, 12.5) + 16.0 * dp;
+                let droite = b.right() - wl.max(10.0 * dp - 6.0 * dp);
+                cx.text_right(droite - 6.0 * dp, yl, t, 12.5, col.accent);
+                if cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + 998), Rect::new(droite - w - 2.0 * dp, yl - h / 2.0 - 4.0 * dp, w, h + 8.0 * dp), None) {
+                    recentrer = true;
+                }
+                wl += w;
             }
             let titre = format!("Classe {} : {}{}", i + 1, briques(g.classes[i].len(), false), if est_bati.is_some() { " · bâti" } else { "" });
             let titre = cx.raccourcir(&titre, 13.0, b.w - 20.0 * dp - wl);
@@ -579,6 +591,10 @@ impl App {
             if let Err(e) = self.choisir_bati(vi, b) {
                 self.avis_assemblage = Some(e);
             }
+        }
+        if recentrer {
+            self.active = f;
+            self.avis_assemblage = Some(self.recentrer_bati(vi).unwrap_or_else(|e| e));
         }
         if let Some(i) = touchee {
             self.active = f;

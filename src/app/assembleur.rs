@@ -1391,6 +1391,40 @@ impl App {
         Ok(self.decrire_liaisons_classe(vi))
     }
 
+    /// Recentre la construction du verse `vi` (4.10.1) : le repère propre de la
+    /// brique du bâti (celle choisie pour bâti, sinon la plus encombrante de sa
+    /// classe) vient sur l'origine, axes alignés ; toutes les briques suivent,
+    /// sans que rien ne bouge l'une par rapport à l'autre.
+    pub(super) fn recentrer_bati(&mut self, vi: usize) -> Result<String, String> {
+        let (c, choisi) = self.bati(vi).ok_or("pas de bâti : verrouiller une cellule Assembleur du verse")?;
+        let v = self.verses.get(vi).ok_or("verse introuvable")?;
+        let classe = v.graphe.as_ref().and_then(|g| g.classes.get(c)).cloned().ok_or("pas de graphe")?;
+        let pieces = self.pieces(v);
+        let volume = |i: usize| pieces.iter().find(|p| p.inst == Some(i)).map_or(0.0, |p| (0..3).map(|k| (p.m.max[k] - p.m.min[k]).max(0.0) as f64).product::<f64>());
+        let choisie = if choisi { v.assemblage.instances.iter().position(|x| x.id == v.assemblage.bati) } else { None };
+        let r = choisie.filter(|i| classe.contains(i)).or_else(|| classe.iter().copied().max_by(|a, b| volume(*a).total_cmp(&volume(*b)).then(b.cmp(a)))).ok_or("classe vide")?;
+        let p = pieces.iter().find(|p| p.inst == Some(r)).ok_or("brique du bâti introuvable")?;
+        // La pose voulue : l'origine de la brique sur celle du monde
+        let d = p.m.decalage;
+        let cible: Pose = ([d[0] as f64, d[1] as f64, d[2] as f64], [0.0, 0.0, 0.0, 1.0]);
+        let qi = inverse(p.pose.1);
+        let t = slots::tourner(qi, p.pose.0);
+        let ramene = composer(cible, ([-t[0], -t[1], -t[2]], qi));
+        let (dt, q) = (ramene.0.iter().map(|x| x * x).sum::<f64>().sqrt(), unite(ramene.1));
+        let nom = p.brique.nom.clone();
+        // Sous 10⁻⁵ unité et un millième de degré : les arrondis des poses
+        // enregistrées (4.10.2)
+        let angle = 2.0 * q[3].abs().min(1.0).acos().to_degrees();
+        if dt < 1e-5 && angle < 1e-3 {
+            return Ok(format!("Le bâti « {nom} » est déjà sur l'origine."));
+        }
+        let nouvelles: Vec<(usize, Pose)> = pieces.iter().filter_map(|p| p.inst.map(|i| (i, composer(ramene, p.pose)))).collect();
+        for (i, p) in nouvelles {
+            self.placer(vi, i, p)?;
+        }
+        Ok(format!("Construction recentrée sur « {nom} » : déplacée de {} unité, tournée de {}°.", fr(dt), fr((angle * 10.0).round() / 10.0)))
+    }
+
     fn placer(&mut self, vi: usize, inst: usize, p: Pose) -> Result<(), String> {
         let k = self.brouillon_mut(vi)?;
         let x = k.instances.get_mut(inst).ok_or("brique introuvable")?;

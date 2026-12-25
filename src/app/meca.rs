@@ -8,6 +8,68 @@ use crate::modele::{Liaison, Meca, TypeSlot};
 /// Les genres de degrés de liberté de rBang, et leur nom en clair.
 const GENRES: [(&str, &str); 4] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique")];
 
+/// Les modèles d'une nouvelle liaison (4.10), dans l'ordre des liens du panneau.
+const MODELES: [&str; 5] = ["pivot", "glissière", "pivot glissant", "rotule", "encastrement"];
+
+/// Le modèle `k` : les rôles de ses deux types de slots (le premier mesuré depuis
+/// le second), soudée ou non, ses degrés de liberté en simulation et à
+/// l'assemblage, tous selon Z.
+fn modele(k: usize) -> ((&'static str, &'static str), bool, Vec<Ddl>, Vec<Ddl>) {
+    let d = |genre: &str, borne: bool, pas: Option<f32>, sim: bool| Ddl {
+        genre: genre.into(),
+        axe: [0.0, 0.0, 1.0],
+        min: borne.then_some(-1.0),
+        max: borne.then_some(0.0),
+        pas,
+        amortissement: sim.then_some(0.0),
+    };
+    let deux = |genre: &str, borne: bool, pas: Option<f32>| (vec![d(genre, borne, None, true)], vec![d(genre, borne, pas, false)]);
+    match k {
+        0 => (("axe", "trou"), false, deux("rotation", false, None).0, deux("rotation", false, None).1),
+        1 => {
+            let (s, a) = deux("translation", true, Some(0.01));
+            (("tige", "fourreau"), false, s, a)
+        }
+        2 => {
+            let (s, a) = deux("cylindrical", true, None);
+            (("arbre", "alésage"), false, s, a)
+        }
+        3 => {
+            let (s, a) = deux("ball", false, None);
+            (("boule", "cuvette"), false, s, a)
+        }
+        _ => (("tenon", "mortaise"), true, Vec::new(), Vec::new()),
+    }
+}
+
+/// « de nom », ou « d'nom » devant une voyelle (4.10.1).
+fn de(nom: &str) -> String {
+    match nom.chars().next() {
+        Some(c) if "aeiouyàâäéèêëîïôöûüœAEIOUYÀÂÉÈÊÎÔÛŒ".contains(c) => format!("d'{nom}"),
+        _ => format!("de {nom}"),
+    }
+}
+
+/// Ce que mesure un degré de liberté de la liaison `l`, dans le sens de sa
+/// première paire (4.10) : « Course de -1 à 0 : tige de glissière mesurée depuis
+/// fourreau de glissière… ». Rien pour une rotation sans bornes.
+fn mesure(l: &Liaison, d: &Ddl, nom_type: &dyn Fn(&str) -> String) -> Option<String> {
+    let angle = d.genre == "rotation" || d.genre == "ball";
+    let bornes = match (d.min, d.max) {
+        (Some(a), Some(b)) => format!("de {} à {}", fr(a as f64), fr(b as f64)),
+        _ if angle => return None,
+        _ => "sans bornes (de -1 à 1)".into(),
+    };
+    let quoi = if angle { "Angle" } else { "Course" };
+    let plus = if l.paires.len() > 1 { " (paire 1)" } else { "" };
+    Some(match l.paires.first() {
+        None => format!("{quoi} {bornes}, sans paire pour la lire."),
+        Some((a, z)) if a == z => format!("{quoi} {bornes} : deux types identiques, comptée dans les deux sens."),
+        Some((a, z)) if angle => format!("{quoi} {bornes}, de « {} » depuis « {} »{plus}, autour de l'axe.", nom_type(a), nom_type(z)),
+        Some((a, z)) => format!("{quoi} {bornes}, de « {} » depuis « {} »{plus}, le long de l'axe ; négatif : le premier recule.", nom_type(a), nom_type(z)),
+    })
+}
+
 fn genre_clair(g: &str) -> &str {
     GENRES.iter().find(|x| x.0 == g).map_or(g, |x| x.1)
 }
@@ -23,7 +85,13 @@ pub(super) struct CopieMeca {
 pub(super) enum GesteMeca {
     Choisir(Option<String>),
     NouveauType,
-    NouvelleLiaison,
+    /// Une nouvelle liaison d'après un modèle (`MODELES`, avec ses deux types de
+    /// slots), ou vide.
+    NouvelleLiaison(Option<usize>),
+    ModeleDebut,
+    ModeleAnnuler,
+    /// Échanger les deux types de la paire `i` : le sens de mesure s'inverse.
+    InverserPaire(usize),
     /// Supprimer le type ou la liaison choisi.
     Supprimer,
     Souder(bool),
@@ -131,7 +199,18 @@ impl App {
         }
         // Les liaisons
         if cx.section_lien(b, g(3), "LIAISONS", "Nouvelle liaison") {
-            geste = Some(GesteMeca::NouvelleLiaison);
+            geste = Some(if self.choix_modele { GesteMeca::ModeleAnnuler } else { GesteMeca::ModeleDebut });
+        }
+        if self.choix_modele {
+            cx.note(b, "Modèle de la nouvelle liaison, créée avec ses deux types de slots :");
+            let mut r: Vec<&str> = MODELES.to_vec();
+            r.extend(["Vide", "Annuler"]);
+            match cx.liens(b, g(10), &r) {
+                Some(k) if k < MODELES.len() => geste = Some(GesteMeca::NouvelleLiaison(Some(k))),
+                Some(k) if k == MODELES.len() => geste = Some(GesteMeca::NouvelleLiaison(None)),
+                Some(_) => geste = Some(GesteMeca::ModeleAnnuler),
+                None => {}
+            }
         }
         for (i, l) in m.liaisons.iter().enumerate() {
             let est = choix.as_deref() == Some(l.id.as_str());
@@ -165,12 +244,15 @@ impl App {
             }
             match &self.paire {
                 None => {
+                    let n = paires.len();
                     let mut r = vec!["Ajouter une paire".to_string()];
-                    r.extend((0..paires.len()).map(|k| format!("Retirer la {}", k + 1)));
+                    r.extend((0..n).map(|k| format!("Retirer la {}", k + 1)));
+                    r.extend((0..n).map(|k| format!("Inverser la {}", k + 1)));
                     let r: Vec<&str> = r.iter().map(|x| x.as_str()).collect();
                     match cx.liens(b, g(5), &r) {
                         Some(0) => geste = Some(GesteMeca::PaireDebut),
-                        Some(k) => geste = Some(GesteMeca::RetirerPaire(k - 1)),
+                        Some(k) if k <= n => geste = Some(GesteMeca::RetirerPaire(k - 1)),
+                        Some(k) => geste = Some(GesteMeca::InverserPaire(k - 1 - n)),
                         None => {}
                     }
                 }
@@ -211,6 +293,9 @@ impl App {
                     rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 1), "min max pas", bornes, 0, &l.id);
                     if !asm {
                         rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 2), "amortis.", vec![(Champ::Ddl(asm, k, 6), borne(d.amortissement))], 0, &l.id);
+                    }
+                    if let Some(x) = mesure(l, d, &nom_type) {
+                        cx.note(b, &x);
                     }
                 }
                 if ddl.is_empty() {
@@ -257,8 +342,17 @@ impl App {
                 self.changer_meca(|m| {
                     if let Some(x) = m.types.iter_mut().find(|x| x.id == id) {
                         x.nom = t;
-                    } else {
-                        liaison(m, id)?.nom = t;
+                        return Ok(());
+                    }
+                    // 4.10 : les types nommés d'après la liaison (« tige de … »)
+                    // suivent son nouveau nom.
+                    let l = liaison(m, id)?;
+                    let (ancien, cites) = (format!(" {}", de(&l.nom)), l.paires.iter().flat_map(|(a, z)| [a.clone(), z.clone()]).collect::<Vec<_>>());
+                    l.nom = t.clone();
+                    for x in m.types.iter_mut().filter(|x| cites.contains(&x.id)) {
+                        if let Some(role) = x.nom.strip_suffix(&ancien) {
+                            x.nom = format!("{role} {}", de(&t));
+                        }
                     }
                     Ok(())
                 })
@@ -316,24 +410,53 @@ impl App {
                 self.meca_choix = x;
                 self.paire = None;
             }
-            GesteMeca::NouveauType | GesteMeca::NouvelleLiaison => {
-                let pris: Vec<String> = self.meca_vue().map(|m| m.types.iter().map(|t| t.id.clone()).chain(m.liaisons.iter().map(|l| l.id.clone())).collect()).unwrap_or_default();
+            GesteMeca::ModeleDebut => {
+                self.choix_modele = true;
+                self.paire = None;
+            }
+            GesteMeca::ModeleAnnuler => self.choix_modele = false,
+            GesteMeca::NouveauType | GesteMeca::NouvelleLiaison(_) => {
+                let modele_k = if let GesteMeca::NouvelleLiaison(k) = g { k } else { None };
+                let mut pris: Vec<String> = self.meca_vue().map(|m| m.types.iter().map(|t| t.id.clone()).chain(m.liaisons.iter().map(|l| l.id.clone())).collect()).unwrap_or_default();
                 let mut graine = self.graine;
-                let id = slots::id_libre(if type_ { "st-" } else { "li-" }, |s| pris.iter().any(|x| x == s), &mut graine);
+                let mut libre = |prefixe: &str| {
+                    let id = slots::id_libre(prefixe, |s| pris.iter().any(|x| x == s), &mut graine);
+                    pris.push(id.clone());
+                    id
+                };
+                let id = libre(if type_ { "st-" } else { "li-" });
+                let ids_types = modele_k.map(|_| (libre("st-"), libre("st-")));
                 self.graine = graine;
                 let modifiee = String::new();
                 let i = id.clone();
                 self.changer_meca(move |m| {
                     if type_ {
                         m.types.push(TypeSlot { id: i, nom: "nouveau type".into(), modifiee });
-                    } else {
-                        m.liaisons.push(Liaison { id: i, nom: "nouvelle liaison".into(), genre: String::new(), paires: Vec::new(), ddl: Vec::new(), ddl_assemblage: Vec::new(), modifiee });
+                        return Ok(());
                     }
+                    let Some((k, (ta, tb))) = modele_k.zip(ids_types) else {
+                        m.liaisons.push(Liaison { id: i, nom: "nouvelle liaison".into(), genre: String::new(), paires: Vec::new(), ddl: Vec::new(), ddl_assemblage: Vec::new(), modifiee });
+                        return Ok(());
+                    };
+                    // Un nom libre : « glissière », sinon « glissière 2 »…
+                    let base = MODELES[k];
+                    let nom = std::iter::once(base.to_string()).chain((2..).map(|n| format!("{base} {n}"))).find(|n| !m.liaisons.iter().any(|l| &l.nom == n)).unwrap_or_default();
+                    let ((ra, rb), soudee, ddl, ddl_assemblage) = modele(k);
+                    m.types.push(TypeSlot { id: ta.clone(), nom: format!("{ra} {}", de(&nom)), modifiee: modifiee.clone() });
+                    m.types.push(TypeSlot { id: tb.clone(), nom: format!("{rb} {}", de(&nom)), modifiee: modifiee.clone() });
+                    m.liaisons.push(Liaison { id: i, nom, genre: if soudee { "weld".into() } else { String::new() }, paires: vec![(ta, tb)], ddl, ddl_assemblage, modifiee });
                     Ok(())
                 })?;
                 self.meca_choix = Some(id);
                 self.paire = None;
+                self.choix_modele = false;
             }
+            GesteMeca::InverserPaire(i) => self.changer_meca(|m| {
+                let l = liaison(m, &choix)?;
+                let p = l.paires.get_mut(i).ok_or(format!("pas de paire {}", i + 1))?;
+                std::mem::swap(&mut p.0, &mut p.1);
+                Ok(())
+            })?,
             GesteMeca::Supprimer => {
                 let est_type = self.meca_vue().is_some_and(|m| m.types.iter().any(|t| t.id == choix));
                 if est_type {
@@ -512,8 +635,12 @@ impl App {
             },
             "meca-nouveau" => match arg(1) {
                 "type" => GesteMeca::NouveauType,
-                "liaison" => GesteMeca::NouvelleLiaison,
-                _ => return Err("meca-nouveau <type|liaison>".into()),
+                "liaison" if m.len() <= 2 => GesteMeca::NouvelleLiaison(None),
+                "liaison" => {
+                    let nom = m[2..].join(" ");
+                    GesteMeca::NouvelleLiaison(Some(MODELES.iter().position(|x| *x == nom).ok_or(format!("modèle : {}", MODELES.join(", ")))?))
+                }
+                _ => return Err(format!("meca-nouveau <type | liaison [{}]>", MODELES.join("|"))),
             },
             "meca-nom" => {
                 let id = self.meca_choix.clone().ok_or("rien de choisi")?;
@@ -530,7 +657,8 @@ impl App {
                     GesteMeca::PaireType(z)
                 }
                 "retirer" => GesteMeca::RetirerPaire(nombre(2)? - 1),
-                _ => return Err("meca-paire <ajouter n n | retirer i>".into()),
+                "inverser" => GesteMeca::InverserPaire(nombre(2)? - 1),
+                _ => return Err("meca-paire <ajouter n n | retirer i | inverser i>".into()),
             },
             "meca-ddl" => {
                 let asm = match arg(1) {

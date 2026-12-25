@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.00.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.00.1/briques-4.00.1.apk)
+**Télécharger :** [briques-4.10.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.10.2/briques-4.10.2.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -152,7 +152,12 @@ quels couples de types peuvent s'accrocher et avec quels degrés de liberté :
 ceux de l'assemblage (crans pour régler une pièce posée : 16 par tour ou 20
 sur une course, sauf pas donné) et ceux de la simulation (l'articulation
 elle-même : rotation, translation, ou aucun pour une liaison rigide ; sans pas
-donné, elle se règle en continu). Tout cela s'édite dans le panneau Méca.
+donné, elle se règle en continu). Tout cela s'édite dans le panneau Méca, où
+une nouvelle liaison peut partir d'un modèle (pivot, glissière, pivot glissant,
+rotule, encastrement) : elle est créée avec ses degrés de liberté et ses deux
+types de slots (« tige de glissière », « fourreau de glissière »), qui suivent
+son nom quand on la renomme. Sous chaque degré de liberté borné, une ligne dit
+ce qu'il mesure, et « Inverser » échange les deux types d'une paire.
 Deux slots sont joints quand ils coïncident à 0,01 unité près (1 mm à l'échelle
 d'un véhicule de 100 mm l'unité) ou, par une glissière, quand l'un est sur l'axe
 de l'autre et dans sa course. Une course se lit dans le sens de la paire de la
@@ -188,7 +193,9 @@ ou au pas des degrés de liberté de simulation de la liaison. Le bâti ne bouge
 jamais : c'est la classe la plus encombrante (la somme des volumes des boîtes
 de ses briques), ou celle choisie par « Prendre pour bâti » au bas d'une classe
 touchée dans le mode Graphe (le choix est gardé dans la construction ; le bâti
-porte le symbole de la masse).
+porte le symbole de la masse). « Recentrer », au bas de la classe du bâti,
+ramène la construction entière pour que le repère propre de la brique du bâti
+soit celui du monde : son origine sur l'origine, ses axes alignés.
 
 Pour **fermer une boucle**, glisser dans la cellule verrouillée un slot libre
 sur un slot compatible et libre d'une autre classe : Briques cherche, par
