@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/assembleur.png" width="480" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.40/briques-3.40.apk)
+**Télécharger :** [briques-3.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.50/briques-3.50.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -66,7 +66,11 @@ doit avoir été pris sur la même brique.
 Une brique est un arbre d'étapes CSG : primitives (cube, cylindre aux bouts
 chanfreinés ou arrondis, cône, cube arrondi, transition d'une ellipse à un
 rectangle, maillage importé), opérations (union, soustraction, intersection, exclusion), répétitions, chacune
-avec ses déplacements, rotations et mises à l'échelle. Une union peut chanfreiner
+avec ses déplacements, rotations et mises à l'échelle. Une répétition fait n
+copies : chacune décalée du *pas* (dx dy dz) et tournée du *tour* (rx ry rz, en
+degrés, lus comme une rotation, autour de l'origine de l'étape) par rapport à
+la précédente — les trous d'un voile de jante, 12 copies à 30° autour de Z ;
+les deux ensemble dessinent une hélice. Une union peut chanfreiner
 les arêtes creuses qu'elle crée (le pied d'un tenon sur une plaque) : biseau
 droit, ou congé arrondi avec plusieurs segments, posé sur les faces (même
 courbes) tout au long de la jonction, coins et passages de bord compris ; il
@@ -98,7 +102,7 @@ dernier ; l'en-tête permet de renommer la brique, et montre, repliable
 derrière la ligne *diagramme*, le diagramme de son arbre : les opérations aux
 couleurs de leurs signes, les feuilles à celles des primitives et procédures,
 les transformations et répétitions en bleu. Toucher une étape la choisit,
-elle seule, et ouvre sous elle ses champs (paramètres, x y z, × n et pas) et ses
+elle seule, et ouvre sous elle ses champs (paramètres, x y z, × n, pas et tour) et ses
 gestes : un sélecteur de quatre signes change l'opération, et une ligne
 *Insérer* avant et après l'étape choisie (*Ajouter* après la dernière) y place
 une primitive ou une autre chose (+ − & ‖), une transformation ou une

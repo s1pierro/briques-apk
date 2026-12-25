@@ -1,6 +1,6 @@
 [package]
 name = "briques"
-version = "3.40.0"
+version = "3.50.0"
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 

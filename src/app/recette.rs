@@ -864,7 +864,7 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
         }
         Partie::Operande(_) => Vec::new(),
         Partie::Transformation(g) => vec![(["déplacer", "tourner", "échelle"][*g].into(), vecteur(*g))],
-        Partie::Repetition => vec![("× n".into(), vec![Champ::Nombre("n".into())]), ("pas".into(), ["dx", "dy", "dz"].iter().map(|k| Champ::Nombre(k.to_string())).collect())],
+        Partie::Repetition => vec![("× n".into(), vec![Champ::Nombre("n".into())]), ("pas".into(), ["dx", "dy", "dz"].iter().map(|k| Champ::Nombre(k.to_string())).collect()), ("tour".into(), ["rx", "ry", "rz"].iter().map(|k| Champ::Nombre(k.to_string())).collect())],
     };
     for (k, (libelle, champs)) in rangees.into_iter().enumerate() {
         let champs = champs.into_iter().map(|c| {

@@ -822,10 +822,21 @@ impl Eval<'_> {
                 Some(Some(base)) => {
                     let fois = n("n", 2.0).round().max(1.0) as usize;
                     let d = [n("dx", 0.0), n("dy", 0.0), n("dz", 0.0)];
+                    // Le pas de rotation, lu comme `tourner` (X, puis Y, puis Z)
+                    // (autour d'un seul axe : l'angle k fois le pas, exact aux quarts de tour)
+                    let ro = [n("rx", 0.0), n("ry", 0.0), n("rz", 0.0)];
+                    let un_axe = ro.iter().filter(|x| **x != 0.0).count() <= 1;
+                    let pas = rotation_xyz(ro);
+                    let mut m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
                     let mut r = Some(base.clone());
                     for k in 1..fois {
                         let k = k as f64;
-                        match booleens::transformer(&base, |p| [p[0] + k * d[0], p[1] + k * d[1], p[2] + k * d[2]], false) {
+                        m = if un_axe { rotation_xyz(ro.map(|x| k * x)) } else { produit(&pas, &m) };
+                        let f = |p: [f64; 3]| {
+                            let q: [f64; 3] = std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]);
+                            [q[0] + k * d[0], q[1] + k * d[1], q[2] + k * d[2]]
+                        };
+                        match booleens::transformer(&base, f, false) {
                             Ok(copie) => {
                                 r = match r {
                                     Some(a) => self.operer(e, a, &copie, Op::Union),
@@ -896,6 +907,21 @@ fn outiller(a: Option<Option<Volume>>, b: Option<Option<Volume>>) -> (Option<Opt
 
 /// Le volume `v` transformé par une étape : déplacer, puis tourner (degrés : X, puis
 /// Y, puis Z), puis mettre à l'échelle. `Ok(None)` : une échelle nulle l'aplatit.
+/// La matrice d'une rotation en degrés, dans l'ordre de `placer` : X, puis Y, puis Z.
+fn rotation_xyz(ro: [f64; 3]) -> [[f64; 3]; 3] {
+    let (cx, sx) = degres(ro[0]);
+    let (cy, sy) = degres(ro[1]);
+    let (cz, sz) = degres(ro[2]);
+    let rx = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
+    let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
+    let rz = [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]];
+    produit(&rz, &produit(&ry, &rx))
+}
+
+fn produit(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
 pub fn placer(e: &Etape, v: &Volume) -> Result<Option<Volume>, String> {
     {
         let (t, ro, sc) = (e.translation, e.rotation, e.echelle);

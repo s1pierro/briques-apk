@@ -555,7 +555,7 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
         "cone" => &[("r", 0.5), ("h", 1.0), ("segs", 24.0)],
         "roundedBox" => &[("x", 2.0), ("y", 2.0), ("z", 2.0), ("r", 0.2), ("segs", 8.0)],
         "transition" => &[("rx", 0.5), ("rz", 0.5), ("x", 1.0), ("z", 1.0), ("h_cylindre", 0.5), ("h_transition", 1.0), ("h_prisme", 0.5), ("segs", 24.0), ("segs_transition", 8.0)],
-        "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0)],
+        "repeat" => &[("n", 2.0), ("dx", 0.0), ("dy", 0.0), ("dz", 0.0), ("rx", 0.0), ("ry", 0.0), ("rz", 0.0)],
         // Le chanfrein des arêtes creuses nées de l'union
         "union" => &[("chanfrein", 0.0), ("segs_chanfrein", 1.0)],
         _ => &[],
@@ -566,9 +566,12 @@ fn parametres(genre: &str) -> &'static [(&'static str, f64)] {
 fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
     let p = parametres(&e.genre);
     let mut l = vec![("nom".to_string(), vec![Champ::Nom])];
-    // Les chanfreins du bas et du haut d'un cylindre sur une même ligne
-    l.extend(p.iter().filter(|(k, _)| *k != "chanfrein_haut").map(|(k, _)| match *k {
+    // Les chanfreins du bas et du haut d'un cylindre sur une même ligne, et le
+    // pas de rotation d'une répétition
+    let rep = e.genre == "repeat";
+    l.extend(p.iter().filter(|(k, _)| *k != "chanfrein_haut" && !(rep && (*k == "ry" || *k == "rz"))).map(|(k, _)| match *k {
         "chanfrein_bas" => ("chanfrein".to_string(), vec![Champ::Nombre(k.to_string()), Champ::Nombre("chanfrein_haut".into())]),
+        "rx" if rep => ("tour".to_string(), ["rx", "ry", "rz"].iter().map(|k| Champ::Nombre(k.to_string())).collect()),
         "segs_chanfrein" => ("segs ch.".to_string(), vec![Champ::Nombre(k.to_string())]),
         _ => (k.to_string(), vec![Champ::Nombre(k.to_string())]),
     }));
@@ -762,8 +765,13 @@ fn resume_etape(a: &Arbre, e: &Etape) -> String {
         "cylinder" | "cone" => format!("r {} · h {}", n("r", 0.5), n("h", 1.0)),
         "union" if n("chanfrein", 0.0) != "0" => format!("Union · chanfrein {}", n("chanfrein", 0.0)),
         "repeat" => {
-            let pas: Vec<String> = ["dx", "dy", "dz"].iter().filter(|k| e.nombres.iter().any(|x| x.0 == **k && x.1 != 0.0)).map(|k| format!("{} {}", &k[1..], n(k, 0.0))).collect();
-            if pas.is_empty() { format!("× {}", n("n", 2.0)) } else { format!("× {} · pas {}", n("n", 2.0), pas.join(" ")) }
+            let non_nul = |k: &&&str| e.nombres.iter().any(|x| x.0 == **k && x.1 != 0.0);
+            let pas: Vec<String> = ["dx", "dy", "dz"].iter().filter(non_nul).map(|k| format!("{} {}", &k[1..], n(k, 0.0))).collect();
+            let tour: Vec<String> = ["rx", "ry", "rz"].iter().filter(non_nul).map(|k| format!("{} {}°", &k[1..], n(k, 0.0))).collect();
+            let mut s = format!("× {}", n("n", 2.0));
+            if !pas.is_empty() { s += &format!(" · pas {}", pas.join(" ")); }
+            if !tour.is_empty() { s += &format!(" · tour {}", tour.join(" ")); }
+            s
         }
         g => genre_fr(g).to_string(),
     }
