@@ -1,0 +1,9 @@
+format = briques-reseau 1
+id = rs-booster-avant
+nom = cadre – avant Ø 42
+sommet = d1 930 620 0
+sommet = k 780 270 0 cintrage 100
+sommet = c 680 270 0
+arete = d1 k
+arete = k c
+calque = xy 592.8 579.5 1959.6 -0.31 0.5 miroir booster-profil-cotes.png

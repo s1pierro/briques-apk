@@ -8,13 +8,19 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-3.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.50/briques-3.50.apk)
+**Télécharger :** [briques-3.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v3.60.1/briques-3.60.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
 Au premier lancement, accorder l'accès à tous les fichiers : Briques range son
-catalogue dans `/sdcard/Briques`. Le catalogue part vide ; « Nouvelle brique »,
-dans le panneau Briques, crée un premier cube à retravailler.
+catalogue dans `/sdcard/Briques`. Il part avec un socle méca — les types de
+slots axe, trou d'axe, tenon, logement… et les liaisons pivot et encastrement —
+mais sans brique. *Installer les exemples*, dans le panneau Constructions, y
+ajoute le **scooter tout-terrain** de la capture ci-dessus (d'après un MBK
+Booster) : sa construction, ses cinq briques, les profils et réseaux de son cadre
+et de ses roues, à ouvrir, démonter et modifier. Le lien n'écrit que les
+fichiers absents. « Nouvelle brique », dans le panneau Briques, crée un premier
+cube à retravailler.
 
 ## L'espace de travail
 

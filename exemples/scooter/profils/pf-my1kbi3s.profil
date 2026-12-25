@@ -1,0 +1,10 @@
+format = briques-profil 1
+id = pf-my1kbi3s
+nom = cercle d25
+ferme = oui
+depart = 12.5 0
+courbe = 12.5 6.903559373 6.903559373 12.5 0 12.5
+courbe = -6.903559373 12.5 -12.5 6.903559373 -12.5 0
+courbe = -12.5 -6.903559373 -6.903559373 -12.5 0 -12.5
+courbe = 6.903559373 -12.5 12.5 -6.903559373 12.5 0
+noeuds = sym sym sym sym sym

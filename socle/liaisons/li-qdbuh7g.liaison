@@ -1,0 +1,35 @@
+format = briques-liaison 1
+id = li-qdbuh7g
+nom = pivot
+genre =
+paire = st-kv5ni7k st-h0fwzps
+
+[ddl]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =
+amortissement = 0
+
+[ddl]
+genre = rotation
+axe = 0 0 -1
+min =
+max =
+pas =
+amortissement = 0
+
+[ddl assemblage]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =
+
+[ddl assemblage]
+genre = rotation
+axe = 0 0 -1
+min =
+max =
+pas =

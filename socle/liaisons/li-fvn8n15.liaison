@@ -1,0 +1,16 @@
+format = briques-liaison 1
+id = li-fvn8n15
+nom = encastrement
+genre = weld
+paire = st-8durhr3 st-muu7dd0
+paire = st-hvq44gj st-muu7dd0
+paire = st-8durhr3 st-nc0rrtq
+paire = st-s1t739k st-hvq44gj
+paire = st-s1t739k st-8durhr3
+
+[ddl assemblage]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =

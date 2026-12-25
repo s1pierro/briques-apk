@@ -127,10 +127,14 @@ impl Egl {
             }
             let kind = if pbuffer { 1 } else { 4 };
             let mut config = null_mut();
-            // Antialiasing 4× si possible : la 3D en a besoin, l'interface s'en passe.
-            let chosen = [4, 0].iter().any(|&samples| {
+            // Une profondeur de 24 bits d'abord : EGL range les configurations de la
+            // plus petite profondeur suffisante à la plus grande, et 16 bits ne
+            // séparent plus, de loin, les deux faces d'un voile de 8 mm (3.60.1).
+            // Puis l'antialiasing 4× si possible : la 3D en a besoin, l'interface
+            // s'en passe.
+            let chosen = [(24, 4), (24, 0), (16, 4), (16, 0)].iter().any(|&(profondeur, samples)| {
                 let at = [
-                    0x3033, kind, 0x3040, 0x40, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3025, 16, 0x3032,
+                    0x3033, kind, 0x3040, 0x40, 0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3025, profondeur, 0x3032,
                     (samples > 0) as i32, 0x3031, samples, NONE,
                 ];
                 let mut n = 0;

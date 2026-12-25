@@ -1,0 +1,11 @@
+format = briques-profil 1
+id = pf-pneu-150-80-10-carcasse
+nom = pneu 150/80-10 carcasse
+ferme = oui
+depart = 126 -42.5
+ligne = 126 42.5
+ligne = 139 43.5
+courbe = 157 55 172 75 193 75
+courbe = 216 75 239 50 239 0
+courbe = 239 -50 216 -75 193 -75
+courbe = 172 -75 157 -55 139 -43.5

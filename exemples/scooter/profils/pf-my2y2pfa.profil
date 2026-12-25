@@ -1,0 +1,9 @@
+format = briques-profil 1
+id = pf-my2y2pfa
+nom = profil voile jante AR
+ferme = oui
+depart = 54 -5
+ligne = 110 -5
+ligne = 109 5
+ligne = 54 5
+ligne = 54 -5

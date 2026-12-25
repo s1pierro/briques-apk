@@ -1,0 +1,13 @@
+format = briques-profil 1
+id = pf-tambour-110
+nom = tambour ar 110
+ferme = oui
+depart = 7 22
+ligne = 7 -12
+ligne = 17 -12
+ligne = 17 12
+ligne = 55 12
+ligne = 55 -12
+ligne = 65 -12
+ligne = 65 15
+ligne = 61 22

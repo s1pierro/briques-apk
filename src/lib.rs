@@ -27,6 +27,7 @@ pub mod clavier;
 pub mod csg;
 pub mod diagnostic;
 pub mod draw;
+pub mod exemples;
 pub mod gles;
 pub mod import;
 pub mod glyphes;

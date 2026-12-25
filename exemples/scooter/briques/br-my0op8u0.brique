@@ -1,0 +1,215 @@
+format = briques-brique 1
+id = br-my0op8u0
+nom = cadre
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T00:01:23Z
+aspect = as-292929
+racine = step-355ytdo
+
+[slot sl-63cd9dj]
+type = st-h0fwzps
+position = 9.622361 5.555279 0
+quaternion = -0.6881909604866354 -0.16245984705299374 0.16245984705299377 0.6881909604866355
+
+[slot sl-ar7trcj]
+type = st-kv5ni7k
+position = 0 2.41 0
+quaternion = 0 0 0 1
+
+[etape step-8ejuzk2]
+genre = procedure
+nom = arrière Ø 35
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-boucle
+p.exterieur = pf-my1kbi3s
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[etape step-1lwy2uu]
+genre = procedure
+nom = avant Ø 35
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-avant
+p.exterieur = pf-cercle-35
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[etape step-c0jcazz]
+genre = procedure
+nom = douille Ø 42
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-douille
+p.exterieur = pf-my1kd61d
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[etape step-rhmeueh]
+genre = union
+nom = Union
+a = step-1lwy2uu
+b = step-c0jcazz
+
+[etape step-zo1xx8n]
+genre = union
+nom = Union
+a = step-8ejuzk2
+b = step-rhmeueh
+
+[etape step-wq1a8i3]
+genre = cylinder
+nom = Cylindre
+r = 0.225
+h = 0.1
+segs = 64
+deplacer = 0 11.090897107 2.951609797
+tourner = -63.434948999999996 -90 0
+
+[etape step-dp1l99y]
+genre = union
+nom = Union
+a = step-zo1xx8n
+b = step-wq1a8i3
+
+[etape step-brmerd7]
+genre = cylinder
+nom = Cylindre
+r = 0.195
+h = 3
+segs = 24
+deplacer = -0 11.090896556 -1.8335779360000002
+tourner = 63.43496 90 0
+
+[etape step-8rtuwqk]
+genre = cylinder
+nom = Cylindre (copie)
+r = 0.225
+h = 0.1
+segs = 64
+deplacer = 0 11.090897166 -0.715541787
+tourner = 63.434949 90 0
+
+[etape step-qq2my0h]
+genre = union
+nom = Union
+a = step-dp1l99y
+b = step-8rtuwqk
+
+[etape step-355ytdo]
+genre = subtract
+nom = Soustraire
+a = step-qq2my0h
+b = step-brmerd7
+
+[procedure tubulure]
+ligne = |//! nom = Tubulure
+ligne = |//! description = Un profil balayé le long des arêtes d'un réseau. Coudes cintrés au rayon de chaque sommet (onglet vif à 0) ; à un nœud, les deux arêtes les plus alignées (135° au moins) forment le passage et les autres s'y piquent ; sans passage, une rotule comble le nœud. Creuse : le profil intérieur est retiré, ouvert aux bouts libres ; un profil extérieur percé (un anneau) donne toujours un tube creux, par son trou. Cotes en mm.
+ligne = |//! param reseau : reseau = rs-coude -- le chemin des tubes
+ligne = |//! param exterieur : profil = pf-cercle -- la section des tubes
+ligne = |//! param creuse : choix oui|non = oui
+ligne = |//! param interieur : profil = pf-cercle-16 -- doit tenir dans l'extérieur ; si creuse = oui et que l'extérieur n'est pas percé
+ligne = |
+ligne = |// Segments d'un quart de tour, dans les coudes et les rotules, selon le niveau
+ligne = |let segments = [12, 8, 5, 3][niveau];
+ligne = |if exterieur_contours.len() > 1 {
+ligne = |    // Un profil percé (2.90.2) : son trou fait l'intérieur
+ligne = |    tubulure(reseau, exterieur_contours, [], segments)
+ligne = |} else if creuse == "oui" {
+ligne = |    tubulure(reseau, exterieur, interieur, segments)
+ligne = |} else {
+ligne = |    tubulure(reseau, exterieur, [], segments)
+ligne = |}
+
+[profil pf-cercle-16]
+nom = cercle Ø 16
+ferme = oui
+depart = 8 0
+courbe = 8 4.418277998646348 4.418277998646348 8 0 8
+courbe = -4.418277998646348 8 -8 4.418277998646348 -8 0
+courbe = -8 -4.418277998646348 -4.418277998646348 -8 0 -8
+courbe = 4.418277998646348 -8 8 -4.418277998646348 8 0
+
+[profil pf-my1kbi3s]
+nom = cercle d25
+ferme = oui
+depart = 12.5 0
+courbe = 12.5 6.903559373 6.903559373 12.5 0 12.5
+courbe = -6.903559373 12.5 -12.5 6.903559373 -12.5 0
+courbe = -12.5 -6.903559373 -6.903559373 -12.5 0 -12.5
+courbe = 6.903559373 -12.5 12.5 -6.903559373 12.5 0
+
+[profil pf-cercle-35]
+nom = cercle Ø 35
+ferme = oui
+depart = 17.5 0
+courbe = 17.5 9.664983122 9.664983122 17.5 0 17.5
+courbe = -9.664983122 17.5 -17.5 9.664983122 -17.5 0
+courbe = -17.5 -9.664983122 -9.664983122 -17.5 0 -17.5
+courbe = 9.664983122 -17.5 17.5 -9.664983122 17.5 0
+
+[profil pf-my1kd61d]
+nom = anneau 42x38
+ferme = oui
+depart = 21 0
+courbe = 21 11.597979746 11.597979746 21 0 21
+courbe = -11.597979746 21 -21 11.597979746 -21 0
+courbe = -21 -11.597979746 -11.597979746 -21 0 -21
+courbe = 11.597979746 -21 21 -11.597979746 21 0
+saut = 19 0
+courbe = 19 10.493410247 10.493410247 19 0 19
+courbe = -10.493410247 19 -19 10.493410247 -19 0
+courbe = -19 -10.493410247 -10.493410247 -19 0 -19
+courbe = 10.493410247 -19 19 -10.493410247 19 0
+
+[reseau rs-booster-boucle]
+nom = cadre – arrière Ø 35
+sommet = s0g 730 270 -70 cintrage 100
+sommet = k1g 500 270 -70 cintrage 50
+sommet = k2g 360 520 -100 cintrage 200
+sommet = b3g 130 590 -80 cintrage 100
+sommet = b4g 0 630 -80 cintrage 50
+sommet = s0d 730 270 70 cintrage 100
+sommet = k1d 500 270 70 cintrage 50
+sommet = k2d 360 520 100 cintrage 200
+sommet = b3d 130 590 80 cintrage 100
+sommet = b4d 0 630 80 cintrage 50
+sommet = s1 815 350 40 cintrage 80
+sommet = s2 815 350 -40 cintrage 80
+sommet = s3 780 295 -70 cintrage 80
+sommet = s4 780 295 70 cintrage 80
+sommet = s5 410 450 -70
+sommet = s6 410 450 70
+arete = s0g k1g
+arete = k1g s5
+arete = s5 k2g
+arete = k2g b3g
+arete = b3g b4g
+arete = s0d k1d
+arete = k1d s6
+arete = s6 k2d
+arete = k2d b3d
+arete = b3d b4d
+arete = s0d s4
+arete = s4 s1
+arete = s0g s3
+arete = s3 s2
+arete = s1 s2
+arete = s6 s5
+
+[reseau rs-booster-douille]
+nom = cadre – douille Ø 42
+sommet = d1 960 560 0
+sommet = d0 860 760 0
+arete = d1 d0
+
+[reseau rs-booster-avant]
+nom = cadre – avant Ø 42
+sommet = d1 930 620 0
+sommet = k 780 270 0 cintrage 100
+sommet = c 680 270 0
+arete = d1 k
+arete = k c

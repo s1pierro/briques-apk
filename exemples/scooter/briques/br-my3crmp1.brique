@@ -1,0 +1,319 @@
+format = briques-brique 1
+id = br-my3crmp1
+nom = roue arrière à crampons
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T13:58:25Z
+racine = step-6ugw0uf
+
+[slot sl-0o2e0y2]
+type = st-h0fwzps
+position = 0 0 -0.12
+quaternion = 0 0 0 1
+
+[etape step-pbio280]
+genre = procedure
+nom = pneu
+unite = 0.01
+tourner = 90 0 0
+aspect = as-363636
+procedure = revolution-profil
+p.profil = pf-pneu-150-80-10-carcasse
+p.segments = 64
+
+[etape step-6tggenr]
+genre = procedure
+nom = jante
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-jante-10-350
+p.segments = 64
+
+[etape step-cr0hx1a]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+deplacer = 0 0 2.3
+tourner = 0 75.4 0
+
+[etape step-cr0hx2b]
+genre = cylinder
+nom = crampon centre droit
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 84.6 0
+
+[etape step-3chmt9e]
+genre = union
+nom = Union
+a = step-cr0hx2b
+tourner = 0 0 6
+
+[etape step-3xewd9y]
+genre = union
+nom = crampon centre droit
+a = step-3chmt9e
+
+[etape step-a1qpvaq]
+genre = union
+nom = crampon lat gauche
+a = step-cr0hx1a
+
+[etape step-lb4qpcv]
+genre = union
+nom = départ
+a = step-a1qpvaq
+
+[etape step-kbweksl]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+tourner = 0 0 180
+
+[etape step-1reszst]
+genre = union
+nom = Union
+a = step-kbweksl
+deplacer = 0 0 2.3
+tourner = 0 105.6 0
+
+[etape step-f2rbh3d]
+genre = union
+nom = Union
+a = step-1reszst
+tourner = 0 0 6
+
+[etape step-fcgqcqa]
+genre = union
+nom = crampon lat gauche (copie)
+a = step-f2rbh3d
+
+[etape step-s6upk0h]
+genre = union
+nom = Intersection
+a = step-lb4qpcv
+b = step-fcgqcqa
+
+[etape step-cr0un5e]
+genre = union
+nom = Union
+a = step-s6upk0h
+b = step-3xewd9y
+
+[etape step-8joo1vn]
+genre = cylinder
+nom = Cylindre
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 95.4 0
+
+[etape step-fbbnjtq]
+genre = union
+nom = crampon centre gauche (copie)
+a = step-8joo1vn
+
+[etape step-7hih03v]
+genre = union
+nom = Répétition
+a = step-cr0un5e
+b = step-fbbnjtq
+
+[etape step-b7gz5y7]
+genre = repeat
+nom = Répétition
+n = 30
+dx = 0
+dy = 0
+dz = 0
+rz = 12
+src = step-7hih03v
+
+[etape step-ype1vrw]
+genre = sphere
+nom = Sphère
+r = 2.47
+segs = 30
+tourner = 90 0 0
+echelle = 1 1 0.7
+
+[etape step-spjpan4]
+genre = union
+nom = Chose 1
+a = step-ype1vrw
+
+[etape step-8h87vgb]
+genre = intersect
+nom = rang de crampons
+a = step-b7gz5y7
+b = step-spjpan4
+
+[etape step-cr0pn9i]
+genre = union
+nom = pneu à crampons
+a = step-pbio280
+b = step-8h87vgb
+
+[etape step-gb1k0qt]
+genre = union
+nom = Union
+a = step-cr0pn9i
+b = step-6tggenr
+
+[etape step-412ovig]
+genre = procedure
+nom = tambour
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-tambour-110
+p.segments = 48
+
+[etape step-1rrt908]
+genre = union
+nom = Union
+a = step-gb1k0qt
+b = step-412ovig
+
+[etape step-tqjo5zl]
+genre = cylinder
+nom = passage d arbre
+r = 0.08
+h = 1.2
+segs = 16
+
+[etape step-8xk4ivl]
+genre = procedure
+nom = Révolution de profil
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-my2y2pfa
+p.segments = 48
+
+[etape step-21bm15m]
+genre = cylinder
+nom = Cylindre
+r = 0.15
+h = 2
+segs = 24
+deplacer = 0 0.85 0
+
+[etape step-24py7ws]
+genre = repeat
+nom = def. voile
+n = 12
+dx = 0
+dy = 0
+dz = 0
+rz = 30
+src = step-21bm15m
+
+[etape step-w2i1yz1]
+genre = subtract
+nom = voile
+a = step-8xk4ivl
+b = step-24py7ws
+
+[etape step-6ufypdb]
+genre = union
+nom = Soustraire
+a = step-1rrt908
+b = step-w2i1yz1
+
+[etape step-6ugw0uf]
+genre = subtract
+nom = roue arrière
+a = step-6ufypdb
+b = step-tqjo5zl
+
+[procedure revolution-profil]
+ligne = |//! nom = Révolution de profil
+ligne = |//! description = Un profil de la bibliothèque tourné autour de l'axe Y : x est la distance à l'axe (positive), y la position le long de l'axe. Le profil ne touche pas l'axe (un tore, un pneu, une jante). Aux niveaux de détail 1 à 3, les segments sur le tour sont divisés par deux à chaque niveau, sans descendre sous 12. Cotes en mm.
+ligne = |//! param profil : profil = pf-rectangle -- la section, du côté x > 0
+ligne = |//! param segments : entier 8..256 = 48 -- segments sur le tour, au niveau de détail 0
+ligne = |
+ligne = |let n = segments;
+ligne = |for i in 0..niveau {
+ligne = |    if n > 12 {
+ligne = |        n = n / 2;
+ligne = |        if n < 12 { n = 12; }
+ligne = |    }
+ligne = |}
+ligne = |let l = [];
+ligne = |for p in profil {
+ligne = |    if p[0] <= 0.0 {
+ligne = |        throw "révolution : le profil doit rester du côté x > 0 de l'axe";
+ligne = |    }
+ligne = |    l.push(#{y: p[1], r: p[0]});
+ligne = |}
+ligne = |anneaux(l, n, true)
+
+[profil pf-pneu-150-80-10-carcasse]
+nom = pneu 150/80-10 carcasse
+ferme = oui
+depart = 126 -42.5
+ligne = 126 42.5
+ligne = 139 43.5
+courbe = 157 55 172 75 193 75
+courbe = 216 75 239 50 239 0
+courbe = 239 -50 216 -75 193 -75
+courbe = 172 -75 157 -55 139 -43.5
+
+[profil pf-jante-10-350]
+nom = jante 10 x 3.50
+ferme = oui
+depart = 139 49.5
+ligne = 139 44.5
+ligne = 127 44.5
+ligne = 127 26
+ligne = 112 18
+ligne = 112 -18
+ligne = 127 -26
+ligne = 127 -44.5
+ligne = 139 -44.5
+ligne = 139 -49.5
+ligne = 123 -49.5
+ligne = 123 -30
+ligne = 108 -22
+ligne = 108 22
+ligne = 123 30
+ligne = 123 49.5
+
+[profil pf-tambour-110]
+nom = tambour ar 110
+ferme = oui
+depart = 7 22
+ligne = 7 -12
+ligne = 17 -12
+ligne = 17 12
+ligne = 55 12
+ligne = 55 -12
+ligne = 65 -12
+ligne = 65 15
+ligne = 61 22
+
+[profil pf-my2y2pfa]
+nom = profil voile jante AR
+ferme = oui
+depart = 54 -5
+ligne = 110 -5
+ligne = 109 5
+ligne = 54 5
+ligne = 54 -5

@@ -1,0 +1,1218 @@
+format = briques-construction 1
+id = co-my23i3yr
+nom = scooter tout-terrain
+modifiee = 2026-12-25T14:15:43Z
+
+[instance in-2tz6p9a]
+brique = br-my0op8u0
+position = 0 0 0
+rotation = 0 0 0 1
+
+[instance in-p38r07e]
+brique = br-my21s6jw
+position = 5.11865 0.01625 0
+rotation = 0.688191 0.16246 -0.16246 -0.688191
+
+[instance in-ae53qqg]
+brique = br-my3crmp1
+position = -4.89342 -2.72517 0.10504
+rotation = 0 0 0 1
+
+[instance in-2dkn2r8]
+brique = br-my32hm3l
+position = 6.52611 -2.82586 -0.012
+rotation = 0 0 -0.229753 -0.973249
+
+[instance in-ugav7iz]
+brique = br-my328bvf
+position = 6.52611 -2.82586 -0.02696
+rotation = 0 0 -0.229753 -0.973249
+
+[brique br-my0op8u0]
+nom = cadre
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T00:01:23Z
+aspect = as-292929
+racine = step-355ytdo
+
+[brique br-my0op8u0 slot sl-63cd9dj]
+type = st-h0fwzps
+position = 9.622361 5.555279 0
+quaternion = -0.6881909604866354 -0.16245984705299374 0.16245984705299377 0.6881909604866355
+
+[brique br-my0op8u0 slot sl-ar7trcj]
+type = st-kv5ni7k
+position = 0 2.41 0
+quaternion = 0 0 0 1
+
+[brique br-my0op8u0 etape step-8ejuzk2]
+genre = procedure
+nom = arrière Ø 35
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-boucle
+p.exterieur = pf-my1kbi3s
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[brique br-my0op8u0 etape step-1lwy2uu]
+genre = procedure
+nom = avant Ø 35
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-avant
+p.exterieur = pf-cercle-35
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[brique br-my0op8u0 etape step-c0jcazz]
+genre = procedure
+nom = douille Ø 42
+unite = 0.01
+procedure = tubulure
+p.reseau = rs-booster-douille
+p.exterieur = pf-my1kd61d
+p.creuse = non
+p.interieur = pf-cercle-16
+
+[brique br-my0op8u0 etape step-rhmeueh]
+genre = union
+nom = Union
+a = step-1lwy2uu
+b = step-c0jcazz
+
+[brique br-my0op8u0 etape step-zo1xx8n]
+genre = union
+nom = Union
+a = step-8ejuzk2
+b = step-rhmeueh
+
+[brique br-my0op8u0 etape step-wq1a8i3]
+genre = cylinder
+nom = Cylindre
+r = 0.225
+h = 0.1
+segs = 64
+deplacer = 0 11.090897107 2.951609797
+tourner = -63.434948999999996 -90 0
+
+[brique br-my0op8u0 etape step-dp1l99y]
+genre = union
+nom = Union
+a = step-zo1xx8n
+b = step-wq1a8i3
+
+[brique br-my0op8u0 etape step-brmerd7]
+genre = cylinder
+nom = Cylindre
+r = 0.195
+h = 3
+segs = 24
+deplacer = -0 11.090896556 -1.8335779360000002
+tourner = 63.43496 90 0
+
+[brique br-my0op8u0 etape step-8rtuwqk]
+genre = cylinder
+nom = Cylindre (copie)
+r = 0.225
+h = 0.1
+segs = 64
+deplacer = 0 11.090897166 -0.715541787
+tourner = 63.434949 90 0
+
+[brique br-my0op8u0 etape step-qq2my0h]
+genre = union
+nom = Union
+a = step-dp1l99y
+b = step-8rtuwqk
+
+[brique br-my0op8u0 etape step-355ytdo]
+genre = subtract
+nom = Soustraire
+a = step-qq2my0h
+b = step-brmerd7
+
+[brique br-my0op8u0 procedure tubulure]
+ligne = |//! nom = Tubulure
+ligne = |//! description = Un profil balayé le long des arêtes d'un réseau. Coudes cintrés au rayon de chaque sommet (onglet vif à 0) ; à un nœud, les deux arêtes les plus alignées (135° au moins) forment le passage et les autres s'y piquent ; sans passage, une rotule comble le nœud. Creuse : le profil intérieur est retiré, ouvert aux bouts libres ; un profil extérieur percé (un anneau) donne toujours un tube creux, par son trou. Cotes en mm.
+ligne = |//! param reseau : reseau = rs-coude -- le chemin des tubes
+ligne = |//! param exterieur : profil = pf-cercle -- la section des tubes
+ligne = |//! param creuse : choix oui|non = oui
+ligne = |//! param interieur : profil = pf-cercle-16 -- doit tenir dans l'extérieur ; si creuse = oui et que l'extérieur n'est pas percé
+ligne = |
+ligne = |// Segments d'un quart de tour, dans les coudes et les rotules, selon le niveau
+ligne = |let segments = [12, 8, 5, 3][niveau];
+ligne = |if exterieur_contours.len() > 1 {
+ligne = |    // Un profil percé (2.90.2) : son trou fait l'intérieur
+ligne = |    tubulure(reseau, exterieur_contours, [], segments)
+ligne = |} else if creuse == "oui" {
+ligne = |    tubulure(reseau, exterieur, interieur, segments)
+ligne = |} else {
+ligne = |    tubulure(reseau, exterieur, [], segments)
+ligne = |}
+
+[brique br-my0op8u0 profil pf-cercle-16]
+nom = cercle Ø 16
+ferme = oui
+depart = 8 0
+courbe = 8 4.418277998646348 4.418277998646348 8 0 8
+courbe = -4.418277998646348 8 -8 4.418277998646348 -8 0
+courbe = -8 -4.418277998646348 -4.418277998646348 -8 0 -8
+courbe = 4.418277998646348 -8 8 -4.418277998646348 8 0
+
+[brique br-my0op8u0 profil pf-my1kbi3s]
+nom = cercle d25
+ferme = oui
+depart = 12.5 0
+courbe = 12.5 6.903559373 6.903559373 12.5 0 12.5
+courbe = -6.903559373 12.5 -12.5 6.903559373 -12.5 0
+courbe = -12.5 -6.903559373 -6.903559373 -12.5 0 -12.5
+courbe = 6.903559373 -12.5 12.5 -6.903559373 12.5 0
+
+[brique br-my0op8u0 profil pf-cercle-35]
+nom = cercle Ø 35
+ferme = oui
+depart = 17.5 0
+courbe = 17.5 9.664983122 9.664983122 17.5 0 17.5
+courbe = -9.664983122 17.5 -17.5 9.664983122 -17.5 0
+courbe = -17.5 -9.664983122 -9.664983122 -17.5 0 -17.5
+courbe = 9.664983122 -17.5 17.5 -9.664983122 17.5 0
+
+[brique br-my0op8u0 profil pf-my1kd61d]
+nom = anneau 42x38
+ferme = oui
+depart = 21 0
+courbe = 21 11.597979746 11.597979746 21 0 21
+courbe = -11.597979746 21 -21 11.597979746 -21 0
+courbe = -21 -11.597979746 -11.597979746 -21 0 -21
+courbe = 11.597979746 -21 21 -11.597979746 21 0
+saut = 19 0
+courbe = 19 10.493410247 10.493410247 19 0 19
+courbe = -10.493410247 19 -19 10.493410247 -19 0
+courbe = -19 -10.493410247 -10.493410247 -19 0 -19
+courbe = 10.493410247 -19 19 -10.493410247 19 0
+
+[brique br-my0op8u0 reseau rs-booster-boucle]
+nom = cadre – arrière Ø 35
+sommet = s0g 730 270 -70 cintrage 100
+sommet = k1g 500 270 -70 cintrage 50
+sommet = k2g 360 520 -100 cintrage 200
+sommet = b3g 130 590 -80 cintrage 100
+sommet = b4g 0 630 -80 cintrage 50
+sommet = s0d 730 270 70 cintrage 100
+sommet = k1d 500 270 70 cintrage 50
+sommet = k2d 360 520 100 cintrage 200
+sommet = b3d 130 590 80 cintrage 100
+sommet = b4d 0 630 80 cintrage 50
+sommet = s1 815 350 40 cintrage 80
+sommet = s2 815 350 -40 cintrage 80
+sommet = s3 780 295 -70 cintrage 80
+sommet = s4 780 295 70 cintrage 80
+sommet = s5 410 450 -70
+sommet = s6 410 450 70
+arete = s0g k1g
+arete = k1g s5
+arete = s5 k2g
+arete = k2g b3g
+arete = b3g b4g
+arete = s0d k1d
+arete = k1d s6
+arete = s6 k2d
+arete = k2d b3d
+arete = b3d b4d
+arete = s0d s4
+arete = s4 s1
+arete = s0g s3
+arete = s3 s2
+arete = s1 s2
+arete = s6 s5
+
+[brique br-my0op8u0 reseau rs-booster-douille]
+nom = cadre – douille Ø 42
+sommet = d1 960 560 0
+sommet = d0 860 760 0
+arete = d1 d0
+
+[brique br-my0op8u0 reseau rs-booster-avant]
+nom = cadre – avant Ø 42
+sommet = d1 930 620 0
+sommet = k 780 270 0 cintrage 100
+sommet = c 680 270 0
+arete = d1 k
+arete = k c
+
+[brique br-my21s6jw]
+nom = fourche
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-24T23:23:36Z
+racine = step-g9bxv8w
+
+[brique br-my21s6jw slot sl-h6rllp0]
+type = st-kv5ni7k
+position = 0 0 0
+quaternion = 0 0 0 1
+
+[brique br-my21s6jw slot sl-phhk9et]
+type = st-kv5ni7k
+position = 0.156 0 -3.707
+quaternion = 0.7071067811865475 0 0 0.7071067811865476
+
+[brique br-my21s6jw etape step-huuaz7w]
+genre = cylinder
+nom = colonne
+r = 0.12
+h = 3.136
+segs = 24
+deplacer = 0 0 1.368
+aspect = as-usine
+
+[brique br-my21s6jw etape step-ewf63w3]
+genre = cylinder
+nom = axe de roue
+r = 0.07
+h = 2.2
+segs = 16
+deplacer = 0.156 -3.707 0
+tourner = 90 0 0
+
+[brique br-my21s6jw etape step-79w8ayt]
+genre = cylinder
+nom = fourreau
+r = 0.24
+h = 2.7
+segs = 32
+deplacer = 0.306 -0.9 -2.657
+aspect = as-b4b4b4
+
+[brique br-my21s6jw etape step-5ef93sb]
+genre = cylinder
+nom = tube plongeur
+r = 0.17
+h = 1.45
+segs = 32
+deplacer = 0.306 -0.9 -0.675
+aspect = as-my25l7yz
+
+[brique br-my21s6jw etape step-iyvxhqc]
+genre = cylinder
+nom = collier
+r = 0.265
+h = 0.3
+segs = 32
+deplacer = 0.306 -0.9 -0.25
+aspect = as-brut
+
+[brique br-my21s6jw etape step-f1zkue5]
+genre = cylinder
+nom = bossage
+r = 0.18
+h = 0.46
+segs = 32
+deplacer = 0.156 -3.707 0.9
+tourner = 90 0 0
+aspect = as-bababa
+
+[brique br-my21s6jw etape step-hyab5v0]
+genre = union
+nom = Union
+a = step-iyvxhqc
+b = step-f1zkue5
+
+[brique br-my21s6jw etape step-mpj8ziy]
+genre = union
+nom = Union
+a = step-5ef93sb
+b = step-hyab5v0
+
+[brique br-my21s6jw etape step-9vwszvh]
+genre = union
+nom = jambe
+a = step-79w8ayt
+b = step-mpj8ziy
+
+[brique br-my21s6jw etape step-f8rpf72]
+genre = repeat
+nom = deux jambes
+n = 2
+dx = 0
+dy = 1.8
+dz = 0
+src = step-9vwszvh
+
+[brique br-my21s6jw etape step-egehr17]
+genre = union
+nom = Union
+a = step-ewf63w3
+b = step-f8rpf72
+
+[brique br-my21s6jw etape step-q0cfwep]
+genre = union
+nom = Union
+a = step-huuaz7w
+b = step-egehr17
+
+[brique br-my21s6jw etape step-uiul9wb]
+genre = procedure
+nom = té inférieur
+unite = 0.01
+deplacer = 0 -0.125 0
+tourner = 90 0 0
+aspect = as-brut
+procedure = extrusion-profil
+p.profil = pf-te-booster
+p.hauteur = 25
+
+[brique br-my21s6jw etape step-5msjmkl]
+genre = union
+nom = té
+a = step-uiul9wb
+
+[brique br-my21s6jw etape step-g9bxv8w]
+genre = union
+nom = Union
+a = step-5msjmkl
+b = step-q0cfwep
+
+[brique br-my21s6jw procedure extrusion-profil]
+ligne = |//! nom = Extrusion de profil
+ligne = |//! description = Un profil de la bibliothèque, posé dans le plan XZ (x → X, y → Z), extrudé le long de Y et centré. Cotes en mm.
+ligne = |//! param profil : profil = pf-rectangle-arrondi -- la section
+ligne = |//! param hauteur : nombre 0.1..1000 = 10 -- en mm
+ligne = |extruder(profil_contours, hauteur)
+
+[brique br-my21s6jw profil pf-te-booster]
+nom = té de fourche
+ferme = oui
+depart = 22 0
+courbe = 22 14 26.779492 56.617314 44.1 66.617314
+courbe = 54.583634 72.670043 59.757294 84.960725 56.758355 96.688831
+courbe = 53.759416 108.416936 43.320971 116.71552 31.218692 116.992911
+courbe = 19.116413 117.270301 8.308714 109.458691 4.775577 97.880304
+ligne = -22.955042 7.004714
+courbe = -24.348319 2.438829 -24.348319 -2.438829 -22.955042 -7.004714
+ligne = 4.775577 -97.880304
+courbe = 8.308714 -109.458691 19.116413 -117.270301 31.218692 -116.992911
+courbe = 43.320971 -116.71552 53.759416 -108.416936 56.758355 -96.688831
+courbe = 59.757294 -84.960725 54.583634 -72.670043 44.1 -66.617314
+courbe = 26.779492 -56.617314 22 -14 22 0
+saut = 11.5 0
+courbe = 11.5 6.351275 6.351275 11.5 0 11.5
+courbe = -6.351275 11.5 -11.5 6.351275 -11.5 0
+courbe = -11.5 -6.351275 -6.351275 -11.5 0 -11.5
+courbe = 6.351275 -11.5 11.5 -6.351275 11.5 0
+saut = 47.1 90
+courbe = 47.1 99.112698 39.712698 106.5 30.6 106.5
+courbe = 21.487302 106.5 14.1 99.112698 14.1 90
+courbe = 14.1 80.887302 21.487302 73.5 30.6 73.5
+courbe = 39.712698 73.5 47.1 80.887302 47.1 90
+saut = 47.1 -90
+courbe = 47.1 -80.887302 39.712698 -73.5 30.6 -73.5
+courbe = 21.487302 -73.5 14.1 -80.887302 14.1 -90
+courbe = 14.1 -99.112698 21.487302 -106.5 30.6 -106.5
+courbe = 39.712698 -106.5 47.1 -99.112698 47.1 -90
+
+[brique br-my3crmp1]
+nom = roue arrière à crampons
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T13:53:34Z
+racine = step-6ugw0uf
+
+[brique br-my3crmp1 slot sl-0o2e0y2]
+type = st-h0fwzps
+position = 0 0 -0.12
+quaternion = 0 0 0 1
+
+[brique br-my3crmp1 etape step-pbio280]
+genre = procedure
+nom = pneu
+unite = 0.01
+tourner = 90 0 0
+aspect = as-363636
+procedure = revolution-profil
+p.profil = pf-pneu-150-80-10-carcasse
+p.segments = 64
+
+[brique br-my3crmp1 etape step-6tggenr]
+genre = procedure
+nom = jante
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-jante-10-350
+p.segments = 64
+
+[brique br-my3crmp1 etape step-cr0hx1a]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+deplacer = 0 0 2.3
+tourner = 0 75.4 0
+
+[brique br-my3crmp1 etape step-cr0hx2b]
+genre = cylinder
+nom = crampon centre droit
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 84.6 0
+
+[brique br-my3crmp1 etape step-3chmt9e]
+genre = union
+nom = Union
+a = step-cr0hx2b
+tourner = 0 0 6
+
+[brique br-my3crmp1 etape step-3xewd9y]
+genre = union
+nom = crampon centre droit
+a = step-3chmt9e
+
+[brique br-my3crmp1 etape step-a1qpvaq]
+genre = union
+nom = crampon lat gauche
+a = step-cr0hx1a
+
+[brique br-my3crmp1 etape step-lb4qpcv]
+genre = union
+nom = départ
+a = step-a1qpvaq
+
+[brique br-my3crmp1 etape step-kbweksl]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+tourner = 0 0 180
+
+[brique br-my3crmp1 etape step-1reszst]
+genre = union
+nom = Union
+a = step-kbweksl
+deplacer = 0 0 2.3
+tourner = 0 105.6 0
+
+[brique br-my3crmp1 etape step-f2rbh3d]
+genre = union
+nom = Union
+a = step-1reszst
+tourner = 0 0 6
+
+[brique br-my3crmp1 etape step-fcgqcqa]
+genre = union
+nom = crampon lat gauche (copie)
+a = step-f2rbh3d
+
+[brique br-my3crmp1 etape step-s6upk0h]
+genre = union
+nom = Intersection
+a = step-lb4qpcv
+b = step-fcgqcqa
+
+[brique br-my3crmp1 etape step-cr0un5e]
+genre = union
+nom = Union
+a = step-s6upk0h
+b = step-3xewd9y
+
+[brique br-my3crmp1 etape step-8joo1vn]
+genre = cylinder
+nom = Cylindre
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 95.4 0
+
+[brique br-my3crmp1 etape step-fbbnjtq]
+genre = union
+nom = crampon centre gauche (copie)
+a = step-8joo1vn
+
+[brique br-my3crmp1 etape step-7hih03v]
+genre = union
+nom = Répétition
+a = step-cr0un5e
+b = step-fbbnjtq
+
+[brique br-my3crmp1 etape step-b7gz5y7]
+genre = repeat
+nom = Répétition
+n = 30
+dx = 0
+dy = 0
+dz = 0
+rz = 12
+src = step-7hih03v
+
+[brique br-my3crmp1 etape step-ype1vrw]
+genre = sphere
+nom = Sphère
+r = 2.47
+segs = 30
+tourner = 90 0 0
+echelle = 1 1 0.7
+
+[brique br-my3crmp1 etape step-spjpan4]
+genre = union
+nom = Chose 1
+a = step-ype1vrw
+
+[brique br-my3crmp1 etape step-8h87vgb]
+genre = intersect
+nom = rang de crampons
+a = step-b7gz5y7
+b = step-spjpan4
+
+[brique br-my3crmp1 etape step-cr0pn9i]
+genre = union
+nom = pneu à crampons
+a = step-pbio280
+b = step-8h87vgb
+
+[brique br-my3crmp1 etape step-gb1k0qt]
+genre = union
+nom = Union
+a = step-cr0pn9i
+b = step-6tggenr
+
+[brique br-my3crmp1 etape step-412ovig]
+genre = procedure
+nom = tambour
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-tambour-110
+p.segments = 48
+
+[brique br-my3crmp1 etape step-1rrt908]
+genre = union
+nom = Union
+a = step-gb1k0qt
+b = step-412ovig
+
+[brique br-my3crmp1 etape step-tqjo5zl]
+genre = cylinder
+nom = passage d arbre
+r = 0.08
+h = 1.2
+segs = 16
+
+[brique br-my3crmp1 etape step-8xk4ivl]
+genre = procedure
+nom = Révolution de profil
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-my2y2pfa
+p.segments = 48
+
+[brique br-my3crmp1 etape step-21bm15m]
+genre = cylinder
+nom = Cylindre
+r = 0.15
+h = 2
+segs = 24
+deplacer = 0 0.85 0
+
+[brique br-my3crmp1 etape step-24py7ws]
+genre = repeat
+nom = def. voile
+n = 12
+dx = 0
+dy = 0
+dz = 0
+rz = 30
+src = step-21bm15m
+
+[brique br-my3crmp1 etape step-w2i1yz1]
+genre = subtract
+nom = voile
+a = step-8xk4ivl
+b = step-24py7ws
+
+[brique br-my3crmp1 etape step-6ufypdb]
+genre = union
+nom = Soustraire
+a = step-1rrt908
+b = step-w2i1yz1
+
+[brique br-my3crmp1 etape step-6ugw0uf]
+genre = subtract
+nom = roue arrière
+a = step-6ufypdb
+b = step-tqjo5zl
+
+[brique br-my3crmp1 procedure revolution-profil]
+ligne = |//! nom = Révolution de profil
+ligne = |//! description = Un profil de la bibliothèque tourné autour de l'axe Y : x est la distance à l'axe (positive), y la position le long de l'axe. Le profil ne touche pas l'axe (un tore, un pneu, une jante). Aux niveaux de détail 1 à 3, les segments sur le tour sont divisés par deux à chaque niveau, sans descendre sous 12. Cotes en mm.
+ligne = |//! param profil : profil = pf-rectangle -- la section, du côté x > 0
+ligne = |//! param segments : entier 8..256 = 48 -- segments sur le tour, au niveau de détail 0
+ligne = |
+ligne = |let n = segments;
+ligne = |for i in 0..niveau {
+ligne = |    if n > 12 {
+ligne = |        n = n / 2;
+ligne = |        if n < 12 { n = 12; }
+ligne = |    }
+ligne = |}
+ligne = |let l = [];
+ligne = |for p in profil {
+ligne = |    if p[0] <= 0.0 {
+ligne = |        throw "révolution : le profil doit rester du côté x > 0 de l'axe";
+ligne = |    }
+ligne = |    l.push(#{y: p[1], r: p[0]});
+ligne = |}
+ligne = |anneaux(l, n, true)
+
+[brique br-my3crmp1 profil pf-pneu-150-80-10-carcasse]
+nom = pneu 150/80-10 carcasse
+ferme = oui
+depart = 126 -42.5
+ligne = 126 42.5
+ligne = 139 43.5
+courbe = 157 55 172 75 193 75
+courbe = 216 75 239 50 239 0
+courbe = 239 -50 216 -75 193 -75
+courbe = 172 -75 157 -55 139 -43.5
+
+[brique br-my3crmp1 profil pf-jante-10-350]
+nom = jante 10 x 3.50
+ferme = oui
+depart = 139 49.5
+ligne = 139 44.5
+ligne = 127 44.5
+ligne = 127 26
+ligne = 112 18
+ligne = 112 -18
+ligne = 127 -26
+ligne = 127 -44.5
+ligne = 139 -44.5
+ligne = 139 -49.5
+ligne = 123 -49.5
+ligne = 123 -30
+ligne = 108 -22
+ligne = 108 22
+ligne = 123 30
+ligne = 123 49.5
+
+[brique br-my3crmp1 profil pf-tambour-110]
+nom = tambour ar 110
+ferme = oui
+depart = 7 22
+ligne = 7 -12
+ligne = 17 -12
+ligne = 17 12
+ligne = 55 12
+ligne = 55 -12
+ligne = 65 -12
+ligne = 65 15
+ligne = 61 22
+
+[brique br-my3crmp1 profil pf-my2y2pfa]
+nom = profil voile jante AR
+ferme = oui
+depart = 54 -5
+ligne = 110 -5
+ligne = 109 5
+ligne = 54 5
+ligne = 54 -5
+
+[brique br-my32hm3l]
+nom = jante avant
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T14:14:51Z
+racine = step-6ugw0uf
+
+[brique br-my32hm3l slot sl-0o2e0y2]
+type = st-h0fwzps
+position = 0 0 0.012
+quaternion = 0 0 0 1
+
+[brique br-my32hm3l slot sl-3ze0636]
+type = st-hvq44gj
+position = 2 0 0
+quaternion = 0 -0.7071067811865476 0 0.7071067811865475
+
+[brique br-my32hm3l etape step-6tggenr]
+genre = procedure
+nom = jante
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-jante-10-350
+p.segments = 64
+
+[brique br-my32hm3l etape step-c82blvx]
+genre = union
+nom = départ
+a = step-6tggenr
+
+[brique br-my32hm3l etape step-412ovig]
+genre = procedure
+nom = tambour
+unite = 0.01
+tourner = 90 0 0
+aspect = as-ffffff
+procedure = revolution-profil
+p.profil = pf-tambour-110
+p.segments = 48
+
+[brique br-my32hm3l etape step-1rrt908]
+genre = union
+nom = Union
+a = step-c82blvx
+b = step-412ovig
+
+[brique br-my32hm3l etape step-2zxmzgp]
+genre = cylinder
+nom = voile
+r = 1.1
+h = 0.08
+segs = 64
+aspect = as-ffffff
+
+[brique br-my32hm3l etape step-3tv743v]
+genre = union
+nom = Union
+a = step-1rrt908
+b = step-2zxmzgp
+
+[brique br-my32hm3l etape step-xlybyk9]
+genre = cylinder
+nom = moyeu
+r = 0.25
+h = 1
+segs = 32
+aspect = as-ffffff
+
+[brique br-my32hm3l etape step-3ruvws7]
+genre = union
+nom = Union
+a = step-3tv743v
+b = step-xlybyk9
+
+[brique br-my32hm3l etape step-tqjo5zl]
+genre = cylinder
+nom = passage d arbre
+r = 0.08
+h = 1.2
+segs = 16
+
+[brique br-my32hm3l etape step-441ww09]
+genre = cylinder
+nom = Cylindre
+r = 0.15
+h = 2
+segs = 24
+deplacer = 0 0.85 0
+
+[brique br-my32hm3l etape step-rjkf1hb]
+genre = repeat
+nom = def. voile
+n = 12
+dx = 0
+dy = 0
+dz = 0
+rz = 30
+src = step-441ww09
+
+[brique br-my32hm3l etape step-i1yazro]
+genre = subtract
+nom = Soustraire
+a = step-3ruvws7
+b = step-rjkf1hb
+
+[brique br-my32hm3l etape step-6ugw0uf]
+genre = subtract
+nom = roue arrière
+a = step-i1yazro
+b = step-tqjo5zl
+
+[brique br-my32hm3l procedure revolution-profil]
+ligne = |//! nom = Révolution de profil
+ligne = |//! description = Un profil de la bibliothèque tourné autour de l'axe Y : x est la distance à l'axe (positive), y la position le long de l'axe. Le profil ne touche pas l'axe (un tore, un pneu, une jante). Aux niveaux de détail 1 à 3, les segments sur le tour sont divisés par deux à chaque niveau, sans descendre sous 12. Cotes en mm.
+ligne = |//! param profil : profil = pf-rectangle -- la section, du côté x > 0
+ligne = |//! param segments : entier 8..256 = 48 -- segments sur le tour, au niveau de détail 0
+ligne = |
+ligne = |let n = segments;
+ligne = |for i in 0..niveau {
+ligne = |    if n > 12 {
+ligne = |        n = n / 2;
+ligne = |        if n < 12 { n = 12; }
+ligne = |    }
+ligne = |}
+ligne = |let l = [];
+ligne = |for p in profil {
+ligne = |    if p[0] <= 0.0 {
+ligne = |        throw "révolution : le profil doit rester du côté x > 0 de l'axe";
+ligne = |    }
+ligne = |    l.push(#{y: p[1], r: p[0]});
+ligne = |}
+ligne = |anneaux(l, n, true)
+
+[brique br-my32hm3l profil pf-jante-10-350]
+nom = jante 10 x 3.50
+ferme = oui
+depart = 139 49.5
+ligne = 139 44.5
+ligne = 127 44.5
+ligne = 127 26
+ligne = 112 18
+ligne = 112 -18
+ligne = 127 -26
+ligne = 127 -44.5
+ligne = 139 -44.5
+ligne = 139 -49.5
+ligne = 123 -49.5
+ligne = 123 -30
+ligne = 108 -22
+ligne = 108 22
+ligne = 123 30
+ligne = 123 49.5
+
+[brique br-my32hm3l profil pf-tambour-110]
+nom = tambour 110
+ferme = oui
+depart = 55 -2
+ligne = 55 -36
+ligne = 64 -36
+ligne = 64 -32
+ligne = 61 -32
+ligne = 61 -28
+ligne = 70 -28
+ligne = 70 -24
+ligne = 61 -24
+ligne = 61 -20
+ligne = 70 -20
+ligne = 70 -16
+ligne = 61 -16
+ligne = 61 -12
+ligne = 70 -12
+ligne = 70 -8
+ligne = 61 -8
+ligne = 61 -2
+
+[brique br-my328bvf]
+nom = pneu avant à crampons
+famille =
+sous_famille =
+forme =
+modifiee = 2026-12-25T14:09:20Z
+racine = step-cr0pn9i
+
+[brique br-my328bvf slot sl-ngjoshe]
+type = st-muu7dd0
+position = 2 0 0
+quaternion = 0 -0.7071067811865475 0 0.7071067811865476
+
+[brique br-my328bvf etape step-pbio280]
+genre = procedure
+nom = Révolution de profil
+unite = 0.01
+tourner = 90 0 0
+aspect = as-363636
+procedure = revolution-profil
+p.profil = pf-pneu-150-80-10-carcasse
+p.segments = 64
+
+[brique br-my328bvf etape step-cr0hx1a]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+deplacer = 0 0 2.3
+tourner = 0 75.4 0
+
+[brique br-my328bvf etape step-cr0hx2b]
+genre = cylinder
+nom = crampon centre droit
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 84.6 0
+
+[brique br-my328bvf etape step-3chmt9e]
+genre = union
+nom = Union
+a = step-cr0hx2b
+tourner = 0 0 6
+
+[brique br-my328bvf etape step-3xewd9y]
+genre = union
+nom = crampon centre droit
+a = step-3chmt9e
+
+[brique br-my328bvf etape step-a1qpvaq]
+genre = union
+nom = crampon lat gauche
+a = step-cr0hx1a
+
+[brique br-my328bvf etape step-lb4qpcv]
+genre = union
+nom = départ
+a = step-a1qpvaq
+
+[brique br-my328bvf etape step-kbweksl]
+genre = cylinder
+nom = Cylindre
+r = 0.2
+h = 0.4
+segs = 5
+chanfrein_haut = 0.025
+tourner = 0 0 180
+
+[brique br-my328bvf etape step-1reszst]
+genre = union
+nom = Union
+a = step-kbweksl
+deplacer = 0 0 2.3
+tourner = 0 105.6 0
+
+[brique br-my328bvf etape step-f2rbh3d]
+genre = union
+nom = Union
+a = step-1reszst
+tourner = 0 0 6
+
+[brique br-my328bvf etape step-fcgqcqa]
+genre = union
+nom = crampon lat gauche (copie)
+a = step-f2rbh3d
+
+[brique br-my328bvf etape step-s6upk0h]
+genre = union
+nom = Intersection
+a = step-lb4qpcv
+b = step-fcgqcqa
+
+[brique br-my328bvf etape step-cr0un5e]
+genre = union
+nom = Union
+a = step-s6upk0h
+b = step-3xewd9y
+
+[brique br-my328bvf etape step-8joo1vn]
+genre = cylinder
+nom = Cylindre
+r = 0.23
+h = 0.09724
+segs = 6
+chanfrein_haut = 0.025
+deplacer = 0 0 2.4
+tourner = 0 95.4 0
+
+[brique br-my328bvf etape step-fbbnjtq]
+genre = union
+nom = crampon centre gauche (copie)
+a = step-8joo1vn
+
+[brique br-my328bvf etape step-7hih03v]
+genre = union
+nom = Répétition
+a = step-cr0un5e
+b = step-fbbnjtq
+
+[brique br-my328bvf etape step-b7gz5y7]
+genre = repeat
+nom = Répétition
+n = 30
+dx = 0
+dy = 0
+dz = 0
+rz = 12
+src = step-7hih03v
+
+[brique br-my328bvf etape step-ype1vrw]
+genre = sphere
+nom = Sphère
+r = 2.47
+segs = 30
+tourner = 90 0 0
+echelle = 1 1 0.7
+
+[brique br-my328bvf etape step-spjpan4]
+genre = union
+nom = Chose 1
+a = step-ype1vrw
+
+[brique br-my328bvf etape step-8h87vgb]
+genre = intersect
+nom = rang de crampons
+a = step-b7gz5y7
+b = step-spjpan4
+
+[brique br-my328bvf etape step-rjv8vz7]
+genre = union
+nom = pneu
+a = step-pbio280
+
+[brique br-my328bvf etape step-6ufcps3]
+genre = union
+nom = départ
+a = step-rjv8vz7
+
+[brique br-my328bvf etape step-cr0pn9i]
+genre = union
+nom = pneu à crampons
+a = step-6ufcps3
+b = step-8h87vgb
+
+[brique br-my328bvf procedure revolution-profil]
+ligne = |//! nom = Révolution de profil
+ligne = |//! description = Un profil de la bibliothèque tourné autour de l'axe Y : x est la distance à l'axe (positive), y la position le long de l'axe. Le profil ne touche pas l'axe (un tore, un pneu, une jante). Aux niveaux de détail 1 à 3, les segments sur le tour sont divisés par deux à chaque niveau, sans descendre sous 12. Cotes en mm.
+ligne = |//! param profil : profil = pf-rectangle -- la section, du côté x > 0
+ligne = |//! param segments : entier 8..256 = 48 -- segments sur le tour, au niveau de détail 0
+ligne = |
+ligne = |let n = segments;
+ligne = |for i in 0..niveau {
+ligne = |    if n > 12 {
+ligne = |        n = n / 2;
+ligne = |        if n < 12 { n = 12; }
+ligne = |    }
+ligne = |}
+ligne = |let l = [];
+ligne = |for p in profil {
+ligne = |    if p[0] <= 0.0 {
+ligne = |        throw "révolution : le profil doit rester du côté x > 0 de l'axe";
+ligne = |    }
+ligne = |    l.push(#{y: p[1], r: p[0]});
+ligne = |}
+ligne = |anneaux(l, n, true)
+
+[brique br-my328bvf profil pf-pneu-150-80-10-carcasse]
+nom = pneu 150/80-10 carcasse
+ferme = oui
+depart = 126 -42.5
+ligne = 126 42.5
+ligne = 139 43.5
+courbe = 157 55 172 75 193 75
+courbe = 216 75 239 50 239 0
+courbe = 239 -50 216 -75 193 -75
+courbe = 172 -75 157 -55 139 -43.5
+
+[slot st-h0fwzps]
+nom = trou d'axe
+
+[slot st-kv5ni7k]
+nom = axe
+
+[slot st-hvq44gj]
+nom = tenon
+
+[slot st-muu7dd0]
+nom = logement
+
+[liaison li-fvn8n15]
+nom = encastrement
+genre = weld
+paire = st-8durhr3 st-muu7dd0
+paire = st-hvq44gj st-muu7dd0
+paire = st-8durhr3 st-nc0rrtq
+paire = st-s1t739k st-hvq44gj
+paire = st-s1t739k st-8durhr3
+
+[liaison li-fvn8n15 ddl assemblage]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =
+
+[liaison li-qdbuh7g]
+nom = pivot
+genre =
+paire = st-kv5ni7k st-h0fwzps
+
+[liaison li-qdbuh7g ddl]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =
+amortissement = 0
+
+[liaison li-qdbuh7g ddl]
+genre = rotation
+axe = 0 0 -1
+min =
+max =
+pas =
+amortissement = 0
+
+[liaison li-qdbuh7g ddl assemblage]
+genre = rotation
+axe = 0 0 1
+min =
+max =
+pas =
+
+[liaison li-qdbuh7g ddl assemblage]
+genre = rotation
+axe = 0 0 -1
+min =
+max =
+pas =
+
+[aspect as-292929]
+nom = gris 292929
+couleur = #292929
+brillance = 0.3
+
+[aspect as-usine]
+nom = usiné
+couleur = #b4b4b4
+brillance = 0
+
+[aspect as-b4b4b4]
+nom = gris b4b4b4
+couleur = #b4b4b4
+brillance = 0.3
+
+[aspect as-my25l7yz]
+nom = poli
+couleur = #ffffff
+brillance = 0.9
+
+[aspect as-brut]
+nom = brut de fonte
+couleur = #403e3e
+brillance = 0
+
+[aspect as-bababa]
+nom = gris bababa
+couleur = #bababa
+brillance = 0.3
+
+[aspect as-363636]
+nom = gris 363636
+couleur = #363636
+brillance = 0.3
+
+[aspect as-ffffff]
+nom = blanc ffffff
+couleur = #ffffff
+brillance = 0.3

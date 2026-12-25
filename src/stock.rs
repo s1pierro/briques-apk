@@ -993,12 +993,35 @@ impl Stock {
         lire_dossier(&self.dossier_briques(), EXT_BRIQUE, lire_brique)
     }
 
+    /// Les types de slots ; le dossier et ceux du socle méca sont créés s'il manque.
     pub fn types_slots(&self) -> Lus<TypeSlot> {
+        semer(&self.dossier_slots(), crate::exemples::SOCLE_SLOTS);
         lire_dossier(&self.dossier_slots(), EXT_SLOT, lire_type_slot)
     }
 
+    /// Les liaisons ; le dossier et celles du socle méca sont créés s'il manque.
     pub fn liaisons(&self) -> Lus<Liaison> {
+        semer(&self.dossier_liaisons(), crate::exemples::SOCLE_LIAISONS);
         lire_dossier(&self.dossier_liaisons(), EXT_LIAISON, lire_liaison)
+    }
+
+    /// Écrit les fichiers des exemples qui manquent au catalogue, sans toucher à
+    /// ceux qui y sont ; renvoie (écrits, déjà présents).
+    pub fn installer_exemples(&self) -> Result<(usize, usize), String> {
+        let (mut ecrits, mut presents) = (0, 0);
+        for (chemin, texte) in crate::exemples::EXEMPLES {
+            let p = self.racine.join(chemin);
+            if p.exists() {
+                presents += 1;
+                continue;
+            }
+            if let Some(d) = p.parent() {
+                std::fs::create_dir_all(d).map_err(|e| format!("{} : {e}", d.display()))?;
+            }
+            std::fs::write(&p, texte).map_err(|e| format!("{} : {e}", p.display()))?;
+            ecrits += 1;
+        }
+        Ok((ecrits, presents))
     }
 
     pub fn constructions(&self) -> Lus<Construction> {
@@ -1016,6 +1039,15 @@ pub struct Lus<T> {
 
 /// Écrit `<dossier>/<id>.<ext>` : d'abord à côté, puis renommé, pour ne jamais
 /// laisser un fichier à moitié écrit.
+/// Crée le dossier `d` avec ces fichiers, s'il n'existe pas encore.
+fn semer(d: &Path, fichiers: &[(&str, &str)]) {
+    if !d.exists() && std::fs::create_dir_all(d).is_ok() {
+        for (nom, texte) in fichiers {
+            let _ = std::fs::write(d.join(nom), texte);
+        }
+    }
+}
+
 fn enregistrer(dossier: &Path, id: &str, ext: &str, texte: &str) -> Result<PathBuf, String> {
     if id.is_empty() || id.contains(['/', '\\']) || id.starts_with('.') {
         return Err(format!("id « {id} » impossible comme nom de fichier"));

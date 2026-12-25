@@ -1,0 +1,7 @@
+format = briques-reseau 1
+id = rs-booster-douille
+nom = cadre – douille Ø 42
+sommet = d1 960 560 0
+sommet = d0 860 760 0
+arete = d1 d0
+calque = xy 592.8 579.5 1959.6 -0.31 0.5 miroir booster-profil-cotes.png
