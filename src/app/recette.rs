@@ -1165,6 +1165,8 @@ impl App {
         cx.section(&mut b, "RECETTE");
         // Le nom de la brique, comme dans le Modeleur
         let mut nouvelle_brique: Option<Saisie> = None;
+        // Un tag proposé, touché pour l'ajouter à la brique
+        let mut tag_ajoute: Option<String> = None;
         {
             let (dp, pale) = (cx.dp, cx.couleurs().pale);
             let h = (cx.commande() * 0.8).round();
@@ -1183,7 +1185,31 @@ impl App {
                     }
                 }
             }
-            b.y = y + h + 6.0 * dp;
+            b.y = y + h + 4.0 * dp;
+            // Les tags (4.60.1), comme dans le Modeleur
+            let y = b.y;
+            cx.text_at(b.x, y + h / 2.0, "tags", 13.5, pale);
+            let rc = Rect::new(xl, y, b.x + b.w - xl, h);
+            let cle = sub_id(TAGS_BRIQUE, f as usize);
+            match self.saisie.as_mut().filter(|s| s.cle == cle) {
+                Some(s) => clavier::champ_dans(cx, &b, rc, cle, "aucun, séparés par des virgules", &mut s.ed, &mut self.clavier, s.erreur, false),
+                None => {
+                    let mut ed = Edition::new(&e.brique.tags.join(", "));
+                    clavier::champ_dans(cx, &b, rc, cle, "aucun, séparés par des virgules", &mut ed, &mut self.clavier, false, false);
+                    if self.clavier.cible == Some(cle) && self.saisie.as_ref().is_none_or(|s| s.cle != cle) {
+                        nouvelle_brique = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::TagsBrique, ed, erreur: false });
+                    }
+                }
+            }
+            b.y = y + h + 4.0 * dp;
+            let proposes = self.tags_proposes(&e.brique.tags);
+            if !proposes.is_empty() {
+                let l: Vec<String> = proposes.iter().map(|t| format!("+ {t}")).collect();
+                if let Some(k) = cx.liens_serres(&mut b, sub_id(TAGS_PROPOSES, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    tag_ajoute = Some(proposes[k].clone());
+                }
+            }
+            b.y += 2.0 * dp;
         }
         // Le diagramme de l'arbre, repliable
         let mut basculer_diagramme = false;
@@ -1481,6 +1507,15 @@ impl App {
         if let Some(g) = geste {
             self.active = f;
             if let Err(x) = self.geste_recette(vi, g) {
+                self.avis_modeleur = Some(x);
+            }
+        }
+        if let Some(t) = tag_ajoute {
+            // Le champ des tags en cours de saisie est validé d'abord
+            if self.saisie.as_ref().is_some_and(|s| s.champ == Champ::TagsBrique) && !self.valider_saisie() {
+                self.saisie = None;
+            }
+            if let Err(x) = self.ajouter_tag(vi, &t) {
                 self.avis_modeleur = Some(x);
             }
         }

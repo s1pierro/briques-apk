@@ -18,12 +18,11 @@ use std::path::{Path, PathBuf};
 const VERSION_CALCUL: u32 = 3;
 
 /// L'empreinte de la géométrie d'une brique à un niveau : ce qui ne change pas la
-/// forme (nom, famille, slots, date) n'y entre pas.
+/// forme (nom, tags, slots, date) n'y entre pas.
 pub fn empreinte(b: &Brique, niveau: usize) -> String {
     let mut g = b.clone();
     g.nom.clear();
-    g.famille.clear();
-    g.sous_famille.clear();
+    g.tags.clear();
     g.forme.clear();
     g.slots.clear();
     g.modifiee.clear();

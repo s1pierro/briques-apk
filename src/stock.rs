@@ -201,8 +201,9 @@ fn oui_non(b: bool) -> &'static str {
 /// Les clés propres d'une brique (sans son id, que porte l'en-tête ou le chemin).
 fn cles_brique(b: &Brique, s: &mut Section) {
     s.mettre("nom", &b.nom);
-    s.mettre("famille", &b.famille);
-    s.mettre("sous_famille", &b.sous_famille);
+    for t in &b.tags {
+        s.mettre("tag", t);
+    }
     s.mettre("forme", &b.forme);
     s.mettre("modifiee", &b.modifiee);
     if !b.origine.is_empty() {
@@ -405,8 +406,11 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
     Brique {
         id: id.to_string(),
         nom: tete.texte("nom"),
-        famille: tete.texte("famille"),
-        sous_famille: tete.texte("sous_famille"),
+        // Avant la 4.60, une famille et une sous-famille : les deux premiers tags
+        tags: match tete.toutes("tag").map(String::from).collect::<Vec<_>>() {
+            v if !v.is_empty() => v,
+            _ => crate::modele::lire_tags(&format!("{},{}", tete.texte("famille"), tete.texte("sous_famille"))),
+        },
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,

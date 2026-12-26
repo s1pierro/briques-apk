@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.50/briques-4.50.apk)
+**Télécharger :** [briques-4.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.60.1/briques-4.60.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -44,7 +44,7 @@ commandes Partager / Fermer.
 | Liste des slots | les slots en liste : position, orientation, répétitions |
 | Assembleur | poser, régler, retourner, retirer des briques ; verrouiller l'assemblage |
 | Graphe | le graphe des classes d'équivalence d'un assemblage verrouillé |
-| Nomenclature | les briques du verse par référence : quantités, familles, slots, volume total ; sommets et faces de chaque niveau de détail (3.30.1) |
+| Nomenclature | les briques du verse par référence : quantités, tags, slots, volume total ; sommets et faces de chaque niveau de détail (3.30.1) |
 
 Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
 (le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.
@@ -143,6 +143,17 @@ Les modifications se font sur une copie de travail : *Enregistrer*,
 *Enregistrer une copie* ou *Abandonner*.
 
 ![Modeleur et Étapes côte à côte : l'étape choisie à sa place, la brique en fantôme](docs/captures/modeleur.png)
+
+### Les tags d'une brique
+
+Une brique porte des **tags**, ses familles : autant qu'on veut, par exemple
+*mcpherson, suspension, essai* (4.60). Les modes Étapes et Recette (4.60.1) les
+montrent sous le nom de la brique, dans un champ où ils se séparent par des virgules : on y ajoute,
+retire ou renomme un tag. Sous le champ, les tags des autres briques que
+celle-ci n'a pas, les plus portés d'abord : un lien « + tag » l'ajoute. Ils
+s'enregistrent avec la brique. La famille et la sous-famille des anciennes
+briques (*technic · pin*) deviennent leurs deux premiers tags. Le panneau
+Briques et la nomenclature les affichent.
 
 ## Slots et mécanique
 

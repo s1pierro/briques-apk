@@ -280,8 +280,8 @@ impl Slot {
 pub struct Brique {
     pub id: String,
     pub nom: String,
-    pub famille: String,
-    pub sous_famille: String,
+    /// Les tags de la brique (4.60), dans l'ordre où on les a donnés : ses familles.
+    pub tags: Vec<String>,
     pub couleur: Color,
     /// Le nom de la forme (`shapeRef`).
     pub forme: String,
@@ -627,4 +627,17 @@ impl Catalogue {
         }
         r
     }
+}
+
+/// Les tags écrits dans un champ (4.60) : séparés par des virgules, sans blancs
+/// en trop, sans vides ni doublons (casse comprise).
+pub fn lire_tags(texte: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for t in texte.split(',') {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && !v.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+            v.push(t);
+        }
+    }
+    v
 }

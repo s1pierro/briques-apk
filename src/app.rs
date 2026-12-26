@@ -65,7 +65,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], panneau-defiler <briques|meca|constructions|aspects> <px|haut|bas>, cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau <id>] (copies de la brique : état, ou reprise de la bibliothèque), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), construction-maj [<brique>|tout] (copies des briques posées : celles qui diffèrent du catalogue, ou leur reprise si leurs slots n'ont pas changé), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), graphe-entrainer <tr/min> (la liaison choisie tourne en continu ; 0 : arrêt), graphe-bati <n|auto> (la classe qui ne bouge jamais ; auto : la plus grande), graphe-recentrer (la brique du bâti sur l'origine, axes alignés ; toute la construction suit), graphe-fermer <n> <slot> <n> <slot> (cellule verrouillée : amène le slot de la brique n sur celui de l'autre en jouant sur les liaisons, ferme la boucle), catalogue [relire], exemples (installe les exemples : seulement les fichiers absents), meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type | liaison [pivot|glissière|pivot glissant|rotule|encastrement]> (liaison d'après un modèle, avec ses deux types), meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i|inverser i>, meca-dupliquer (la liaison choisie, avec de nouveaux types), meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|axe i <x|y|z|inverser>|bornes i min max pas|amortissement i v>, meca-ddl asm comme-sim, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur), slot-poser <rN> [inverse] (le slot choisi sur le repère, Z selon son axe ou à l'opposé)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], panneau-defiler <briques|meca|constructions|aspects> <px|haut|bas>, cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau <id>] (copies de la brique : état, ou reprise de la bibliothèque), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-tags [tag, tag…] (remplace les tags de la copie de travail ; sans argument : aucun), brique-tag-ajouter <tag>, tags-proposes (les tags des autres briques), nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), construction-maj [<brique>|tout] (copies des briques posées : celles qui diffèrent du catalogue, ou leur reprise si leurs slots n'ont pas changé), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), graphe-entrainer <tr/min> (la liaison choisie tourne en continu ; 0 : arrêt), graphe-bati <n|auto> (la classe qui ne bouge jamais ; auto : la plus grande), graphe-recentrer (la brique du bâti sur l'origine, axes alignés ; toute la construction suit), graphe-fermer <n> <slot> <n> <slot> (cellule verrouillée : amène le slot de la brique n sur celui de l'autre en jouant sur les liaisons, ferme la boucle), catalogue [relire], exemples (installe les exemples : seulement les fichiers absents), meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type | liaison [pivot|glissière|pivot glissant|rotule|encastrement]> (liaison d'après un modèle, avec ses deux types), meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i|inverser i>, meca-dupliquer (la liaison choisie, avec de nouveaux types), meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|axe i <x|y|z|inverser>|bornes i min max pas|amortissement i v>, meca-ddl asm comme-sim, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur), slot-poser <rN> [inverse] (le slot choisi sur le repère, Z selon son axe ou à l'opposé)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 13] = [
@@ -172,6 +172,8 @@ const NOM_BRIQUE: Id = id("nom-brique");
 const GESTES_CATALOGUE: Id = id("gestes-catalogue");
 const IMPORT: Id = id("import");
 const ASPECT_BRIQUE: Id = id("aspect-brique");
+const TAGS_BRIQUE: Id = id("tags-brique");
+const TAGS_PROPOSES: Id = id("tags-proposes");
 const ASPECT_ETAPE: Id = id("aspect-etape");
 
 /// Un geste de la rubrique d'import du panneau Briques.
@@ -419,6 +421,8 @@ enum Champ {
     Nom,
     /// Le nom de la brique elle-même (en tête du mode Étapes).
     NomBrique,
+    /// Les tags de la brique, séparés par des virgules (4.60).
+    TagsBrique,
     /// Un réglage des axes du Modeleur (0 : longueur, 1 : pas, 2 : taille).
     Axes(usize),
     Nombre(String),
@@ -586,7 +590,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::CalageReseau => String::new(),
+        Champ::NomBrique | Champ::TagsBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::CalageReseau => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fin(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -629,7 +633,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::CalageReseau => {}
+        Champ::Nom | Champ::NomBrique | Champ::TagsBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::CalageReseau => {}
     }
     Ok(())
 }
@@ -1854,6 +1858,15 @@ impl App {
             }
             return Ok(());
         }
+        if *champ == Champ::TagsBrique {
+            let t = crate::modele::lire_tags(texte);
+            if e.brique.tags != t {
+                e.brique.tags = t;
+                e.revision += 1;
+                self.abandon = None;
+            }
+            return Ok(());
+        }
         if let Champ::Position(_) | Champ::Repetition(..) = champ {
             let s = e.brique.slots.iter_mut().find(|x| x.id == etape).ok_or("slot introuvable")?;
             let avant = s.clone();
@@ -2098,8 +2111,7 @@ impl App {
         let br = Brique {
             id: format!("br-{}", base36(ms)),
             nom: nom.into(),
-            famille: String::new(),
-            sous_famille: String::new(),
+            tags: Vec::new(),
             couleur: [0xB4, 0xB4, 0xB4, 255],
             forme: String::new(),
             slots: Vec::new(),
@@ -2443,7 +2455,7 @@ impl App {
     }
 
     /// Le mode Nomenclature : les briques du verse de la cellule `f` par référence
-    /// (quantité, famille, id), puis le total des slots par type et le volume.
+    /// (quantité, tags, id), puis le total des slots par type et le volume.
     fn contenu_nomenclature(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
         let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
         // Sommets et faces de chaque niveau de détail (3.30.1), toutes instances
@@ -2513,7 +2525,7 @@ impl App {
             .iter()
             .map(|(id, n)| {
                 let b = brique(id);
-                let mut d: Vec<&str> = b.map_or(Vec::new(), |b| [b.famille.as_str(), b.sous_famille.as_str()].into_iter().filter(|x| !x.is_empty()).collect());
+                let mut d: Vec<&str> = b.map_or(Vec::new(), |b| b.tags.iter().map(|x| x.as_str()).collect());
                 d.push(id);
                 let sans = if b.is_some_and(|b| b.csg.is_none()) { " · sans CSG" } else { "" };
                 (nom(id), b.map(|b| self.teinte_brique(b)), *n, format!("{}{sans}", d.join(" · ")))
@@ -2646,6 +2658,8 @@ impl App {
         // Le nom et l'aspect de la brique
         // Un aspect choisi : (étape, sinon la brique ; aspect, vide pour aucun)
         let mut aspect_choisi: Option<(Option<String>, String)> = None;
+        // Un tag proposé, touché pour l'ajouter à la brique
+        let mut tag_ajoute: Option<String> = None;
         let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
         // Les choix « aucun · brut de fonte · … », celui en place en accent
         let liens_aspects = |actuel: &str| -> Vec<String> {
@@ -2670,6 +2684,30 @@ impl App {
                 }
             }
             b.y = y + h + 4.0 * dp;
+            // Les tags (4.60) : un champ, séparés par des virgules
+            let y = b.y;
+            cx.text_at(b.x, y + h / 2.0, "tags", 13.5, pale);
+            let r = Rect::new(xl, y, b.x + b.w - xl, h);
+            let cle = sub_id(TAGS_BRIQUE, f as usize);
+            match self.saisie.as_mut().filter(|s| s.cle == cle) {
+                Some(s) => clavier::champ_dans(cx, &b, r, cle, "aucun, séparés par des virgules", &mut s.ed, &mut self.clavier, s.erreur, false),
+                None => {
+                    let mut ed = Edition::new(&e.brique.tags.join(", "));
+                    clavier::champ_dans(cx, &b, r, cle, "aucun, séparés par des virgules", &mut ed, &mut self.clavier, false, false);
+                    if self.clavier.cible == Some(cle) && self.saisie.as_ref().map_or(true, |s| s.cle != cle) {
+                        nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::TagsBrique, ed, erreur: false });
+                    }
+                }
+            }
+            b.y = y + h + 4.0 * dp;
+            // Les tags des autres briques, que celle-ci n'a pas : un lien les ajoute
+            let proposes = self.tags_proposes(&e.brique.tags);
+            if !proposes.is_empty() {
+                let l: Vec<String> = proposes.iter().map(|t| format!("+ {t}")).collect();
+                if let Some(k) = cx.liens_serres(&mut b, sub_id(TAGS_PROPOSES, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    tag_ajoute = Some(proposes[k].clone());
+                }
+            }
             if !aspects.is_empty() {
                 cx.note(&mut b, "Aspect de la brique (ses faces sans aspect propre) :");
                 let l = liens_aspects(&e.brique.aspect);
@@ -2964,6 +3002,15 @@ impl App {
         }
         if let Some((etape, aspect)) = aspect_choisi {
             if let Err(x) = self.changer_aspect(vi, etape.as_deref(), &aspect) {
+                self.avis_modeleur = Some(x);
+            }
+        }
+        if let Some(t) = tag_ajoute {
+            // Le champ des tags en cours de saisie est validé d'abord
+            if self.saisie.as_ref().is_some_and(|s| s.champ == Champ::TagsBrique) && !self.valider_saisie() {
+                self.saisie = None;
+            }
+            if let Err(x) = self.ajouter_tag(vi, &t) {
                 self.avis_modeleur = Some(x);
             }
         }
@@ -3436,6 +3483,32 @@ impl App {
     /// Si la copie de travail diffère de la brique enregistrée (sa date mise à
     /// part) : des allers-retours qui la ramènent à l'identique ne la disent plus
     /// modifiée. Comparé une fois par révision.
+    /// Les tags des briques du catalogue que `deja` n'a pas (casse ignorée), les
+    /// plus portés d'abord, puis dans l'ordre alphabétique (4.60).
+    fn tags_proposes(&self, deja: &[String]) -> Vec<String> {
+        let mut n: Vec<(String, usize)> = Vec::new();
+        for b in self.catalogue.iter().flat_map(|c| c.briques.iter().chain(c.sans_csg.iter())) {
+            for t in &b.tags {
+                if deja.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                    continue;
+                }
+                match n.iter_mut().find(|x| x.0.to_lowercase() == t.to_lowercase()) {
+                    Some(x) => x.1 += 1,
+                    None => n.push((t.clone(), 1)),
+                }
+            }
+        }
+        n.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        n.into_iter().map(|x| x.0).collect()
+    }
+
+    /// Ajoute le tag `t` à la copie de travail du verse `vi`.
+    fn ajouter_tag(&mut self, vi: usize, t: &str) -> Result<(), String> {
+        let tags = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("plus de copie de travail")?.brique.tags.clone();
+        let texte = tags.iter().map(|x| x.as_str()).chain(std::iter::once(t)).collect::<Vec<_>>().join(",");
+        self.modifier(vi, "", &Champ::TagsBrique, &texte)
+    }
+
     fn modifiee(&self, e: &Copie) -> bool {
         if e.revision == 0 {
             return false;
@@ -4733,9 +4806,8 @@ impl App {
                     if !choisie {
                         continue;
                     }
-                    let famille = [br.famille.as_str(), br.sous_famille.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
-                    if !famille.is_empty() {
-                        cx.note(&mut b, &format!("Famille : {famille}"));
+                    if !br.tags.is_empty() {
+                        cx.note(&mut b, &format!("Tags : {}", br.tags.join(" · ")));
                     }
                     if !br.forme.is_empty() && br.forme != br.nom {
                         cx.note(&mut b, &format!("Forme : {}", br.forme));
@@ -5650,6 +5722,26 @@ impl App {
                 self.modifier(vi, "", &Champ::NomBrique, &m[1..].join(" "))?;
                 let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
                 Ok(format!("{} « {} », aspect {}, révision {}", e.brique.id, e.brique.nom, if e.brique.aspect.is_empty() { "aucun" } else { &e.brique.aspect }, e.revision))
+            })(),
+            "brique-tags" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                self.modifier(vi, "", &Champ::TagsBrique, &m[1..].join(" "))?;
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                let t = if e.brique.tags.is_empty() { "aucun".to_string() } else { e.brique.tags.join(" · ") };
+                Ok(format!("{} « {} », tags {t}, révision {}", e.brique.id, e.brique.nom, e.revision))
+            })(),
+            "brique-tag-ajouter" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                m.get(1).ok_or("brique-tag-ajouter <tag>")?;
+                self.ajouter_tag(vi, &m[1..].join(" "))?;
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                Ok(format!("{} « {} », tags {}, révision {}", e.brique.id, e.brique.nom, e.brique.tags.join(" · "), e.revision))
+            })(),
+            "tags-proposes" => (|| {
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let deja = self.verses[vi].edition.as_ref().map(|e| e.brique.tags.clone()).unwrap_or_default();
+                let p = self.tags_proposes(&deja);
+                Ok(if p.is_empty() { "aucun tag à proposer".into() } else { p.join(" · ") })
             })(),
             "palette" => (|| {
                 let id = self.aspect_choisi.clone();
