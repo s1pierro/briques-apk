@@ -31,6 +31,8 @@ fn icone_liaison(l: &Liaison) -> Icon {
 
 /// Les modèles d'une nouvelle liaison (4.10), dans l'ordre des liens du panneau.
 const MODELES: [&str; 5] = ["pivot", "glissière", "pivot glissant", "rotule", "encastrement"];
+/// Leurs icônes (5.00).
+const MODELES_ICONES: [Icon; 5] = [Icon::DdlPivot, Icon::DdlGlissiere, Icon::DdlPivotGlissant, Icon::DdlRotule, Icon::DdlSoudure];
 
 /// Le modèle `k` : les rôles de ses deux types de slots (le premier mesuré depuis
 /// le second), soudée ou non, ses degrés de liberté en simulation et à
@@ -276,11 +278,13 @@ impl App {
         }
         if self.choix_modele {
             cx.note(b, "Modèle de la nouvelle liaison, créée avec ses deux types de slots :");
-            let mut r: Vec<&str> = MODELES.to_vec();
-            r.extend(["Vide", "Annuler"]);
-            match cx.liens(b, g(10), &r) {
-                Some(k) if k < MODELES.len() => geste = Some(GesteMeca::NouvelleLiaison(Some(k))),
-                Some(k) if k == MODELES.len() => geste = Some(GesteMeca::NouvelleLiaison(None)),
+            // Les modèles avec leur icône (5.00), puis Vide et Annuler
+            let r: Vec<(Icon, &str)> = MODELES_ICONES.iter().copied().zip(MODELES).collect();
+            if let Some(k) = cx.liens_icones(b, g(10), &r) {
+                geste = Some(GesteMeca::NouvelleLiaison(Some(k)));
+            }
+            match cx.liens(b, g(11), &["Vide", "Annuler"]) {
+                Some(0) => geste = Some(GesteMeca::NouvelleLiaison(None)),
                 Some(_) => geste = Some(GesteMeca::ModeleAnnuler),
                 None => {}
             }

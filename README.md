@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.90/briques-4.90.apk)
+**Télécharger :** [briques-5.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.00/briques-5.00.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -202,7 +202,8 @@ dev-rust/icons/s1p--ddl-*.svg) : pivot, pivot glissant, glissière, rotule,
 soudure — trait fin pour ce qui bouge, épais pour ce qui porte. Dans la
 liaison choisie, le genre d'un degré de liberté se choisit dans un
 interrupteur à icônes : le genre en place, plein à la couleur d'accent, montre
-son nom ; une corbeille au bout le retire.
+son nom ; une corbeille au bout le retire. Les modèles d'une nouvelle liaison
+portent aussi leur icône (5.00).
 
 ## Assembler
 
