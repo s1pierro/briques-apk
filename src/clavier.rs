@@ -594,10 +594,11 @@ pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut 
     let (d, col) = (cx.dp, cx.couleurs());
     let focus = clavier.cible == Some(cle);
     let pad = cx.pad() * 0.75;
-    // Le texte défile pour garder le curseur visible
+    // Le texte défile pour garder le curseur visible pendant la saisie ; hors
+    // saisie, il montre son début (4.70.1)
     let avant: String = ed.texte.chars().take(ed.curseur).collect();
     let xc = cx.measure(&avant, 16.0);
-    let decalage = (xc - (r.w - 2.0 * pad)).max(0.0);
+    let decalage = if focus { (xc - (r.w - 2.0 * pad)).max(0.0) } else { 0.0 };
     cx.ui.region_add(cle, r, Sense::Click { scroll: Some(b.id()) });
     if let Some((x, _)) = cx.ui.clic_en(cle) {
         clavier.ouvrir_en(cle, numerique);

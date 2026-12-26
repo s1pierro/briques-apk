@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.60.1/briques-4.60.1.apk)
+**Télécharger :** [briques-4.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.70.1/briques-4.70.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -148,12 +148,21 @@ Les modifications se font sur une copie de travail : *Enregistrer*,
 
 Une brique porte des **tags**, ses familles : autant qu'on veut, par exemple
 *mcpherson, suspension, essai* (4.60). Les modes Étapes et Recette (4.60.1) les
-montrent sous le nom de la brique, dans un champ où ils se séparent par des virgules : on y ajoute,
+montrent sous le nom de la brique, dans un champ où ils se séparent par des virgules (hors saisie, un
+champ montre le début de son texte, 4.70.1) : on y ajoute,
 retire ou renomme un tag. Sous le champ, les tags des autres briques que
-celle-ci n'a pas, les plus portés d'abord : un lien « + tag » l'ajoute. Ils
+celle-ci n'a pas, les plus portés d'abord : un lien « + tag » l'ajoute ; la
+liste se replie et se déplie (4.70). Ils
 s'enregistrent avec la brique. La famille et la sous-famille des anciennes
 briques (*technic · pin*) deviennent leurs deux premiers tags. Le panneau
 Briques et la nomenclature les affichent.
+
+Le panneau Briques filtre par tags (4.70) : juste sous « Nouvelle brique »,
+avant l'import d'un maillage (4.70.1), une ligne repliable « filtre par tags » ; dépliée, chaque tag avec le nombre de
+briques qui le portent. Un toucher le choisit ou le retire ; ne restent que
+les briques qui portent **tous** les tags choisis (la brique choisie reste
+toujours visible). « toutes » retire le filtre. Repliée, la ligne rappelle le
+filtre en place et combien de briques il garde.
 
 ## Slots et mécanique
 

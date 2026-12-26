@@ -1167,6 +1167,7 @@ impl App {
         let mut nouvelle_brique: Option<Saisie> = None;
         // Un tag proposé, touché pour l'ajouter à la brique
         let mut tag_ajoute: Option<String> = None;
+        let mut basculer_proposes = false;
         {
             let (dp, pale) = (cx.dp, cx.couleurs().pale);
             let h = (cx.commande() * 0.8).round();
@@ -1204,9 +1205,15 @@ impl App {
             b.y = y + h + 4.0 * dp;
             let proposes = self.tags_proposes(&e.brique.tags);
             if !proposes.is_empty() {
-                let l: Vec<String> = proposes.iter().map(|t| format!("+ {t}")).collect();
-                if let Some(k) = cx.liens_serres(&mut b, sub_id(TAGS_PROPOSES, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-                    tag_ajoute = Some(proposes[k].clone());
+                // Repliables (4.70)
+                if cx.note_depliable(&mut b, sub_id(TAGS_REPLI, f as usize), self.proposes_ouverts, "tags proposés", &format!(" · {}", proposes.len()), false, &[]) {
+                    basculer_proposes = true;
+                }
+                if self.proposes_ouverts {
+                    let l: Vec<String> = proposes.iter().map(|t| format!("+ {t}")).collect();
+                    if let Some(k) = cx.liens_serres(&mut b, sub_id(TAGS_PROPOSES, f as usize), &l.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                        tag_ajoute = Some(proposes[k].clone());
+                    }
                 }
             }
             b.y += 2.0 * dp;
@@ -1509,6 +1516,9 @@ impl App {
             if let Err(x) = self.geste_recette(vi, g) {
                 self.avis_modeleur = Some(x);
             }
+        }
+        if basculer_proposes {
+            self.proposes_ouverts = !self.proposes_ouverts;
         }
         if let Some(t) = tag_ajoute {
             // Le champ des tags en cours de saisie est validé d'abord
