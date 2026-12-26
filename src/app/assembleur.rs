@@ -214,11 +214,24 @@ struct Reglage {
     lo: f64,
     hi: f64,
     cran: f64,
+    /// L'une des trois rotations d'une rotule (4.50) : pour le solveur, sans
+    /// réglette ; elle suit les autres liaisons.
+    rotule: bool,
 }
 
 fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
     let mut r = Vec::new();
     for d in ddl {
+        // Une rotule (4.50), en continu seulement (graphe et boucles) : trois
+        // rotations autour des axes du slot, en son centre
+        if d.genre == "ball" {
+            if continu && !r.iter().any(|x: &Reglage| x.rotule) {
+                for axe in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                    r.push(Reglage { jeu: Jeu::Rotation, axe, lo: -180.0, hi: 180.0, cran: 0.0, rotule: true });
+                }
+            }
+            continue;
+        }
         let axe = norme(d.axe.map(|x| x as f64));
         let jeux: &[Jeu] = match d.genre.as_str() {
             "rotation" => &[Jeu::Rotation],
@@ -229,14 +242,14 @@ fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
         for &jeu in jeux {
             // rBang déclare souvent l'axe et son opposé (pour retourner la brique) :
             // un même réglage
-            if r.iter().any(|x: &Reglage| x.jeu == jeu && (x.axe[0] * axe[0] + x.axe[1] * axe[1] + x.axe[2] * axe[2]).abs() > 0.999) {
+            if r.iter().any(|x: &Reglage| !x.rotule && x.jeu == jeu && (x.axe[0] * axe[0] + x.axe[1] * axe[1] + x.axe[2] * axe[2]).abs() > 0.999) {
                 continue;
             }
             let bornes = d.min.zip(d.max).map(|(a, b)| (a as f64, b as f64)).filter(|(a, b)| a < b);
             let (lo, hi) = bornes.unwrap_or(if jeu == Jeu::Rotation { (-180.0, 180.0) } else { (-1.0, 1.0) });
             let defaut = if continu { 0.0 } else if jeu == Jeu::Rotation { 360.0 / CRANS_TOUR } else { (hi - lo) / CRANS_COURSE };
             let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(defaut);
-            r.push(Reglage { jeu, axe, lo, hi, cran });
+            r.push(Reglage { jeu, axe, lo, hi, cran, rotule: false });
         }
     }
     r
@@ -1051,7 +1064,7 @@ impl App {
                 if choisie != Some(e) {
                     continue;
                 }
-                for r in &lc.regl {
+                for r in lc.regl.iter().filter(|r| !r.rotule) {
                     let q = unite(slots::produit(lc.pivot.1, slots::depuis_z(r.axe)));
                     o.push((self.cadran(r), placement(en_f32(lc.pivot.0), en_f32(q)), AU_TRAVERS));
                     let x = valeur(lc.mien, lc.pivot, r);
@@ -1291,7 +1304,7 @@ impl App {
         if lc.mobiles.is_err() && !lc.boucle {
             return None;
         }
-        lc.regl.iter().position(|r| r.jeu == Jeu::Rotation && r.lo <= -180.0 && r.hi >= 180.0)
+        lc.regl.iter().position(|r| !r.rotule && r.jeu == Jeu::Rotation && r.lo <= -180.0 && r.hi >= 180.0)
     }
 
     /// Joue le réglage `k` de la liaison choisie du verse `vi` de `delta` : chaque
@@ -1340,19 +1353,21 @@ impl App {
             let m = cx.ecart();
             let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
             let tournant = Self::reglage_moteur(&lc);
-            let n = lc.regl.len().max(1) + tournant.is_some() as usize;
+            let visibles = lc.regl.iter().filter(|r| !r.rotule).count();
+            let n = visibles.max(1) + tournant.is_some() as usize;
             let mut y = c.bottom() - m - h * n as f32 - m * (n - 1) as f32;
             let nom = self.verses[vi].graphe.as_ref().and_then(|g| g.aretes.get(choisie.unwrap_or(0))).map_or(String::new(), |a| a.liaison.clone());
-            if lc.regl.is_empty() || lc.mobiles.is_err() {
+            if visibles == 0 || lc.mobiles.is_err() {
                 let texte = match &lc.mobiles {
                     Err(e) => e.clone(),
+                    Ok(_) if !lc.regl.is_empty() => format!("{nom} : rotule, elle suit les autres liaisons"),
                     Ok(_) => format!("{nom} : rien à régler"),
                 };
                 let mut x = 0.0;
                 cx.curseur(sub_id(CURSEURS, f as usize * 16 + 8), Rect::new(c.x + m, y, c.w - 2.0 * m, h), &texte, "", &mut x, 0.0, 1.0, 0.0);
             } else {
                 let mut jeu = None;
-                for (k, r) in lc.regl.iter().enumerate() {
+                for (k, r) in lc.regl.iter().enumerate().filter(|(_, r)| !r.rotule) {
                     let rect = Rect::new(c.x + m, y, c.w - 2.0 * m, h);
                     y += h + m;
                     let x = lc.montree(r);
@@ -1420,7 +1435,7 @@ impl App {
                 if choisie == Some(e) {
                     for (k, r) in lc.regl.iter().enumerate() {
                         let cran = if r.cran > 0.0 { format!("cran {}", r.cran) } else { "continu".into() };
-                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi);
+                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran}){}", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi, if r.rotule { ", axe de rotule" } else { "" });
                     }
                     if Self::reglage_moteur(&lc).is_some() {
                         let v = self.moteurs.get(&vi).filter(|x| x.e == e).map_or(0.0, |x| x.tr_min);

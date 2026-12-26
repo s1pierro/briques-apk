@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.40/briques-4.40.apk)
+**Télécharger :** [briques-4.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.50/briques-4.50.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -218,7 +218,10 @@ liaisons de la boucle suivent pour la garder fermée, de la façon qui bouge le
 moins (un arbre couvrant du graphe, enraciné au bâti ; chaque liaison hors de
 l'arbre est une condition de fermeture). Au-delà de ce que le mécanisme
 permet (une course épuisée, un point mort), il s'arrête à la position la plus
-avancée et l'avis signale la butée ; une boucle sans mobilité ne bouge pas.
+avancée et l'avis signale la butée ; une boucle sans mobilité ne bouge pas. Une
+rotule y joue de ses trois rotations, autour de son centre : elle n'a pas de
+réglette et suit les autres liaisons (une jambe de force, une biellette de
+direction tenue par deux rotules).
 
 Sous la réglette d'un pivot sans bornes, **« Entraîner »** en fait un moteur :
 une vitesse de -120 à 120 tours par minute, gardée au lâcher, qui fait tourner
