@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.30/briques-4.30.apk)
+**Télécharger :** [briques-4.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.40/briques-4.40.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -186,7 +186,10 @@ fourreau est négative, sa pleine détente à 0).
 Au verrouillage, Briques regroupe les briques reliées par des liaisons rigides
 en **classes d'équivalence** ; les liaisons mobiles deviennent les arêtes d'un
 graphe, dessiné par le mode Graphe avec la **mobilité** de l'assemblage
-(formule de Grübler généralisée). Les jonctions coaxiales d'une même liaison
+(le nombre de mouvements indépendants : le rang des contraintes de fermeture,
+calculé à la pose actuelle, à côté de la formule de Grübler généralisée et du
+nombre de contraintes redondantes ; une boucle plane, aux axes parallèles,
+n'en impose que 3 sur 6). Les jonctions coaxiales d'une même liaison
 sont regroupées.
 
 Dans la cellule verrouillée, toucher une brique choisit sa classe ; ses

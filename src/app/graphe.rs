@@ -16,7 +16,14 @@
 //! jante et d'un pneu).
 //!
 //! La mobilité, de Grübler généralisée : M = 6(n − c − l) + Σf, n classes, c
-//! composantes connexes du graphe, l liaisons, f leurs degrés de liberté.
+//! composantes connexes du graphe, l liaisons, f leurs degrés de liberté. Elle
+//! suppose 6 contraintes indépendantes par boucle ; une boucle plane n'en a que
+//! 3. La mobilité réelle (4.40) compte le rang des contraintes : chaque liaison
+//! dit que le torseur cinématique de sa classe b est celui de sa classe a plus
+//! une combinaison de ses axes (torseurs dans le monde, à la pose actuelle) ;
+//! les inconnues sont les torseurs des classes (une par composante tenue fixe)
+//! et les vitesses des liaisons ; M = inconnues − rang, et 6l − rang contraintes
+//! sont redondantes.
 
 use super::*;
 
@@ -39,6 +46,8 @@ pub struct Graphe {
     pub positions: Vec<[f32; 2]>,
     /// Les composantes connexes du graphe.
     pub composantes: usize,
+    /// La mobilité réelle et le nombre de contraintes redondantes (4.40).
+    pub reelle: (i64, i64),
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +65,8 @@ pub struct Arete {
     pub f: u32,
     /// Les jonctions coaxiales regroupées.
     pub n: usize,
+    /// Les torseurs de ses degrés de liberté dans le monde (ω, v à l'origine).
+    pub torseurs: Vec<[f64; 6]>,
 }
 
 impl Graphe {
@@ -65,6 +76,100 @@ impl Graphe {
         let f: u32 = self.aretes.iter().map(|a| a.f).sum();
         (n, c, l, f, 6 * (n as i64 - c as i64 - l as i64) + f as i64)
     }
+}
+
+/// Le rang d'une matrice (lignes), par élimination de Gauss à pivot total.
+fn rang(mut m: Vec<Vec<f64>>) -> usize {
+    let echelle = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs())).max(1e-12);
+    let tol = 1e-7 * echelle;
+    let cols = m.first().map_or(0, |l| l.len());
+    let mut r = 0;
+    for c in 0..cols {
+        let Some(p) = (r..m.len()).max_by(|a, b| m[*a][c].abs().total_cmp(&m[*b][c].abs())) else { break };
+        if m[p][c].abs() <= tol {
+            continue;
+        }
+        m.swap(r, p);
+        let pivot = m[r].clone();
+        for (i, ligne) in m.iter_mut().enumerate() {
+            if i != r && ligne[c] != 0.0 {
+                let k = ligne[c] / pivot[c];
+                for (x, y) in ligne.iter_mut().zip(&pivot) {
+                    *x -= k * y;
+                }
+            }
+        }
+        r += 1;
+        if r == m.len() {
+            break;
+        }
+    }
+    r
+}
+
+/// La mobilité réelle de liaisons (a, b, torseurs) entre `n` classes en `c`
+/// composantes (leurs représentants `fixes` tenus immobiles) : (M, redondantes).
+fn mobilite_reelle(n: usize, fixes: &[usize], aretes: &[(usize, usize, &[[f64; 6]])]) -> (i64, i64) {
+    let libres: Vec<usize> = (0..n).filter(|i| !fixes.contains(i)).collect();
+    let col = |classe: usize| libres.iter().position(|x| *x == classe).map(|k| 6 * k);
+    let f: usize = aretes.iter().map(|e| e.2.len()).sum();
+    let inconnues = 6 * libres.len() + f;
+    let mut lignes = Vec::new();
+    let mut q = 6 * libres.len();
+    for (a, b, t) in aretes {
+        for k in 0..6 {
+            let mut l = vec![0.0; inconnues];
+            if let Some(c) = col(*b) {
+                l[c + k] += 1.0;
+            }
+            if let Some(c) = col(*a) {
+                l[c + k] -= 1.0;
+            }
+            for (j, x) in t.iter().enumerate() {
+                l[q + j] = -x[k];
+            }
+            lignes.push(l);
+        }
+        q += t.len();
+    }
+    let r = if lignes.is_empty() || inconnues == 0 { 0 } else { rang(lignes) };
+    (inconnues as i64 - r as i64, 6 * aretes.len() as i64 - r as i64)
+}
+
+/// Les torseurs dans le monde des degrés de liberté `ddl` d'une liaison dont le
+/// pivot est en `p`, tourné de `q` (un axe et son opposé comptés une fois).
+fn torseurs(ddl: &[Ddl], p: V, q: crate::slots::Quat) -> Vec<[f64; 6]> {
+    let mut vus: Vec<(String, V)> = Vec::new();
+    for d in ddl {
+        let a = d.axe.map(|x| x as f64);
+        let l = longueur(a);
+        let a = if l < 1e-9 { [0.0, 0.0, 1.0] } else { a.map(|x| x / l) };
+        if !vus.iter().any(|(g, b)| *g == d.genre && scal(a, *b).abs() > 0.999) {
+            vus.push((d.genre.clone(), a));
+        }
+    }
+    // Une rotation d'axe u passant par p : ω = u, v à l'origine = p × u
+    let tourne = |u: V| [u[0], u[1], u[2], p[1] * u[2] - p[2] * u[1], p[2] * u[0] - p[0] * u[2], p[0] * u[1] - p[1] * u[0]];
+    let glisse = |u: V| [0.0, 0.0, 0.0, u[0], u[1], u[2]];
+    let mut t = Vec::new();
+    for (g, a) in vus {
+        let u = slots::tourner(q, a);
+        match g.as_str() {
+            "rotation" => t.push(tourne(u)),
+            "translation" => t.push(glisse(u)),
+            "cylindrical" => {
+                t.push(tourne(u));
+                t.push(glisse(u));
+            }
+            "ball" => {
+                for e in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                    t.push(tourne(e));
+                }
+            }
+            _ => {}
+        }
+    }
+    t
 }
 
 type V = [f64; 3];
@@ -346,7 +451,7 @@ impl App {
             });
             match meme {
                 Some((e, _)) => e.n += 1,
-                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), bout_a, bout_b, genre, f, n: 1 }, droite)),
+                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), bout_a, bout_b, genre, f, n: 1, torseurs: torseurs(&l.ddl, *pivot, *q) }, droite)),
             }
         }
         let aretes: Vec<Arete> = aretes.into_iter().map(|(e, _)| e).collect();
@@ -356,10 +461,12 @@ impl App {
             let (x, y) = (racine(&mut p, e.a), racine(&mut p, e.b));
             p[x] = y;
         }
-        let composantes = (0..classes.len()).filter(|&i| racine(&mut p, i) == i).count();
+        let fixes: Vec<usize> = (0..classes.len()).filter(|&i| racine(&mut p, i) == i).collect();
+        let composantes = fixes.len();
+        let reelle = mobilite_reelle(classes.len(), &fixes, &aretes.iter().map(|e| (e.a, e.b, e.torseurs.as_slice())).collect::<Vec<_>>());
         let positions = disposer(classes.len(), &aretes.iter().map(|e| (e.a, e.b)).collect::<Vec<_>>());
         let id = if k.id.is_empty() { "assemblage libre".to_string() } else { k.id.clone() };
-        Some(Graphe { construction: id, classes, aretes, positions, composantes })
+        Some(Graphe { construction: id, classes, aretes, positions, composantes, reelle })
     }
 
     /// Calcule le graphe des verses qu'une cellule Assembleur verrouillée montre
@@ -460,8 +567,13 @@ impl App {
         };
         // En tête, sur deux lignes : les comptes, la mobilité
         let (n, cc, l, sf, m) = g.mobilite();
-        let comptes = format!("{n} classe{} · {l} liaison{}", if n > 1 { "s" } else { "" }, if l > 1 { "s" } else { "" });
-        let formule = format!("M = 6({n} − {cc} − {l}) + {sf} = {m}");
+        let (mr, red) = g.reelle;
+        let comptes = format!("{n} classe{} · {l} liaison{} · mobilité {mr}", if n > 1 { "s" } else { "" }, if l > 1 { "s" } else { "" });
+        let formule = format!("Grübler 6({n} − {cc} − {l}) + {sf} = {m}{}", match red {
+            0 => String::new(),
+            1 => " ; 1 contrainte redondante".into(),
+            r => format!(" ; {r} contraintes redondantes"),
+        });
         for (k, t) in [comptes, formule].iter().enumerate() {
             let t = cx.raccourcir(t, 13.5, c.w - 20.0 * dp);
             cx.text_at(c.x + 10.0 * dp, c.y + (14.0 + 18.0 * k as f32) * dp, &t, 13.5, if k == 0 { col.texte } else { col.pale });
@@ -612,7 +724,8 @@ impl App {
         let v = self.verses.get(vi).ok_or("pas de verse")?;
         let g = v.graphe.as_ref().ok_or(format!("pas de graphe pour « {} » : verrouiller une de ses cellules Assembleur", v.nom))?;
         let (n, cc, l, sf, m) = g.mobilite();
-        let mut s = format!("graphe de « {} » ({}) : {n} classes, {cc} composantes, {l} liaisons, Σf = {sf}, M = {m}\n", v.nom, g.construction);
+        let (mr, red) = g.reelle;
+        let mut s = format!("graphe de « {} » ({}) : {n} classes, {cc} composantes, {l} liaisons, Σf = {sf}, M = {mr} (Grübler {m}, {red} contraintes redondantes)\n", v.nom, g.construction);
         for (i, cl) in g.classes.iter().enumerate() {
             s += &format!("classe {} : {}\n", i + 1, self.briques_de(vi, cl).join(", "));
         }
