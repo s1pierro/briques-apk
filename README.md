@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.70.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.70.1/briques-4.70.1.apk)
+**Télécharger :** [briques-4.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.90/briques-4.90.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -186,6 +186,23 @@ d'un véhicule de 100 mm l'unité) ou, par une glissière, quand l'un est sur l'
 de l'autre et dans sa course. Une course se lit dans le sens de la paire de la
 liaison : le premier type mesuré depuis le second (la tige enfoncée dans le
 fourreau est négative, sa pleine détente à 0).
+
+Les sections « Types de slots » et « Liaisons » du panneau Méca se replient en
+touchant leur titre (4.80). Dès que le panneau est assez large, les types de
+slots se rangent sur plusieurs colonnes : le type choisi s'ouvre sous sa
+rangée, sur toute la largeur. Les liaisons restent sur une colonne ; la liaison
+choisie est encadrée à la couleur d'accent, aux arrondis du thème, et ses
+sections (Emboîte, DDL simulation, DDL assemblage) se replient aussi. En tête
+du cadre, le champ de son nom remplace sa ligne, un ✕ à droite la quitte ; en
+bas, « Dupliquer » et « Supprimer » ont chacun leur icône ; min et max d'un
+degré de liberté sur une ligne, son pas sur la suivante (4.80.1).
+
+Chaque liaison de la liste porte l'icône de son genre (4.90,
+dev-rust/icons/s1p--ddl-*.svg) : pivot, pivot glissant, glissière, rotule,
+soudure — trait fin pour ce qui bouge, épais pour ce qui porte. Dans la
+liaison choisie, le genre d'un degré de liberté se choisit dans un
+interrupteur à icônes : le genre en place, plein à la couleur d'accent, montre
+son nom ; une corbeille au bout le retire.
 
 ## Assembler
 

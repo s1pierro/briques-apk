@@ -8,6 +8,27 @@ use crate::modele::{Liaison, Meca, TypeSlot};
 /// Les genres de degrés de liberté de rBang, et leur nom en clair.
 const GENRES: [(&str, &str); 4] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique")];
 
+/// Les genres d'un degré de liberté dans l'interrupteur du panneau (4.90), avec
+/// leur icône.
+const GENRES_ICONES: [(&str, Icon); 4] = [("rotation", Icon::DdlPivot), ("translation", Icon::DdlGlissiere), ("cylindrical", Icon::DdlPivotGlissant), ("ball", Icon::DdlRotule)];
+
+/// L'icône d'une liaison (4.90), d'après ses degrés de liberté de simulation :
+/// soudée ou sans degré de liberté, une soudure.
+fn icone_liaison(l: &Liaison) -> Icon {
+    let a = |g: &str| l.ddl.iter().any(|d| d.genre == g);
+    if l.genre == "weld" || l.ddl.is_empty() {
+        Icon::DdlSoudure
+    } else if a("ball") {
+        Icon::DdlRotule
+    } else if a("cylindrical") || (a("rotation") && a("translation")) {
+        Icon::DdlPivotGlissant
+    } else if a("translation") {
+        Icon::DdlGlissiere
+    } else {
+        Icon::DdlPivot
+    }
+}
+
 /// Les modèles d'une nouvelle liaison (4.10), dans l'ordre des liens du panneau.
 const MODELES: [&str; 5] = ["pivot", "glissière", "pivot glissant", "rotule", "encastrement"];
 
@@ -128,6 +149,8 @@ pub(super) enum GesteMeca {
     GenreDdl(bool, usize, &'static str),
     Enregistrer,
     Abandonner,
+    /// Replier ou déplier la section `k` du panneau (4.80, voir `App::meca_plis`).
+    Plier(usize),
 }
 
 /// « modifié le … », si la date est connue.
@@ -185,19 +208,42 @@ impl App {
         let nom_type = |id: &str| m.nom_type(id).map_or(id.to_string(), |n| n.to_string());
         let briques: Vec<&Brique> = c.briques().iter().chain(&c.sans_csg).collect();
         let choix = self.meca_choix.clone();
-        // Les types de slots
-        if cx.section_lien(b, g(1), "TYPES DE SLOTS", "Nouveau type") {
+        // Les types de slots (4.80 : repliables, sur plusieurs colonnes quand le
+        // panneau est assez large ; le type choisi s'ouvre sous sa rangée)
+        let dp = cx.dp;
+        let (bascule, nouveau) = cx.section_repliable(b, g(1), "TYPES DE SLOTS", !self.meca_plis[0], Some("Nouveau type"));
+        if bascule {
+            geste = Some(GesteMeca::Plier(0));
+        }
+        if nouveau {
             geste = Some(GesteMeca::NouveauType);
         }
-        for (i, t) in m.types.iter().enumerate() {
-            let usagers: Vec<&str> = briques.iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).map(|br| br.nom.as_str()).collect();
-            let est = choix.as_deref() == Some(t.id.as_str());
-            if cx.ligne_double(b, sub_id(LIGNES_MECA, i), &t.nom, None, &super::briques(usagers.len(), false), est) {
-                geste = Some(GesteMeca::Choisir(if est { None } else { Some(t.id.clone()) }));
+        let usagers_de = |t: &TypeSlot| -> Vec<&str> { briques.iter().filter(|br| br.slots.iter().any(|s| s.type_id == t.id)).map(|br| br.nom.as_str()).collect() };
+        let ecart = 12.0 * dp;
+        let ncol = (((b.w + ecart) / (150.0 * dp + ecart)).floor() as usize).clamp(1, m.types.len().max(1));
+        let lc = (b.w - ecart * (ncol as f32 - 1.0)) / ncol as f32;
+        let rangees: Vec<&[TypeSlot]> = if self.meca_plis[0] { Vec::new() } else { m.types.chunks(ncol).collect() };
+        for (rang, rangee) in rangees.into_iter().enumerate() {
+            let y0 = b.y;
+            let mut bas = y0;
+            let mut ouvert: Option<&TypeSlot> = None;
+            for (k, t) in rangee.iter().enumerate() {
+                let i = rang * ncol + k;
+                let est = choix.as_deref() == Some(t.id.as_str());
+                let x = b.x + k as f32 * (lc + ecart);
+                let zone = if ncol == 1 { (b.rect().x, b.rect().w) } else { (x - ecart / 2.0, lc + ecart) };
+                b.y = y0;
+                if cx.ligne_double_dans(b, sub_id(LIGNES_MECA, i), zone, (x, lc), &t.nom, None, &super::briques(usagers_de(t).len(), false), est, true) {
+                    geste = Some(GesteMeca::Choisir(if est { None } else { Some(t.id.clone()) }));
+                }
+                bas = bas.max(b.y);
+                if est {
+                    ouvert = Some(t);
+                }
             }
-            if !est {
-                continue;
-            }
+            b.y = bas;
+            let Some(t) = ouvert else { continue };
+            let usagers = usagers_de(t);
             rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, |j| sub_id(CHAMPS_MECA, j), "nom", vec![(Champ::NomMeca, t.nom.clone())], 0, &t.id);
             cx.note(b, &format!("{} · {}", t.id, provenance(&t.modifiee)));
             if !usagers.is_empty() {
@@ -213,15 +259,19 @@ impl App {
             b.y += 6.0 * cx.dp;
         }
         let inconnus = c.types_inconnus();
-        if !inconnus.is_empty() {
+        if !inconnus.is_empty() && !self.meca_plis[0] {
             cx.section(b, "TYPES ABSENTS DE LA MÉCA");
             for (i, (t, br)) in inconnus.iter().enumerate() {
                 let usage = if br.is_empty() { String::new() } else { format!("Utilisé par {}", br.join(", ")) };
                 cx.ligne_double(b, sub_id(LIGNES_MECA, 200 + i), t, None, &usage, false);
             }
         }
-        // Les liaisons
-        if cx.section_lien(b, g(3), "LIAISONS", "Nouvelle liaison") {
+        // Les liaisons (4.80 : repliables ; la liaison choisie, encadrée)
+        let (bascule, nouvelle_l) = cx.section_repliable(b, g(3), "LIAISONS", !self.meca_plis[1], Some("Nouvelle liaison"));
+        if bascule {
+            geste = Some(GesteMeca::Plier(1));
+        }
+        if nouvelle_l {
             geste = Some(if self.choix_modele { GesteMeca::ModeleAnnuler } else { GesteMeca::ModeleDebut });
         }
         if self.choix_modele {
@@ -235,11 +285,22 @@ impl App {
                 None => {}
             }
         }
-        for (i, l) in m.liaisons.iter().enumerate() {
+        let liaisons: &[Liaison] = if self.meca_plis[1] { &[] } else { &m.liaisons };
+        for (i, l) in liaisons.iter().enumerate() {
             let est = choix.as_deref() == Some(l.id.as_str());
             let genre = if l.genre == "weld" { "soudée".to_string() } else { format!("{} ddl", l.ddl.len()) };
-            if cx.ligne_double(b, sub_id(LIGNES_MECA, 300 + i), &l.nom, None, &genre, est) {
-                geste = Some(GesteMeca::Choisir(if est { None } else { Some(l.id.clone()) }));
+            // Choisie : son contenu en retrait, dans un cadre tracé à la fin
+            let (bx, bw, y0) = (b.x, b.w, b.y);
+            let retrait = if est { 12.0 * dp } else { 0.0 };
+            // Choisie, le champ de son nom remplace la ligne (4.80.1)
+            // L'icône de son genre devant le nom (4.90)
+            let ic = 22.0 * dp;
+            if !est {
+                if cx.ligne_double_dans(b, sub_id(LIGNES_MECA, 300 + i), (b.rect().x, b.rect().w), (bx + ic + 10.0 * dp, bw - ic - 10.0 * dp), &l.nom, None, &genre, false, true) {
+                    geste = Some(GesteMeca::Choisir(Some(l.id.clone())));
+                }
+                let teinte = cx.couleurs().texte;
+                cx.icon(Rect::new(bx, y0 + (b.y - y0 - ic) / 2.0, ic, ic), icone_liaison(l), teinte);
             }
             let paires: Vec<String> = l.paires.iter().map(|(a, z)| format!("{} + {}", nom_type(a), nom_type(z))).collect();
             if !est {
@@ -252,8 +313,22 @@ impl App {
                 }
                 continue;
             }
+            b.x = bx + retrait;
+            b.w = bw - 2.0 * retrait;
             let cle = |rang: usize| move |j: usize| sub_id(CHAMPS_MECA, 16 + rang * 4 + j);
-            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(0), "nom", vec![(Champ::NomMeca, l.nom.clone())], 0, &l.id);
+            // Le nom en tête du cadre, sans libellé ; un ✕ à droite quitte la liaison
+            b.y += 8.0 * dp;
+            let h = (cx.commande() * 0.8).round();
+            if cx.icone_discrete(sub_id(LIGNES_MECA, 300 + i), Rect::new(b.x + b.w - h, b.y + 3.0 * dp, h, h), Icon::Close) {
+                geste = Some(GesteMeca::Choisir(None));
+            }
+            let accent = cx.couleurs().accent;
+            cx.icon(Rect::new(b.x, b.y + 3.0 * dp + (h - ic) / 2.0, ic, ic), icone_liaison(l), accent);
+            b.x += ic + 10.0 * dp;
+            b.w -= ic + 10.0 * dp + h + 4.0 * dp;
+            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(0), "", vec![(Champ::NomMeca, l.nom.clone())], 0, &l.id);
+            b.x -= ic + 10.0 * dp;
+            b.w += ic + 10.0 * dp + h + 4.0 * dp;
             cx.note(b, &format!("{} · {}", l.id, provenance(&l.modifiee)));
             let soudee = l.genre == "weld";
             cx.note(b, if soudee { "Soudée : rigide en simulation." } else { "Libre : ses degrés de liberté jouent en simulation." });
@@ -261,11 +336,17 @@ impl App {
                 geste = Some(GesteMeca::Souder(!soudee));
             }
             // Les paires
-            cx.section(b, "EMBOÎTE");
-            for (k, p) in paires.iter().enumerate() {
-                cx.note(b, &format!("{}. {p}", k + 1));
+            let (bascule, _) = cx.section_repliable(b, g(13), "EMBOÎTE", !self.meca_plis[2], None);
+            if bascule {
+                geste = Some(GesteMeca::Plier(2));
+            }
+            if !self.meca_plis[2] {
+                for (k, p) in paires.iter().enumerate() {
+                    cx.note(b, &format!("{}. {p}", k + 1));
+                }
             }
             match &self.paire {
+                None if self.meca_plis[2] => {}
                 None => {
                     let n = paires.len();
                     let mut r = vec!["Ajouter une paire".to_string()];
@@ -296,21 +377,30 @@ impl App {
             // Les degrés de liberté
             for (asm, ddl, titre) in [(false, &l.ddl, "SIMULATION"), (true, &l.ddl_assemblage, "ASSEMBLAGE")] {
                 let a = asm as usize;
-                if cx.section_lien(b, g(7 + a), &format!("DDL {titre}"), "Ajouter") {
+                let plie = self.meca_plis[3 + a];
+                let (bascule, ajouter) = cx.section_repliable(b, g(7 + a), &format!("DDL {titre}"), !plie, Some("Ajouter"));
+                if bascule {
+                    geste = Some(GesteMeca::Plier(3 + a));
+                }
+                if ajouter {
                     geste = Some(GesteMeca::AjouterDdl(asm));
+                }
+                if plie {
+                    continue;
                 }
                 if asm && !l.ddl.is_empty() && *ddl != comme_sim(l) && cx.liens(b, g(12), &["Comme en simulation"]).is_some() {
                     geste = Some(GesteMeca::CommeSim);
                 }
                 for (k, d) in ddl.iter().enumerate() {
-                    cx.note(b, &format!("{}. {}", k + 1, genre_clair(&d.genre)));
-                    let autres: Vec<(&'static str, String)> = GENRES.iter().filter(|x| x.0 != d.genre).map(|x| (x.0, format!("En {}", x.1))).collect();
-                    let mut r: Vec<&str> = autres.iter().map(|x| x.1.as_str()).collect();
-                    r.push("Retirer");
-                    match cx.liens(b, g(16 + (a * 32 + k) * 2), &r) {
-                        Some(j) if j < autres.len() => geste = Some(GesteMeca::GenreDdl(asm, k, autres[j].0)),
-                        Some(_) => geste = Some(GesteMeca::RetirerDdl(asm, k)),
-                        None => {}
+                    // Le genre dans un interrupteur à icônes, la corbeille au bout (4.90)
+                    let h = (cx.commande() * 0.8).round();
+                    if cx.icone_discrete(g(17 + (a * 32 + k) * 2), Rect::new(b.x + b.w - h, b.y + 3.0 * dp, h, h), Icon::Corbeille) {
+                        geste = Some(GesteMeca::RetirerDdl(asm, k));
+                    }
+                    let items: Vec<(Icon, &str)> = GENRES_ICONES.iter().map(|(g, i)| (*i, genre_clair(g))).collect();
+                    let choisi = GENRES_ICONES.iter().position(|x| x.0 == d.genre).unwrap_or(usize::MAX);
+                    if let Some(j) = cx.bascule_icones(b, g(16 + (a * 32 + k) * 2), &items, choisi) {
+                        geste = Some(GesteMeca::GenreDdl(asm, k, GENRES_ICONES[j].0));
                     }
                     let rang = 1 + (a * 32 + k) * 3;
                     let axe: Vec<(Champ, String)> = (0..3).map(|j| (Champ::Ddl(asm, k, j), fr(d.axe[j] as f64))).collect();
@@ -318,8 +408,11 @@ impl App {
                     if let Some(j) = cx.liens(b, g(200 + a * 32 + k), &["X", "Y", "Z", "Inverser"]) {
                         geste = Some(GesteMeca::AxeDdl(asm, k, j as u8));
                     }
-                    let bornes = vec![(Champ::Ddl(asm, k, 3), borne(d.min)), (Champ::Ddl(asm, k, 4), borne(d.max)), (Champ::Ddl(asm, k, 5), borne(d.pas))];
-                    rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 1), "min max pas", bornes, 0, &l.id);
+                    // Deux lignes (4.80.1) : min et max, puis le pas (même clé qu'avant)
+                    let bornes = vec![(Champ::Ddl(asm, k, 3), borne(d.min)), (Champ::Ddl(asm, k, 4), borne(d.max))];
+                    rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 1), "min max", bornes, 0, &l.id);
+                    let cle_pas = move |j: usize| sub_id(CHAMPS_MECA, 16 + (rang + 1) * 4 + 2 + j);
+                    rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle_pas, "pas", vec![(Champ::Ddl(asm, k, 5), borne(d.pas))], 0, &l.id);
                     if !asm {
                         rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 2), "amortis.", vec![(Champ::Ddl(asm, k, 6), borne(d.amortissement))], 0, &l.id);
                     }
@@ -334,12 +427,19 @@ impl App {
             if !l.ddl.is_empty() || !l.ddl_assemblage.is_empty() {
                 cx.note(b, "Axe dans le repère du slot ; min, max, pas vides : sans limite.");
             }
-            match cx.liens(b, g(9), &["Dupliquer la liaison", "Supprimer la liaison"]) {
+            match cx.liens_icones(b, g(9), &[(Icon::Copier, "Dupliquer"), (Icon::Corbeille, "Supprimer")]) {
                 Some(0) => geste = Some(GesteMeca::Dupliquer),
                 Some(_) => geste = Some(GesteMeca::Supprimer),
                 None => {}
             }
-            b.y += 6.0 * cx.dp;
+            // Le cadre de la liaison choisie : couleur d'accent, arrondis du thème
+            b.x = bx;
+            b.w = bw;
+            b.y += 4.0 * dp;
+            let accent = cx.couleurs().accent;
+            let rayon = cx.theme.rayon(cx.commande());
+            cx.cadre(Rect::new(bx - 6.0 * dp, y0 + 1.0 * dp, bw + 12.0 * dp, b.y - y0 - 1.0 * dp), rayon, 1.5 * dp, accent);
+            b.y += 8.0 * dp;
         }
         geste
     }
@@ -437,6 +537,11 @@ impl App {
         let choix = self.meca_choix.clone().unwrap_or_default();
         let type_ = matches!(g, GesteMeca::NouveauType);
         match g {
+            GesteMeca::Plier(k) => {
+                if let Some(p) = self.meca_plis.get_mut(k) {
+                    *p = !*p;
+                }
+            }
             GesteMeca::Choisir(x) => {
                 self.meca_choix = x;
                 self.paire = None;
@@ -711,6 +816,17 @@ impl App {
         let un_type = |i: usize| -> Result<String, String> { types.get(nombre(i)? - 1).cloned().ok_or(format!("pas de type {}", arg(i))) };
         let g = match m[0].as_str() {
             "meca" => return Ok(self.decrire_meca()),
+            "meca-replier" => {
+                const NOMS: [&str; 5] = ["types", "liaisons", "emboite", "simulation", "assemblage"];
+                let k = NOMS.iter().position(|x| *x == arg(1)).ok_or("meca-replier <types|liaisons|emboite|simulation|assemblage> [oui|non]")?;
+                self.meca_plis[k] = match arg(2) {
+                    "oui" => true,
+                    "non" => false,
+                    _ => !self.meca_plis[k],
+                };
+                let etat: Vec<String> = NOMS.iter().zip(self.meca_plis).map(|(n, p)| format!("{n} {}", if p { "replié" } else { "déplié" })).collect();
+                return Ok(etat.join(" · "));
+            }
             "meca-choisir" => match arg(1) {
                 "aucun" => GesteMeca::Choisir(None),
                 "type" => GesteMeca::Choisir(Some(un_type(2)?)),

@@ -178,6 +178,14 @@ pub enum Icon {
     Disquette,
     /// Abandonner les modifications (dev-rust/icons/s1p--abandonner.svg).
     Abandonner,
+    /// Les genres de liaison et de degré de liberté (4.90,
+    /// dev-rust/icons/s1p--ddl-*.svg) : deux épaisseurs de trait, fin pour ce qui
+    /// bouge, épais pour ce qui porte.
+    DdlPivot,
+    DdlPivotGlissant,
+    DdlGlissiere,
+    DdlRotule,
+    DdlSoudure,
 }
 
 /// Défilement de chaque zone : position et hauteur du contenu.
@@ -431,6 +439,23 @@ impl Cx<'_> {
                 }
             }
             Icon::Corbeille => self.trace_svg(S1P_CORBEILLE, r, t, color),
+            Icon::DdlPivot => {
+                self.trace_svg(DDL_PIVOT_FIN, r, t, color);
+                self.trace_svg(DDL_PIVOT_EPAIS, r, 2.0 * t, color);
+            }
+            Icon::DdlPivotGlissant => self.trace_svg(DDL_PIVOT_GLISSANT, r, t, color),
+            Icon::DdlGlissiere => self.trace_svg(DDL_GLISSIERE, r, t, color),
+            Icon::DdlRotule => {
+                self.trace_svg(DDL_ROTULE_FIN, r, t, color);
+                self.trace_svg(DDL_ROTULE_EPAIS, r, 2.0 * t, color);
+            }
+            Icon::DdlSoudure => {
+                self.trace_svg(DDL_SOUDURE_FIN, r, t, color);
+                self.trace_svg(DDL_SOUDURE_EPAIS, r, 2.0 * t, color);
+                // Le point de soudure, plein
+                let d = 5.4 * u;
+                self.dl.rrect(Rect::new(cx + 2.8 * u - d / 2.0, cy - d / 2.0, d, d), d / 2.0, color);
+            }
             Icon::Disquette => self.trace_svg(S1P_DISQUETTE, r, t, color),
             Icon::Metrologie => self.trace_svg(ICONOIR_FACE_3D, r, t, color),
             Icon::Abandonner => self.trace_svg(S1P_ABANDONNER, r, t, color),
@@ -798,23 +823,32 @@ impl Cx<'_> {
     /// légende dessous, plus petite et pâle ; aussi haute que les deux, pour un
     /// toucher aussi large qu'une ligne simple sans son vide. Vrai au toucher.
     pub fn ligne_double(&mut self, b: &mut Body, id: Id, titre: &str, swatch: Option<Color>, legende: &str, selected: bool) -> bool {
+        let (rx, rw, tx, tw) = (b.rect.x, b.rect.w, b.x, b.w);
+        self.ligne_double_dans(b, id, (rx, rw), (tx, tw), titre, swatch, legende, selected, true)
+    }
+
+    /// Une ligne double dans une colonne (4.80) : la zone touchable `zone` (x,
+    /// largeur), le texte dans `texte` (x, largeur). Choisie, son fond ne se peint
+    /// que si `fond` (une ligne encadrée n'en a pas besoin).
+    #[allow(clippy::too_many_arguments)]
+    pub fn ligne_double_dans(&mut self, b: &mut Body, id: Id, zone: (f32, f32), texte: (f32, f32), titre: &str, swatch: Option<Color>, legende: &str, selected: bool, fond: bool) -> bool {
         let (dp, c) = (self.dp, self.couleurs());
         let (t1, t2) = (16.0, 13.5);
         let (h1, h2) = (self.px(t1) * 1.15, if legende.is_empty() { 0.0 } else { self.px(t2) * 1.15 });
         let marge = 3.0 * dp;
-        let r = Rect::new(b.rect.x, b.y, b.rect.w, (h1 + h2 + 2.0 * marge).round());
+        let r = Rect::new(zone.0, b.y, zone.1, (h1 + h2 + 2.0 * marge).round());
         let clicked = self.ui.click(id, r, Some(b.id));
-        if self.ui.pressed(id) || selected {
+        if self.ui.pressed(id) || (selected && fond) {
             self.dl.rrect(r.inset(2.0 * dp), self.theme.rayon(r.h) * 0.45, c.puce);
         }
         // La pastille, centrée sur les deux étages
-        let mut x = b.x;
+        let mut x = texte.0;
         if let Some(sw) = swatch {
             let s = 22.0 * dp;
             self.dl.rrect(Rect::new(x, r.cy() - s / 2.0, s, s), s * 0.27 * self.theme.arrondi.max(0.2), sw);
             x += s + 10.0 * dp;
         }
-        let w = b.x + b.w - x;
+        let w = texte.0 + texte.1 - x;
         let titre = self.raccourcir(titre, t1, w);
         self.label(x, r.y + marge + h1 / 2.0, &titre, t1, if selected { c.accent } else { c.texte });
         if !legende.is_empty() {
@@ -1098,6 +1132,113 @@ impl Cx<'_> {
         touche
     }
 
+    /// Un en-tête de section repliable (4.80) : un chevron (› replié, ⌄ déplié)
+    /// devant le titre, et un lien à droite s'il y en a un. Rend (le titre touché :
+    /// basculer, le lien touché).
+    pub fn section_repliable(&mut self, b: &mut Body, id: Id, title: &str, ouvert: bool, lien: Option<&str>) -> (bool, bool) {
+        let (dp, c, k) = (self.dp, self.couleurs(), self.theme.texte);
+        let y0 = b.y;
+        let cy = y0 + (10.0 + 12.0 * k) * dp;
+        let retrait = 18.0 * dp;
+        self.label(b.x + retrait, cy, title, 12.5, c.pale);
+        let (cx0, u) = (b.x + 6.0 * dp, 3.2 * dp);
+        let (a, m, z) = if ouvert {
+            ([cx0 - u, cy - u / 2.0], [cx0, cy + u / 2.0], [cx0 + u, cy - u / 2.0])
+        } else {
+            ([cx0 - u / 2.0, cy - u], [cx0 + u / 2.0, cy], [cx0 - u / 2.0, cy + u])
+        };
+        self.dl.line(a, m, 1.5 * dp, c.pale);
+        self.dl.line(m, z, 1.5 * dp, c.pale);
+        b.y += (20.0 + 18.0 * k) * dp;
+        let w_lien = lien.map_or(0.0, |l| self.measure(l, 14.0) + 24.0 * dp);
+        let bascule = self.ui.click(id, Rect::new(b.x - 8.0 * dp, y0, b.w + 8.0 * dp - w_lien, b.y - y0), Some(b.id));
+        let mut touche = false;
+        if let Some(l) = lien {
+            let w = self.measure(l, 14.0);
+            let lid = sub_id(id, 1);
+            touche = self.ui.click(lid, Rect::new(b.x + b.w - w - 12.0 * dp, cy - 18.0 * dp, w + 24.0 * dp, 36.0 * dp), Some(b.id));
+            self.text_right(b.x + b.w, cy, l, 14.0, if self.ui.pressed(lid) { c.texte } else { c.accent });
+        }
+        (bascule, touche)
+    }
+
+    /// Le contour d'un rectangle arrondi (4.80), d'épaisseur `trait_` : quatre
+    /// bandes et quatre quarts d'anneau, par-dessus ce qui est déjà dessiné.
+    pub fn cadre(&mut self, r: Rect, rayon: f32, trait_: f32, color: Color) {
+        let rad = rayon.min(r.w / 2.0).min(r.h / 2.0).max(trait_);
+        let t = trait_;
+        self.dl.rrect(Rect::new(r.x + rad, r.y, r.w - 2.0 * rad, t), 0.0, color);
+        self.dl.rrect(Rect::new(r.x + rad, r.bottom() - t, r.w - 2.0 * rad, t), 0.0, color);
+        self.dl.rrect(Rect::new(r.x, r.y + rad, t, r.h - 2.0 * rad), 0.0, color);
+        self.dl.rrect(Rect::new(r.right() - t, r.y + rad, t, r.h - 2.0 * rad), 0.0, color);
+        let q = std::f32::consts::FRAC_PI_2;
+        let (r0, r1) = ((rad - t).max(0.0), rad);
+        self.dl.secteur([r.x + rad, r.y + rad], r0, r1, 2.0 * q, 3.0 * q, 0.0, color);
+        self.dl.secteur([r.right() - rad, r.y + rad], r0, r1, 3.0 * q, 4.0 * q, 0.0, color);
+        self.dl.secteur([r.right() - rad, r.bottom() - rad], r0, r1, 0.0, q, 0.0, color);
+        self.dl.secteur([r.x + rad, r.bottom() - rad], r0, r1, q, 2.0 * q, 0.0, color);
+    }
+
+    /// Des liens à icône (4.80.1), en couleur normale (l'accent à l'appui) : une
+    /// icône devant chaque libellé. Rend celui qui est touché.
+    pub fn liens_icones(&mut self, b: &mut Body, id: Id, liens: &[(Icon, &str)]) -> Option<usize> {
+        let (dp, c, k) = (self.dp, self.couleurs(), self.theme.texte);
+        let h = 36.0 * dp * k;
+        let (ic, entre, ecart) = (18.0 * dp * k, 6.0 * dp, 22.0 * dp);
+        let (mut x, mut y) = (b.x, b.y);
+        let mut touche = None;
+        for (i, (icone, l)) in liens.iter().enumerate() {
+            let w = ic + entre + self.measure(l, 15.0);
+            if x > b.x && x + w > b.x + b.w {
+                (x, y) = (b.x, y + h);
+            }
+            let kid = sub_id(id, i);
+            if self.ui.click(kid, Rect::new(x - 8.0 * dp, y, w + 16.0 * dp, h), Some(b.id)) {
+                touche = Some(i);
+            }
+            let teinte = if self.ui.pressed(kid) { c.accent } else { c.texte };
+            self.icon(Rect::new(x, y + (h - ic) / 2.0, ic, ic), *icone, teinte);
+            self.label(x + ic + entre, y + h / 2.0, l, 15.0, teinte);
+            x += w + ecart;
+        }
+        b.y = y + h;
+        touche
+    }
+
+    /// Un interrupteur à icônes (4.90) : une rangée de segments sur fond de puce ;
+    /// le segment choisi, plein à la couleur d'accent, montre aussi son libellé,
+    /// les autres leur icône seule. Rend le segment touché (autre que le choisi).
+    pub fn bascule_icones(&mut self, b: &mut Body, id: Id, items: &[(Icon, &str)], choisi: usize) -> Option<usize> {
+        let (dp, c) = (self.dp, self.couleurs());
+        let h = (self.commande() * 0.8).round();
+        let (ic, seg, pad) = (h * 0.6, h * 1.2, h * 0.28);
+        let large = |s: &mut Self, l: &str| pad + ic + 6.0 * dp + s.measure(l, 14.0) + pad;
+        let r = Rect::new(b.x, b.y + 3.0 * dp, 0.0, h);
+        let total: f32 = items.iter().enumerate().map(|(i, x)| if i == choisi { large(self, x.1) } else { seg }).sum();
+        self.dl.rrect(Rect::new(r.x, r.y, total, h), self.theme.rayon(h), c.puce);
+        let (mut x, mut touche) = (r.x, None);
+        for (i, (icone, l)) in items.iter().enumerate() {
+            let w = if i == choisi { large(self, l) } else { seg };
+            let s = Rect::new(x, r.y, w, h);
+            let k = sub_id(id, i);
+            if self.ui.click(k, s, Some(b.id)) && i != choisi {
+                touche = Some(i);
+            }
+            if i == choisi {
+                let p = s.inset(2.5 * dp);
+                self.dl.rrect(p, self.theme.rayon(p.h), c.accent);
+                self.icon(Rect::new(s.x + pad, s.cy() - ic / 2.0, ic, ic), *icone, c.surface);
+                self.label(s.x + pad + ic + 6.0 * dp, s.cy(), l, 14.0, c.surface);
+            } else {
+                let teinte = if self.ui.pressed(k) { c.accent } else { c.pale };
+                self.icon(Rect::new(s.cx() - ic / 2.0, s.cy() - ic / 2.0, ic, ic), *icone, teinte);
+            }
+            x += w;
+        }
+        b.y = r.bottom() + 3.0 * dp;
+        touche
+    }
+
     /// Titre de section avec, à droite, un lien texte. Renvoie vrai à l'appui du lien.
     pub fn section_lien(&mut self, b: &mut Body, id: Id, title: &str, lien: &str) -> bool {
         let y0 = b.y;
@@ -1327,6 +1468,16 @@ const S1P_PROFIL: &str = "M4 20H20V12.5C20 8 16.4 4.5 12 4.5C7.6 4.5 4 8 4 12.5Z
 const ICONOIR_FACE_3D: &str = "M21 7.353V16.647L20.691 17.172L12.291 21.838L11.709 21.838L3.309 17.172L3 16.647V7.353L3.309 6.829L11.709 2.162L12.291 2.162L20.691 6.829Z M3.528 7.294L11.708 11.838L12.291 11.838L20.5 7.278 M12 21V12 M3 10.6L12 15.6 M3 13.4L12 18.4 M3 16.2L11.2 20.7";
 const S1P_DISQUETTE: &str = "M5 3.5H16.5L20.5 7.5V19C20.5 19.83 19.83 20.5 19 20.5H5C4.17 20.5 3.5 19.83 3.5 19V5C3.5 4.17 4.17 3.5 5 3.5Z M8 3.5V8C8 8.55 8.45 9 9 9H14.5C15.05 9 15.5 8.55 15.5 8V3.5 M12.75 5.5V7 M7 20.5V14.5C7 13.95 7.45 13.5 8 13.5H16C16.55 13.5 17 13.95 17 14.5V20.5";
 const S1P_ABANDONNER: &str = "M8.5 3.5L4 8L8.5 12.5 M4 8H14.5C17.81 8 20.5 10.69 20.5 14C20.5 17.31 17.81 20 14.5 20H9.5";
+// Les genres de liaison (4.90) : dev-rust/icons/s1p--ddl-*.svg, trait fin (1,5)
+// et trait épais (3) à part
+const DDL_PIVOT_FIN: &str = "M13.97 17.91 C12.89 19.9 11.38 20.03 10.23 18.25 C9.09 16.47 8.55 13.17 8.91 10.06 C9.27 6.94 10.43 4.71 11.8 4.51 C13.18 4.32 14.45 6.2 14.97 9.19 M16.57 6.65L14.97 9.19L12.61 7.33";
+const DDL_PIVOT_EPAIS: &str = "M3 12H21";
+const DDL_PIVOT_GLISSANT: &str = "M12.03 5.42 C13.39 6.58 14.21 9.87 13.95 13.22 C13.7 16.56 12.46 19 11 19 C9.54 19 8.3 16.56 8.05 13.22 C7.79 9.87 8.61 6.58 9.97 5.42 M3 12H21 M18.95 10.4L21 12L18.95 13.6 M5.05 13.6L3 12L5.05 10.4";
+const DDL_GLISSIERE: &str = "M4 9H20 M17.95 7.4L20 9L17.95 10.6 M20 15H4 M6.05 16.6L4 15L6.05 13.4";
+const DDL_ROTULE_FIN: &str = "M5.11 17.79 C2.3 14.44 2.3 9.56 5.11 6.21 M18.89 6.21 C21.7 9.56 21.7 14.44 18.89 17.79";
+const DDL_ROTULE_EPAIS: &str = "M17 12 C17 14.76 14.76 17 12 17 C9.24 17 7 14.76 7 12 C7 9.24 9.24 7 12 7 C14.76 7 17 9.24 17 12Z";
+const DDL_SOUDURE_FIN: &str = "M3 12H14.5";
+const DDL_SOUDURE_EPAIS: &str = "M18 3.5V20.5";
 const S1P_CORBEILLE: &str = "M3.5 6H20.5 M9 6V4.5C9 3.67157 9.67157 3 10.5 3H13.5C14.3284 3 15 3.67157 15 4.5V6 M5.5 6L6.86 19.62C6.94 20.39 7.59 21 8.37 21H15.63C16.41 21 17.06 20.39 17.14 19.62L18.5 6 M10 10.5V16.5 M14 10.5V16.5";
 
 /// L'interrupteur (dev-rust/icons/s1p--interrupteur-gauche.svg, -milieu, -droite) :
