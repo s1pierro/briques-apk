@@ -49,6 +49,19 @@ const RETOURNER: Id = id("retourner-assembleur");
 /// unité (1 mm à 100 mm l'unité, 0,08 mm au tenon Lego de 8 mm ; rBang prenait
 /// 0,12, trop large à l'échelle d'un véhicule).
 pub(super) const COINCIDENCE: f64 = 0.01;
+
+/// La vitesse la plus grande d'un moteur, en tours par minute (4.30).
+const VITESSE_MOTEUR: f64 = 120.0;
+
+/// Un moteur (4.30) : le réglage `k` de la liaison `e` (rang d'arête du graphe)
+/// tourne de `tr_min` tours par minute ; `dernier` : l'instant de l'image
+/// précédente.
+pub(super) struct Moteur {
+    e: usize,
+    k: usize,
+    tr_min: f64,
+    dernier: Option<std::time::Instant>,
+}
 /// La transparence de la copie en cours de pose, et de la brique sélectionnée.
 const FANTOME_POSE: f32 = 0.5;
 const SELECTIONNEE: f32 = 0.6;
@@ -356,7 +369,17 @@ fn en_f32<const N: usize>(v: [f64; N]) -> [f32; N] {
 fn valeur(mien: Pose, pivot: Pose, r: &Reglage) -> f64 {
     match r.jeu {
         Jeu::Rotation => {
-            let q = unite(slots::produit(inverse(pivot.1), mien.1));
+            let mut q = unite(slots::produit(inverse(pivot.1), mien.1));
+            // 4.30 : un slot retourné (son axe opposé à celui du pivot) est d'abord
+            // remis à l'endroit par un demi-tour autour d'une perpendiculaire à
+            // l'axe ; sinon la rotation relative est un demi-tour couché, sans part
+            // autour de l'axe, et l'angle restait à 0
+            let za = slots::tourner(q, r.axe);
+            if za[0] * r.axe[0] + za[1] * r.axe[1] + za[2] * r.axe[2] < 0.0 {
+                let a = if r.axe[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+                let p = norme([r.axe[1] * a[2] - r.axe[2] * a[1], r.axe[2] * a[0] - r.axe[0] * a[2], r.axe[0] * a[1] - r.axe[1] * a[0]]);
+                q = unite(slots::produit(q, autour(p, 180.0)));
+            }
             let v = q[0] * r.axe[0] + q[1] * r.axe[1] + q[2] * r.axe[2];
             let mut a = 2.0 * v.atan2(q[3]).to_degrees();
             while a > 180.0 {
@@ -1236,6 +1259,41 @@ impl App {
         Some(LiaisonClasse { mien, pivot, regl, mobiles, boucle, signe })
     }
 
+    /// Le moteur du verse `vi` (4.30) : tant que sa liaison reste choisie, son
+    /// réglage tourne de la vitesse voulue pendant le temps écoulé depuis l'image
+    /// précédente (au plus 0,1 s) ; une butée, une erreur ou un autre choix
+    /// l'arrêtent.
+    fn tourner_moteur(&mut self, vi: usize) {
+        let Some(&Moteur { e, k, tr_min, dernier }) = self.moteurs.get(&vi) else { return };
+        if self.liaison_vue(vi) != Some(e) {
+            self.moteurs.remove(&vi);
+            return;
+        }
+        let maintenant = std::time::Instant::now();
+        if let Some(x) = self.moteurs.get_mut(&vi) {
+            x.dernier = Some(maintenant);
+        }
+        let dt = dernier.map_or(0.0, |d| maintenant.duration_since(d).as_secs_f64().min(0.1));
+        if dt <= 0.0 {
+            return;
+        }
+        match self.jouer_classe(vi, k, tr_min * 6.0 * dt) {
+            Ok(None) => {}
+            Ok(Some(a)) | Err(a) => {
+                self.moteurs.remove(&vi);
+                self.avis_assemblage = Some(format!("Moteur arrêté. {a}"));
+            }
+        }
+    }
+
+    /// Le réglage que peut entraîner un moteur : le premier pivot sans bornes.
+    fn reglage_moteur(lc: &LiaisonClasse) -> Option<usize> {
+        if lc.mobiles.is_err() && !lc.boucle {
+            return None;
+        }
+        lc.regl.iter().position(|r| r.jeu == Jeu::Rotation && r.lo <= -180.0 && r.hi >= 180.0)
+    }
+
     /// Joue le réglage `k` de la liaison choisie du verse `vi` de `delta` : chaque
     /// brique entraînée tourne (ou glisse) autour du pivot ; prise dans une boucle,
     /// les autres liaisons suivent (module `boucle`). `delta` dans le sens de la
@@ -1263,6 +1321,8 @@ impl App {
         let Some(cel) = self.cellules.get(&f) else { return };
         let vi = cel.verse;
         let Some(&s) = self.classe_choisie.get(&vi) else { return };
+        self.tourner_moteur(vi);
+        let Some(cel) = self.cellules.get(&f) else { return };
         let (_, mvp, _) = vue(&cel.cam, c);
         let proj = projection(mvp, c);
         let px = c.h / (2.0 * (FOV.to_radians() / 2.0).tan());
@@ -1279,7 +1339,8 @@ impl App {
         if let Some(lc) = choisie.and_then(|e| self.liaison_classe(vi, e)) {
             let m = cx.ecart();
             let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
-            let n = lc.regl.len().max(1);
+            let tournant = Self::reglage_moteur(&lc);
+            let n = lc.regl.len().max(1) + tournant.is_some() as usize;
             let mut y = c.bottom() - m - h * n as f32 - m * (n - 1) as f32;
             let nom = self.verses[vi].graphe.as_ref().and_then(|g| g.aretes.get(choisie.unwrap_or(0))).map_or(String::new(), |a| a.liaison.clone());
             if lc.regl.is_empty() || lc.mobiles.is_err() {
@@ -1305,12 +1366,27 @@ impl App {
                         jeu = Some((k, v as f64 - x));
                     }
                 }
+                // Le moteur (4.30) : une vitesse, gardée au lâcher
+                let mut vitesse = None;
+                if let (Some(k), Some(e)) = (tournant, choisie) {
+                    let rect = Rect::new(c.x + m, y, c.w - 2.0 * m, h);
+                    let actuel = self.moteurs.get(&vi).filter(|x| x.e == e && x.k == k).map_or(0.0, |x| x.tr_min);
+                    let mut v = actuel as f32;
+                    let montre = if actuel == 0.0 { "arrêt".to_string() } else { format!("{} tr/min", fr(actuel.round())) };
+                    if cx.curseur(sub_id(CURSEURS, f as usize * 16 + 15), rect, "Entraîner", &montre, &mut v, -VITESSE_MOTEUR as f32, VITESSE_MOTEUR as f32, 0.0) {
+                        vitesse = Some((e, k, v as f64));
+                    }
+                }
                 if let Some((k, d)) = jeu {
                     self.active = f;
                     match self.jouer_classe(vi, k, d) {
                         Ok(Some(a)) | Err(a) => self.avis_assemblage = Some(a),
                         Ok(None) => {}
                     }
+                }
+                if let Some((e, k, v)) = vitesse {
+                    self.active = f;
+                    self.regler_moteur(vi, e, k, v);
                 }
             }
         }
@@ -1346,6 +1422,10 @@ impl App {
                         let cran = if r.cran > 0.0 { format!("cran {}", r.cran) } else { "continu".into() };
                         s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran})", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi);
                     }
+                    if Self::reglage_moteur(&lc).is_some() {
+                        let v = self.moteurs.get(&vi).filter(|x| x.e == e).map_or(0.0, |x| x.tr_min);
+                        s += &format!("\n    moteur : {}", if v == 0.0 { "arrêt".to_string() } else { format!("{} tr/min", fr(v)) });
+                    }
                 }
             }
             s += "\n";
@@ -1372,6 +1452,13 @@ impl App {
                     }
                 }
             }
+            "graphe-entrainer" => {
+                let v = lire_nombre(arg(1)).map_err(|_| "graphe-entrainer <tr/min> (0 : arrêt)".to_string())?;
+                let e = self.liaison_vue(vi).ok_or("aucune liaison choisie : graphe-liaison <n>")?;
+                let lc = self.liaison_classe(vi, e).ok_or("liaison introuvable")?;
+                let k = Self::reglage_moteur(&lc).ok_or("cette liaison n'a pas de pivot sans bornes à entraîner")?;
+                self.regler_moteur(vi, e, k, v);
+            }
             _ => {
                 let k: usize = arg(1).parse().map_err(|_| "graphe-regler <n> <valeur>".to_string())?;
                 let cible: f64 = lire_nombre(arg(2))?;
@@ -1389,6 +1476,18 @@ impl App {
             }
         }
         Ok(self.decrire_liaisons_classe(vi))
+    }
+
+    /// Met le moteur du verse `vi` sur le réglage `k` de la liaison `e`, à `v`
+    /// tr/min (bornée ; sous 3 tr/min : arrêt).
+    fn regler_moteur(&mut self, vi: usize, e: usize, k: usize, v: f64) {
+        let v = v.clamp(-VITESSE_MOTEUR, VITESSE_MOTEUR);
+        if v.abs() < 3.0 {
+            self.moteurs.remove(&vi);
+            return;
+        }
+        let dernier = self.moteurs.get(&vi).filter(|x| x.e == e && x.k == k).and_then(|x| x.dernier);
+        self.moteurs.insert(vi, Moteur { e, k, tr_min: v, dernier });
     }
 
     /// Recentre la construction du verse `vi` (4.10.1) : le repère propre de la

@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-4.10.2.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.10.2/briques-4.10.2.apk)
+**Télécharger :** [briques-4.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v4.30/briques-4.30.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -157,7 +157,10 @@ une nouvelle liaison peut partir d'un modèle (pivot, glissière, pivot glissant
 rotule, encastrement) : elle est créée avec ses degrés de liberté et ses deux
 types de slots (« tige de glissière », « fourreau de glissière »), qui suivent
 son nom quand on la renomme. Sous chaque degré de liberté borné, une ligne dit
-ce qu'il mesure, et « Inverser » échange les deux types d'une paire.
+ce qu'il mesure, et « Inverser » échange les deux types d'une paire. « Dupliquer
+la liaison » la copie avec de nouveaux types de slots (« tige de piston 2 ») ;
+les liens X, Y, Z et Inverser placent l'axe d'un degré de liberté, et « Comme
+en simulation » reprend à l'assemblage les degrés de liberté de simulation.
 Deux slots sont joints quand ils coïncident à 0,01 unité près (1 mm à l'échelle
 d'un véhicule de 100 mm l'unité) ou, par une glissière, quand l'un est sur l'axe
 de l'autre et dans sa course. Une course se lit dans le sens de la paire de la
@@ -213,6 +216,13 @@ moins (un arbre couvrant du graphe, enraciné au bâti ; chaque liaison hors de
 l'arbre est une condition de fermeture). Au-delà de ce que le mécanisme
 permet (une course épuisée, un point mort), il s'arrête à la position la plus
 avancée et l'avis signale la butée ; une boucle sans mobilité ne bouge pas.
+
+Sous la réglette d'un pivot sans bornes, **« Entraîner »** en fait un moteur :
+une vitesse de -120 à 120 tours par minute, gardée au lâcher, qui fait tourner
+la liaison en continu (et suivre la boucle : l'embiellage tourne, le piston
+monte et descend). Le ramener au centre l'arrête, comme une butée ou le choix
+d'une autre liaison. Un slot posé retourné sur son pivot se mesure dans le
+même sens que les autres.
 
 ![Trois cellules : un assemblage verrouillé, une classe tournée de 45° sur son pivot, et le graphe de ses classes](docs/captures/graphe.png)
 

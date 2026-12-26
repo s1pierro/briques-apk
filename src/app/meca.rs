@@ -70,6 +70,23 @@ fn mesure(l: &Liaison, d: &Ddl, nom_type: &dyn Fn(&str) -> String) -> Option<Str
     })
 }
 
+/// Les degrés de liberté de simulation de `l`, tels qu'à l'assemblage (sans
+/// amortissement) ; sans pas en simulation, celui de l'assemblage au même rang
+/// est gardé (4.20.1).
+fn comme_sim(l: &Liaison) -> Vec<Ddl> {
+    l.ddl
+        .iter()
+        .enumerate()
+        .map(|(k, d)| Ddl { amortissement: None, pas: d.pas.or_else(|| l.ddl_assemblage.get(k).and_then(|a| a.pas)), ..d.clone() })
+        .collect()
+}
+
+/// Un nom libre parmi `pris` : `base`, sinon « base 2 », « base 3 »…
+fn nom_libre(base: &str, pris: &[&str], base_libre: bool) -> String {
+    let premier = if base_libre { 1 } else { 2 };
+    (premier..).map(|n| if n == 1 { base.to_string() } else { format!("{base} {n}") }).find(|n| !pris.contains(&n.as_str())).unwrap_or_default()
+}
+
 fn genre_clair(g: &str) -> &str {
     GENRES.iter().find(|x| x.0 == g).map_or(g, |x| x.1)
 }
@@ -92,6 +109,12 @@ pub(super) enum GesteMeca {
     ModeleAnnuler,
     /// Échanger les deux types de la paire `i` : le sens de mesure s'inverse.
     InverserPaire(usize),
+    /// Copier la liaison choisie, avec de nouveaux types de slots (4.20).
+    Dupliquer,
+    /// L'axe du degré de liberté `i` : X, Y, Z (0 à 2) ou inversé (3).
+    AxeDdl(bool, usize, u8),
+    /// Les degrés de liberté d'assemblage repris de ceux de simulation.
+    CommeSim,
     /// Supprimer le type ou la liaison choisi.
     Supprimer,
     Souder(bool),
@@ -276,6 +299,9 @@ impl App {
                 if cx.section_lien(b, g(7 + a), &format!("DDL {titre}"), "Ajouter") {
                     geste = Some(GesteMeca::AjouterDdl(asm));
                 }
+                if asm && !l.ddl.is_empty() && *ddl != comme_sim(l) && cx.liens(b, g(12), &["Comme en simulation"]).is_some() {
+                    geste = Some(GesteMeca::CommeSim);
+                }
                 for (k, d) in ddl.iter().enumerate() {
                     cx.note(b, &format!("{}. {}", k + 1, genre_clair(&d.genre)));
                     let autres: Vec<(&'static str, String)> = GENRES.iter().filter(|x| x.0 != d.genre).map(|x| (x.0, format!("En {}", x.1))).collect();
@@ -289,6 +315,9 @@ impl App {
                     let rang = 1 + (a * 32 + k) * 3;
                     let axe: Vec<(Champ, String)> = (0..3).map(|j| (Champ::Ddl(asm, k, j), fr(d.axe[j] as f64))).collect();
                     rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang), "axe", axe, 0, &l.id);
+                    if let Some(j) = cx.liens(b, g(200 + a * 32 + k), &["X", "Y", "Z", "Inverser"]) {
+                        geste = Some(GesteMeca::AxeDdl(asm, k, j as u8));
+                    }
                     let bornes = vec![(Champ::Ddl(asm, k, 3), borne(d.min)), (Champ::Ddl(asm, k, 4), borne(d.max)), (Champ::Ddl(asm, k, 5), borne(d.pas))];
                     rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, cle(rang + 1), "min max pas", bornes, 0, &l.id);
                     if !asm {
@@ -305,8 +334,10 @@ impl App {
             if !l.ddl.is_empty() || !l.ddl_assemblage.is_empty() {
                 cx.note(b, "Axe dans le repère du slot ; min, max, pas vides : sans limite.");
             }
-            if cx.liens(b, g(9), &["Supprimer la liaison"]).is_some() {
-                geste = Some(GesteMeca::Supprimer);
+            match cx.liens(b, g(9), &["Dupliquer la liaison", "Supprimer la liaison"]) {
+                Some(0) => geste = Some(GesteMeca::Dupliquer),
+                Some(_) => geste = Some(GesteMeca::Supprimer),
+                None => {}
             }
             b.y += 6.0 * cx.dp;
         }
@@ -451,6 +482,62 @@ impl App {
                 self.paire = None;
                 self.choix_modele = false;
             }
+            GesteMeca::Dupliquer => {
+                let src = self.meca_vue().and_then(|m| m.liaisons.iter().find(|l| l.id == choix)).cloned().ok_or("aucune liaison choisie")?;
+                let mut types: Vec<String> = Vec::new();
+                for (a, z) in &src.paires {
+                    for t in [a, z] {
+                        if !types.contains(t) {
+                            types.push(t.clone());
+                        }
+                    }
+                }
+                let mut pris: Vec<String> = self.meca_vue().map(|m| m.types.iter().map(|t| t.id.clone()).chain(m.liaisons.iter().map(|l| l.id.clone())).collect()).unwrap_or_default();
+                let mut graine = self.graine;
+                let mut libre = |prefixe: &str| {
+                    let id = slots::id_libre(prefixe, |s| pris.iter().any(|x| x == s), &mut graine);
+                    pris.push(id.clone());
+                    id
+                };
+                let id = libre("li-");
+                let nouveaux: Vec<(String, String)> = types.iter().map(|t| (t.clone(), libre("st-"))).collect();
+                self.graine = graine;
+                let i = id.clone();
+                self.changer_meca(move |m| {
+                    let noms: Vec<&str> = m.liaisons.iter().map(|l| l.nom.as_str()).collect();
+                    let nom = nom_libre(&src.nom, &noms, false);
+                    let suffixe = format!(" {}", de(&src.nom));
+                    for (ancien, neuf) in &nouveaux {
+                        let n = m.nom_type(ancien).unwrap_or(ancien).to_string();
+                        let n = match n.strip_suffix(&suffixe) {
+                            Some(role) => format!("{role} {}", de(&nom)),
+                            None => format!("{n} (copie)"),
+                        };
+                        m.types.push(TypeSlot { id: neuf.clone(), nom: n, modifiee: String::new() });
+                    }
+                    let neuf = |t: &String| nouveaux.iter().find(|(a, _)| a == t).map_or(t.clone(), |(_, n)| n.clone());
+                    let paires = src.paires.iter().map(|(a, z)| (neuf(a), neuf(z))).collect();
+                    m.liaisons.push(Liaison { id: i, nom, paires, modifiee: String::new(), ..src });
+                    Ok(())
+                })?;
+                self.meca_choix = Some(id);
+                self.paire = None;
+            }
+            GesteMeca::AxeDdl(asm, i, j) => self.changer_meca(|m| {
+                let d = liste(liaison(m, &choix)?, asm).get_mut(i).ok_or("degré de liberté introuvable")?;
+                d.axe = match j {
+                    0 => [1.0, 0.0, 0.0],
+                    1 => [0.0, 1.0, 0.0],
+                    2 => [0.0, 0.0, 1.0],
+                    _ => d.axe.map(|x| if x == 0.0 { 0.0 } else { -x }),
+                };
+                Ok(())
+            })?,
+            GesteMeca::CommeSim => self.changer_meca(|m| {
+                let l = liaison(m, &choix)?;
+                l.ddl_assemblage = comme_sim(l);
+                Ok(())
+            })?,
             GesteMeca::InverserPaire(i) => self.changer_meca(|m| {
                 let l = liaison(m, &choix)?;
                 let p = l.paires.get_mut(i).ok_or(format!("pas de paire {}", i + 1))?;
@@ -648,6 +735,7 @@ impl App {
                 return Ok(self.decrire_meca());
             }
             "meca-supprimer" => GesteMeca::Supprimer,
+            "meca-dupliquer" => GesteMeca::Dupliquer,
             "meca-souder" => GesteMeca::Souder(arg(1) != "non"),
             "meca-paire" => match arg(1) {
                 "ajouter" => {
@@ -667,7 +755,10 @@ impl App {
                     _ => return Err("meca-ddl <sim|asm> <ajouter | retirer i | genre i g | axe i x y z | bornes i min max pas | amortissement i v> (- : sans limite)".into()),
                 };
                 let valeur = |i: usize| if arg(i) == "-" { String::new() } else { arg(i).to_string() };
+                let direction = ["x", "y", "z", "inverser"].iter().position(|x| *x == arg(4));
                 match arg(2) {
+                    "comme-sim" if asm => GesteMeca::CommeSim,
+                    "axe" if direction.is_some() => GesteMeca::AxeDdl(asm, nombre(3)? - 1, direction.unwrap_or(0) as u8),
                     "ajouter" => GesteMeca::AjouterDdl(asm),
                     "retirer" => GesteMeca::RetirerDdl(asm, nombre(3)? - 1),
                     "genre" => {
