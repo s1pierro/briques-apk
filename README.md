@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.40/briques-5.40.apk)
+**Télécharger :** [briques-5.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.50/briques-5.50.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -327,6 +327,13 @@ opérande ; soustraite ou intersectée, elle n'est pas un outil : les surfaces d
 a restent entières, celles de b disparaissent. Elle ne compte dans aucun volume,
 et le cache des rendus la garde telle quelle. Slots, assemblage et méca ne
 changent pas.
+
+**Placement des maillages** (5.50). Avant « Nouvelle brique », la rubrique
+Brique choisit l'origine : telle quelle (celle du fichier), centre (le centre de
+la boîte) ou base (centrée en X et Z, le plus bas en Y à 0, par défaut). Un plan
+de symétrie passe alors par l'origine. Le décalage va dans le « déplacer » de
+l'étape maillage : le maillage reste celui de la bibliothèque, tourne autour de
+sa nouvelle origine, et « déplacer » à 0 le remet à la place du fichier.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

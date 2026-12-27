@@ -84,6 +84,8 @@ enum GesteMaillage {
     ChercherPlan,
     Plan(Option<Symetrie>),
     Symetriser(bool),
+    /// L'origine de la brique à venir (5.50).
+    Origine(crate::import::Origine),
 }
 
 /// Une ligne de résumé : triangles, ouvert ou fermé.
@@ -305,16 +307,24 @@ impl App {
         Ok(format!("Côté {} gardé et reflété : {n} triangles.", cote_plan(s, plus)))
     }
 
-    /// Une brique neuve faite du maillage choisi, s'il est fermé.
+    /// Une brique neuve faite du maillage choisi : un volume s'il est fermé, sinon
+    /// une surface ouverte (5.40).
     fn brique_de_maille(&mut self) -> Result<String, String> {
         let c = self.maille_copie.as_ref().ok_or("aucun maillage choisi")?;
         let nom = c.maille.nom.clone();
         let m = c.maille.vers_brique()?;
+        // Placée par le « déplacer » de son étape (5.50) : le maillage reste
+        // celui de la bibliothèque, et tourne autour de la nouvelle origine
+        let d = maille::decalage(c.maille.boite(), c.maille.symetrie, self.maille_origine);
         let mut graine = self.graine;
         let mut arbre = Arbre { racine: String::new(), etapes: Vec::new(), maillages: Vec::new(), procedures: Vec::new(), profils: Vec::new(), reseaux: Vec::new() };
-        structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
+        let eid = structure::ajouter_maillage(&mut arbre, m, &nom, &mut graine)?;
+        if let Some(e) = arbre.etapes.iter_mut().find(|e| e.id == eid) {
+            e.translation = d.map(|x| (x * 0.01 * 1e6).round() / 1e6);
+        }
         self.graine = graine;
-        self.creer_brique(&nom, arbre)
+        let r = self.creer_brique(&nom, arbre)?;
+        Ok(format!("{r} ; origine {} : déplacée de {} mm", self.maille_origine.nom(), d.map(|x| fr(x)).join(" · ")))
     }
 
     /// Le nom du maillage choisi, ou la position de son plan de symétrie (l'étape
@@ -359,6 +369,10 @@ impl App {
             GesteMaillage::Enregistrer => self.enregistrer_maille(),
             GesteMaillage::Abandonner => self.abandonner_maille(),
             GesteMaillage::Brique => self.brique_de_maille(),
+            GesteMaillage::Origine(o) => {
+                self.maille_origine = o;
+                Ok(String::new())
+            }
             GesteMaillage::Recadrer => {
                 self.cadrer(f);
                 Ok(String::new())
@@ -555,6 +569,20 @@ impl App {
                     None => {}
                 }
             }
+        }
+        if bilan.ferme() || bilan.bords > 0 || bilan.replis > 0 {
+            // L'origine de la brique (5.50)
+            cx.section(&mut b, "BRIQUE");
+            let o = self.maille_origine;
+            let noms: Vec<String> = crate::import::Origine::TOUTES.iter().map(|x| if *x == o { format!("[{}]", x.nom()) } else { x.nom().to_string() }).collect();
+            if let Some(k) = cx.choix(&mut b, lien(14), &noms.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                geste = Some(GesteMaillage::Origine(crate::import::Origine::TOUTES[k]));
+            }
+            let d = maille::decalage(bilan.boite, symetrie, o);
+            cx.note(&mut b, &match o {
+                crate::import::Origine::TelleQuelle => "Origine : celle du fichier.".to_string(),
+                _ => format!("Origine : {}{} ; déplacée de {} mm (le « déplacer » de l'étape : à 0, la place du fichier).", if o == crate::import::Origine::Base { "le bas, centré" } else { "le centre de la boîte" }, if symetrie.is_some() { ", sur le plan de symétrie" } else { "" }, d.map(|x| fr((x * 10.0).round() / 10.0)).join(" · ")),
+            });
         }
         if bilan.ferme() {
             if cx.liens(&mut b, lien(13), &["Nouvelle brique"]).is_some() {
@@ -778,7 +806,12 @@ impl App {
             "maillage-abandonner" => self.abandonner_maille().map(|x| format!("{x}\n{}", self.etat_maille())),
             "maillage-copier" => self.copier_maille().map(|id| format!("{id} créé et choisi")),
             "maillage-corbeille" => self.supprimer_maille(),
-            "maillage-brique" => self.brique_de_maille(),
+            "maillage-brique" => {
+                if let Some(x) = m.get(1) {
+                    self.maille_origine = crate::import::Origine::lire(x).ok_or("maillage-brique [telle|centre|base]")?;
+                }
+                self.brique_de_maille()
+            }
             "maillage-symetrie" => {
                 let aide = "maillage-symetrie [chercher | aucune | <x|y|z> <mm>]";
                 match m.get(1).map(|x| x.as_str()) {

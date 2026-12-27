@@ -23,6 +23,26 @@ pub const EXT: &str = "maillage";
 
 pub type P3 = [f64; 3];
 
+/// Le déplacement (mm) qui amène un maillage à l'origine voulue d'une brique
+/// (5.50) : `Centre`, le centre de sa boîte ; `Base`, centré en X et Z, le plus
+/// bas en Y à 0. Un plan de symétrie passe par l'origine : sur son axe, sa
+/// position l'emporte. `TelleQuelle` : rien.
+pub fn decalage(boite: Option<(P3, P3)>, symetrie: Option<Symetrie>, o: crate::import::Origine) -> P3 {
+    use crate::import::Origine;
+    let Some((lo, hi)) = boite else { return [0.0; 3] };
+    if o == Origine::TelleQuelle {
+        return [0.0; 3];
+    }
+    let mut p: P3 = std::array::from_fn(|k| (lo[k] + hi[k]) / 2.0);
+    if o == Origine::Base {
+        p[1] = lo[1];
+    }
+    if let Some(s) = symetrie {
+        p[s.axe] = s.position;
+    }
+    p.map(|x| if x == 0.0 { 0.0 } else { -x })
+}
+
 /// Les unités proposées à l'import d'un OBJ : leur nom et leur valeur en mm.
 pub const UNITES: [(&str, f64); 4] = [("mm", 1.0), ("cm", 10.0), ("m", 1000.0), ("unités Briques", 100.0)];
 

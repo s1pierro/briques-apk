@@ -473,6 +473,9 @@ pub struct Evaluation {
     pub etapes: Vec<(String, String, String, Volume)>,
     /// L'empreinte de chaque étape calculée (voir `empreintes`), par id.
     pub empreintes: HashMap<String, u64>,
+    /// Les étapes calculées qui portent des surfaces ouvertes : leurs triangles,
+    /// par id (5.40.1).
+    pub ouvertes: HashMap<String, usize>,
 }
 
 struct Eval<'a> {
@@ -1187,7 +1190,8 @@ fn evaluer_avec(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse, memoire: Opt
     faits.sort_by_key(|(i, _)| *i);
     let empreintes = faits.iter().filter_map(|(i, _)| Some((a.etapes[*i].id.clone(), *ev.cles.get(*i)?))).collect();
     let etapes = faits.into_iter().map(|(i, v)| (a.etapes[i].id.clone(), if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
-    Evaluation { volume, surfaces, remarques: ev.remarques, etapes, empreintes }
+    let ouvertes = ev.ouvertes.iter().map(|(i, s)| (a.etapes[*i].id.clone(), s.iter().map(|x| x.triangles.len()).sum::<usize>())).filter(|x| x.1 > 0).collect();
+    Evaluation { volume, surfaces, remarques: ev.remarques, etapes, empreintes, ouvertes }
 }
 
 /// Ce que la vue 3D dessine d'une brique : 11 nombres par sommet (position, normale,
