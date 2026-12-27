@@ -10,6 +10,7 @@
 //! fichier = selle booster.obj
 //! v = -138.898 802.53 45.709
 //! f = 1 2 3
+//! symetrie = z 69.6
 //! ```
 //!
 //! Les sommets sont gardés tels quels (rien n'est soudé à l'import) : le bilan
@@ -29,6 +30,23 @@ pub const UNITES: [(&str, f64); 4] = [("mm", 1.0), ("cm", 10.0), ("m", 1000.0), 
 pub const PART_ILOT: f64 = 0.02;
 /// Les trous que « Tout nettoyer » bouche : jusqu'à ce nombre d'arêtes.
 pub const PETIT_TROU: usize = 8;
+/// L'écart (degrés) à un bord droit au-delà duquel un sommet du bord compte
+/// dans un zigzag, quand un voisin du bord tourne fort dans l'autre sens (5.20).
+pub const VIRAGE_ZIGZAG: f64 = 25.0;
+/// L'ouverture (degrés) sous laquelle une encoche du bord se comble (5.20).
+pub const ENCOCHE: f64 = 60.0;
+/// Le pas du lissage du bord : la part du chemin vers le milieu des voisins.
+pub const PAS_LISSAGE: f64 = 0.5;
+
+/// Un plan de symétrie parallèle à un plan d'axes (5.20) : l'axe qu'il coupe
+/// (0 x, 1 y, 2 z) et sa position sur cet axe (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Symetrie {
+    pub axe: usize,
+    pub position: f64,
+}
+
+pub const AXES: [&str; 3] = ["x", "y", "z"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Maille {
@@ -38,6 +56,18 @@ pub struct Maille {
     pub source: String,
     pub sommets: Vec<P3>,
     pub triangles: Vec<[u32; 3]>,
+    /// Le plan de symétrie choisi (5.20), gardé dans le fichier.
+    pub symetrie: Option<Symetrie>,
+}
+
+/// Ce que l'examen du bord a trouvé (5.20) : les dents (triangles à deux
+/// arêtes de bord ou plus), les sommets en zigzag, les encoches à combler
+/// (le sommet du fond et ses deux voisins du bord).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bord {
+    pub dents: Vec<usize>,
+    pub zigzags: Vec<u32>,
+    pub encoches: Vec<(u32, u32, u32)>,
 }
 
 /// Ce que l'examen d'un maillage a trouvé.
@@ -62,6 +92,10 @@ pub struct Bilan {
     pub retournees: usize,
     /// Les morceaux (triangles reliés par leurs sommets).
     pub composantes: usize,
+    /// Le bord (5.20) : dents, sommets en zigzag, encoches.
+    pub dents: usize,
+    pub zigzags: usize,
+    pub encoches: usize,
     /// Le volume (mm³) : il n'a de sens que fermé.
     pub volume: f64,
     pub boite: Option<(P3, P3)>,
@@ -91,6 +125,20 @@ impl Bilan {
         dire(self.inutilises, "sommet inutilisé", "sommets inutilisés");
         d
     }
+
+    /// Les défauts du bord, en clair (vide : aucun).
+    pub fn defauts_bord(&self) -> Vec<String> {
+        let mut d = Vec::new();
+        let mut dire = |n: usize, un: &str, plusieurs: &str| {
+            if n > 0 {
+                d.push(format!("{n} {}", if n > 1 { plusieurs } else { un }));
+            }
+        };
+        dire(self.dents, "dent", "dents");
+        dire(self.zigzags, "sommet en zigzag", "sommets en zigzag");
+        dire(self.encoches, "encoche", "encoches");
+        d
+    }
 }
 
 fn moins(a: P3, b: P3) -> P3 {
@@ -107,6 +155,57 @@ fn scalaire(a: P3, b: P3) -> f64 {
 
 fn norme(a: P3) -> f64 {
     scalaire(a, a).sqrt()
+}
+
+/// L'angle entre deux vecteurs, en degrés.
+fn angle(a: P3, b: P3) -> f64 {
+    norme(vectoriel(a, b)).atan2(scalaire(a, b)).to_degrees()
+}
+
+/// La normale (non unitaire) du triangle `t` parmi les sommets `ps`.
+fn normale_de(ps: &[P3], t: [u32; 3]) -> P3 {
+    let [a, b, c] = t.map(|i| ps[i as usize]);
+    vectoriel(moins(b, a), moins(c, a))
+}
+
+/// La place du sommet `i`, ou `np` si c'est le sommet `v` qu'on essaie de déplacer.
+fn pos(ps: &[P3], np: P3, v: u32, i: u32) -> P3 {
+    if i == v { np } else { ps[i as usize] }
+}
+
+/// Une grille de points, pour trouver vite le plus proche d'un point.
+struct Grille {
+    pas: f64,
+    cases: HashMap<[i64; 3], Vec<P3>>,
+}
+
+impl Grille {
+    fn new(pts: &[P3], pas: f64) -> Grille {
+        let pas = pas.max(1e-9);
+        let mut cases: HashMap<[i64; 3], Vec<P3>> = HashMap::new();
+        for p in pts {
+            cases.entry(p.map(|x| (x / pas).floor() as i64)).or_default().push(*p);
+        }
+        Grille { pas, cases }
+    }
+
+    /// La distance au point le plus proche, bornée au pas de la grille.
+    fn plus_proche(&self, q: P3) -> f64 {
+        let k = q.map(|x| (x / self.pas).floor() as i64);
+        let mut d = self.pas;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(l) = self.cases.get(&[k[0] + dx, k[1] + dy, k[2] + dz]) {
+                        for p in l {
+                            d = d.min(norme(moins(*p, q)));
+                        }
+                    }
+                }
+            }
+        }
+        d
+    }
 }
 
 fn unitaire(a: P3) -> P3 {
@@ -279,7 +378,356 @@ impl Maille {
         }
         b.composantes = (0..self.sommets.len() as u32).filter(|i| emploi[*i as usize]).map(|i| morceaux.racine(i)).collect::<HashSet<_>>().len();
         b.volume = self.volume();
+        let bord = self.examen_bord();
+        (b.dents, b.zigzags, b.encoches) = (bord.dents.len(), bord.zigzags.len(), bord.encoches.len());
         b
+    }
+
+    /// Pour chaque sommet du bord qui en a exactement deux, ses deux voisins
+    /// du bord.
+    fn voisins_bord(&self, aretes: &HashMap<(u32, u32), Vec<usize>>) -> HashMap<u32, [u32; 2]> {
+        let mut v: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (k, l) in aretes {
+            if l.len() == 1 {
+                v.entry(k.0).or_default().push(k.1);
+                v.entry(k.1).or_default().push(k.0);
+            }
+        }
+        v.into_iter().filter(|(_, l)| l.len() == 2).map(|(i, l)| (i, [l[0], l[1]])).collect()
+    }
+
+    /// L'angle de surface en chaque sommet (degrés) : la somme des angles des
+    /// triangles qui s'y rejoignent ; 180 sur un bord droit et plat.
+    fn angles_sommets(&self) -> Vec<f64> {
+        let mut a = vec![0.0; self.sommets.len()];
+        for t in &self.triangles {
+            for c in 0..3 {
+                let (i, j, k) = (t[c], t[(c + 1) % 3], t[(c + 2) % 3]);
+                let (p, q, r) = (self.sommets[i as usize], self.sommets[j as usize], self.sommets[k as usize]);
+                a[i as usize] += angle(moins(q, p), moins(r, p));
+            }
+        }
+        a
+    }
+
+    /// L'examen du bord (5.20).
+    pub fn examen_bord(&self) -> Bord {
+        let aretes = self.aretes();
+        let au_bord = |a: u32, b: u32| aretes.get(&cle(a, b)).is_some_and(|l| l.len() == 1);
+        let mut b = Bord::default();
+        for (j, t) in self.triangles.iter().enumerate() {
+            if cotes(*t).iter().filter(|(x, y)| x != y && au_bord(*x, *y)).count() >= 2 {
+                b.dents.push(j);
+            }
+        }
+        let voisins = self.voisins_bord(&aretes);
+        if voisins.is_empty() {
+            return b;
+        }
+        let angles = self.angles_sommets();
+        let ecart = |i: u32| angles[i as usize] - 180.0;
+        for (&v, &[a, c]) in &voisins {
+            let e = ecart(v);
+            if e.abs() > VIRAGE_ZIGZAG && [a, c].iter().any(|w| voisins.contains_key(w) && ecart(*w).abs() > VIRAGE_ZIGZAG && ecart(*w).signum() != e.signum()) {
+                b.zigzags.push(v);
+            }
+            let (p, q, r) = (self.sommets[v as usize], self.sommets[a as usize], self.sommets[c as usize]);
+            if e > 0.0 && angle(moins(q, p), moins(r, p)) < ENCOCHE && !aretes.contains_key(&cle(a, c)) {
+                b.encoches.push((v, a, c));
+            }
+        }
+        b.zigzags.sort();
+        b.encoches.sort();
+        b
+    }
+
+    /// Retire les dents : les triangles à deux arêtes de bord ou plus, qui
+    /// dépassent du bord ; rend leur nombre. Une passe : une dent peut en
+    /// découvrir une autre.
+    pub fn araser_dents(&mut self) -> usize {
+        let dents: HashSet<usize> = self.examen_bord().dents.into_iter().collect();
+        if dents.is_empty() {
+            return 0;
+        }
+        let mut j = 0;
+        self.triangles.retain(|_| {
+            j += 1;
+            !dents.contains(&(j - 1))
+        });
+        self.compacter();
+        dents.len()
+    }
+
+    /// Comble les encoches du bord plus fermées que `ouverture` (degrés) d'un
+    /// triangle, orienté comme ses voisins ; rend leur nombre.
+    pub fn combler_encoches(&mut self, ouverture: f64) -> usize {
+        let aretes = self.aretes();
+        let voisins = self.voisins_bord(&aretes);
+        let angles = self.angles_sommets();
+        let mut pris: HashSet<u32> = HashSet::new();
+        let mut ajouts = Vec::new();
+        let mut liste: Vec<(&u32, &[u32; 2])> = voisins.iter().collect();
+        liste.sort();
+        for (&v, &[a, c]) in liste {
+            let (p, q, r) = (self.sommets[v as usize], self.sommets[a as usize], self.sommets[c as usize]);
+            if angles[v as usize] <= 180.0 || angle(moins(q, p), moins(r, p)) >= ouverture || aretes.contains_key(&cle(a, c)) || [v, a, c].iter().any(|x| pris.contains(x)) {
+                continue;
+            }
+            // Le triangle de bord sur l'arête a–v la parcourt dans un sens : le
+            // nouveau la parcourt dans l'autre
+            let Some(&t) = aretes.get(&cle(a, v)).and_then(|l| l.first()) else { continue };
+            let a_vers_v = cotes(self.triangles[t]).contains(&(a, v));
+            ajouts.push(if a_vers_v { [v, a, c] } else { [a, v, c] });
+            pris.extend([v, a, c]);
+        }
+        let n = ajouts.len();
+        self.triangles.extend(ajouts);
+        n
+    }
+
+    /// Lisse le bord : chaque sommet du bord (qui a deux voisins du bord)
+    /// avance de `pas` vers le milieu de ses voisins, dans le plan tangent à la
+    /// surface ; un pas qui retournerait ou écraserait un triangle est réduit,
+    /// sinon abandonné. Rend le nombre de sommets déplacés à la dernière passe.
+    pub fn lisser_bord(&mut self, pas: f64, passes: usize) -> usize {
+        let mut autour: Vec<Vec<usize>> = vec![Vec::new(); self.sommets.len()];
+        for (j, t) in self.triangles.iter().enumerate() {
+            for &i in t {
+                autour[i as usize].push(j);
+            }
+        }
+        let tol = self.diagonale() * 1e-9;
+        let mut bouges = 0;
+        for _ in 0..passes.max(1) {
+            let voisins = self.voisins_bord(&self.aretes());
+            let avant = self.sommets.clone();
+            bouges = 0;
+            let mut liste: Vec<(&u32, &[u32; 2])> = voisins.iter().collect();
+            liste.sort();
+            for (&v, &[a, c]) in liste {
+                let p = avant[v as usize];
+                let (q, r) = (avant[a as usize], avant[c as usize]);
+                // La normale du sommet : celles de ses triangles, mises dans un même sens
+                let mut n = [0.0; 3];
+                for &j in &autour[v as usize] {
+                    let m = normale_de(&avant, self.triangles[j]);
+                    let s = if scalaire(m, n) < 0.0 { -1.0 } else { 1.0 };
+                    n = std::array::from_fn(|k| n[k] + s * m[k]);
+                }
+                let n = unitaire(n);
+                let mut d: P3 = std::array::from_fn(|k| pas * ((q[k] + r[k]) / 2.0 - p[k]));
+                let dn = scalaire(d, n);
+                d = std::array::from_fn(|k| d[k] - dn * n[k]);
+                for _ in 0..4 {
+                    if norme(d) <= tol {
+                        break;
+                    }
+                    let np: P3 = std::array::from_fn(|k| p[k] + d[k]);
+                    let sain = autour[v as usize].iter().all(|&j| {
+                        let t = self.triangles[j];
+                        let ancien = normale_de(&avant, t);
+                        let nouveau = vectoriel(moins(pos(&avant, np, v, t[1]), pos(&avant, np, v, t[0])), moins(pos(&avant, np, v, t[2]), pos(&avant, np, v, t[0])));
+                        scalaire(ancien, nouveau) > 0.0 && norme(nouveau) > 0.1 * norme(ancien)
+                    });
+                    if sain {
+                        self.sommets[v as usize] = np;
+                        bouges += 1;
+                        break;
+                    }
+                    d = d.map(|x| x / 2.0);
+                }
+            }
+            if bouges == 0 {
+                break;
+            }
+        }
+        bouges
+    }
+
+    /// L'écart de symétrie par rapport au plan `s` : pour un échantillon des
+    /// sommets, la distance de leur reflet au sommet le plus proche (bornée à
+    /// `borne` mm) ; rend la liste triée.
+    fn ecarts_symetrie(&self, s: Symetrie, grille: &Grille, echantillon: &[P3]) -> Vec<f64> {
+        let mut e: Vec<f64> = echantillon
+            .iter()
+            .map(|p| {
+                let mut q = *p;
+                q[s.axe] = 2.0 * s.position - p[s.axe];
+                grille.plus_proche(q)
+            })
+            .collect();
+        e.sort_by(f64::total_cmp);
+        e
+    }
+
+    fn echantillon(&self, n: usize) -> Vec<P3> {
+        let mut emploi = vec![false; self.sommets.len()];
+        for t in &self.triangles {
+            for &i in t {
+                emploi[i as usize] = true;
+            }
+        }
+        let pris: Vec<P3> = self.sommets.iter().zip(&emploi).filter(|(_, e)| **e).map(|(p, _)| *p).collect();
+        let pas = (pris.len() / n.max(1)).max(1);
+        pris.into_iter().step_by(pas).collect()
+    }
+
+    /// Les écarts de symétrie (médian, 95 %, en mm) par rapport au plan `s`.
+    pub fn ecart_symetrie(&self, s: Symetrie) -> (f64, f64) {
+        let pts = self.echantillon(usize::MAX);
+        let grille = Grille::new(&pts, self.diagonale() / 60.0);
+        let ech = self.echantillon(1500);
+        let e = self.ecarts_symetrie(s, &grille, &ech);
+        if e.is_empty() {
+            return (0.0, 0.0);
+        }
+        (e[e.len() / 2], e[(e.len() * 95 / 100).min(e.len() - 1)])
+    }
+
+    /// Cherche le plan de symétrie parallèle à un plan d'axes qui rapproche le
+    /// plus le maillage de son reflet (5.20) ; rend aussi ses écarts (médian,
+    /// 95 %, en mm).
+    pub fn chercher_symetrie(&self) -> Option<(Symetrie, f64, f64)> {
+        let (lo, hi) = self.boite()?;
+        let pts = self.echantillon(usize::MAX);
+        let grille = Grille::new(&pts, self.diagonale() / 60.0);
+        let ech = self.echantillon(800);
+        let score = |s: Symetrie| {
+            let e = self.ecarts_symetrie(s, &grille, &ech);
+            e.iter().sum::<f64>() / e.len().max(1) as f64
+        };
+        let mut meilleur: Option<(f64, Symetrie)> = None;
+        for axe in 0..3 {
+            let etendue = hi[axe] - lo[axe];
+            if etendue <= 0.0 {
+                continue;
+            }
+            // Un balayage de ±25 % de l'étendue autour du milieu, puis trois
+            // balayages de plus en plus fins autour du meilleur
+            let (mut centre, mut pas) = ((lo[axe] + hi[axe]) / 2.0, etendue * 0.25 / 40.0);
+            let mut ici = (f64::INFINITY, centre);
+            for _ in 0..4 {
+                for k in -40..=40 {
+                    let position = centre + k as f64 * pas;
+                    let v = score(Symetrie { axe, position });
+                    if v < ici.0 {
+                        ici = (v, position);
+                    }
+                }
+                centre = ici.1;
+                pas /= 16.0;
+            }
+            if meilleur.is_none_or(|x| ici.0 < x.0) {
+                meilleur = Some((ici.0, Symetrie { axe, position: ici.1 }));
+            }
+        }
+        let (_, s) = meilleur?;
+        let s = Symetrie { axe: s.axe, position: (s.position * 100.0).round() / 100.0 };
+        let (med, p95) = self.ecart_symetrie(s);
+        Some((s, med, p95))
+    }
+
+    /// Les défauts du bord de chaque côté du plan `s` (côté −, côté +).
+    pub fn defauts_par_cote(&self, s: Symetrie) -> (usize, usize) {
+        let b = self.examen_bord();
+        let cote = |p: P3| p[s.axe] > s.position;
+        let mut n = (0, 0);
+        let mut compter = |plus: bool| if plus { n.1 += 1 } else { n.0 += 1 };
+        for j in &b.dents {
+            let t = self.triangles[*j];
+            let c: P3 = std::array::from_fn(|k| t.iter().map(|&i| self.sommets[i as usize][k]).sum::<f64>() / 3.0);
+            compter(cote(c));
+        }
+        for v in b.zigzags.iter().chain(b.encoches.iter().map(|e| &e.0)) {
+            compter(cote(self.sommets[*v as usize]));
+        }
+        n
+    }
+
+    /// Garde le côté + (ou −) du plan `s`, coupé au plan, et le complète par
+    /// son reflet, soudé sur le plan (5.20) ; rend le nombre de triangles.
+    pub fn symetriser(&mut self, s: Symetrie, plus: bool) -> Result<usize, String> {
+        let eps = self.diagonale() * 1e-6;
+        let sens = if plus { 1.0 } else { -1.0 };
+        let mut ps = self.sommets.clone();
+        let d: Vec<f64> = ps
+            .iter_mut()
+            .map(|p| {
+                let d = (p[s.axe] - s.position) * sens;
+                if d.abs() <= eps {
+                    p[s.axe] = s.position;
+                    0.0
+                } else {
+                    d
+                }
+            })
+            .collect();
+        let mut coupes: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut garde: Vec<[u32; 3]> = Vec::new();
+        for t in &self.triangles {
+            let dt = t.map(|i| d[i as usize]);
+            if dt.iter().all(|x| *x >= 0.0) {
+                if dt.iter().any(|x| *x > 0.0) {
+                    garde.push(*t);
+                }
+                continue;
+            }
+            if dt.iter().all(|x| *x <= 0.0) {
+                continue;
+            }
+            // Le triangle traverse le plan : le polygone de la part gardée
+            let mut poly: Vec<u32> = Vec::with_capacity(4);
+            for c in 0..3 {
+                let (i, j) = (t[c], t[(c + 1) % 3]);
+                let (di, dj) = (d[i as usize], d[j as usize]);
+                if di >= 0.0 {
+                    poly.push(i);
+                }
+                if di * dj < 0.0 {
+                    let k = *coupes.entry(cle(i, j)).or_insert_with(|| {
+                        let (a, b) = (ps[i as usize], ps[j as usize]);
+                        let f = di / (di - dj);
+                        let mut q: P3 = std::array::from_fn(|x| a[x] + f * (b[x] - a[x]));
+                        q[s.axe] = s.position;
+                        ps.push(q);
+                        (ps.len() - 1) as u32
+                    });
+                    poly.push(k);
+                }
+            }
+            for k in 1..poly.len().saturating_sub(1) {
+                garde.push([poly[0], poly[k], poly[k + 1]]);
+            }
+        }
+        if garde.is_empty() {
+            return Err("rien de ce côté du plan".into());
+        }
+        // Le reflet : les sommets sur le plan sont partagés
+        let mut reflet: HashMap<u32, u32> = HashMap::new();
+        let n = garde.len();
+        for j in 0..n {
+            let t = garde[j];
+            let m = t.map(|i| {
+                *reflet.entry(i).or_insert_with(|| {
+                    let p = ps[i as usize];
+                    if p[s.axe] == s.position {
+                        i
+                    } else {
+                        let mut q = p;
+                        q[s.axe] = 2.0 * s.position - p[s.axe];
+                        ps.push(q);
+                        (ps.len() - 1) as u32
+                    }
+                })
+            });
+            garde.push([m[0], m[2], m[1]]);
+        }
+        self.sommets = ps;
+        self.triangles = garde;
+        self.retirer_degeneres();
+        self.compacter();
+        self.symetrie = Some(s);
+        Ok(self.triangles.len())
     }
 
     /// Le volume signé (mm³).
@@ -668,7 +1116,7 @@ pub fn depuis_obj(texte: &str, id: &str, nom: &str, source: &str, mm: f64) -> Re
     if triangles.is_empty() {
         return Err("aucune face".into());
     }
-    Ok(Maille { id: id.into(), nom: nom.into(), source: source.into(), sommets, triangles })
+    Ok(Maille { id: id.into(), nom: nom.into(), source: source.into(), sommets, triangles, symetrie: None })
 }
 
 pub fn ecrire_fichier(m: &Maille) -> String {
@@ -682,6 +1130,9 @@ pub fn ecrire_fichier(m: &Maille) -> String {
     }
     for t in &m.triangles {
         s.mettre("f", format!("{} {} {}", t[0] + 1, t[1] + 1, t[2] + 1));
+    }
+    if let Some(y) = m.symetrie {
+        s.mettre("symetrie", format!("{} {}", AXES[y.axe], nombre(y.position)));
     }
     stock::ecrire(&d)
 }
@@ -709,12 +1160,23 @@ pub fn lire(texte: &str) -> Result<Maille, String> {
         }
     }
     let nom = t.get("nom").filter(|x| !x.is_empty()).unwrap_or(&id).to_string();
-    Ok(Maille { id, nom, source: t.get("fichier").unwrap_or("").to_string(), sommets, triangles })
+    let symetrie = match t.get("symetrie") {
+        None => None,
+        Some(v) => {
+            let m: Vec<&str> = v.split_whitespace().collect();
+            match m[..] {
+                [a, x] => Some(Symetrie { axe: AXES.iter().position(|n| *n == a).ok_or(format!("symétrie illisible : {v}"))?, position: x.parse().map_err(|_| format!("symétrie illisible : {v}"))? }),
+                _ => return Err(format!("symétrie illisible : {v}")),
+            }
+        }
+    };
+    Ok(Maille { id, nom, source: t.get("fichier").unwrap_or("").to_string(), sommets, triangles, symetrie })
 }
 
 /// Les teintes de l'affichage : dessus, dessous (l'intérieur vu par un trou),
-/// arêtes de bord, arêtes à 3 faces ou plus.
-pub const TEINTES: [[f32; 3]; 4] = [[0.74, 0.74, 0.76], [0.80, 0.60, 0.34], [0.90, 0.12, 0.12], [0.16, 0.32, 0.96]];
+/// arêtes de bord, arêtes à 3 faces ou plus ; dents, bord à reprendre (zigzag,
+/// encoche) et plan de symétrie (5.20).
+pub const TEINTES: [[f32; 3]; 7] = [[0.74, 0.74, 0.76], [0.80, 0.60, 0.34], [0.90, 0.12, 0.12], [0.16, 0.32, 0.96], [0.96, 0.80, 0.10], [0.98, 0.50, 0.08], [0.55, 0.45, 0.95]];
 
 /// Ce que la vue 3D du mode Maillage dessine, en unités Briques (1 = 100 mm),
 /// recentré : chaque face des deux côtés (le dessous en ocre, à peine en
@@ -726,12 +1188,17 @@ pub fn affichage(m: &Maille) -> crate::csg::Maillage {
     let mut ps: Vec<P3> = m.sommets.iter().map(|p| p.map(|x| x * k)).collect();
     let mut tris: Vec<[usize; 3]> = Vec::with_capacity(m.triangles.len() * 2);
     let mut aspects: Vec<u16> = Vec::with_capacity(m.triangles.len() * 2);
-    for t in &m.triangles {
+    let examen = m.examen_bord();
+    let mut dent = vec![false; m.triangles.len()];
+    for j in &examen.dents {
+        dent[*j] = true;
+    }
+    for (j, t) in m.triangles.iter().enumerate() {
         tris.push(t.map(|i| i as usize));
-        aspects.push(0);
+        aspects.push(if dent[j] { 4 } else { 0 });
     }
     let retrait = diag * 4e-4;
-    for t in &m.triangles {
+    for (j, t) in m.triangles.iter().enumerate() {
         let [a, b, c] = t.map(|i| ps[i as usize]);
         let n = unitaire(vectoriel(moins(b, a), moins(c, a)));
         let base = ps.len();
@@ -739,11 +1206,14 @@ pub fn affichage(m: &Maille) -> crate::csg::Maillage {
             ps.push([p[0] - n[0] * retrait, p[1] - n[1] * retrait, p[2] - n[2] * retrait]);
         }
         tris.push([base, base + 1, base + 2]);
-        aspects.push(1);
+        aspects.push(if dent[j] { 4 } else { 1 });
     }
     let (bords, replis) = m.aretes_defauts();
+    // Le bord à reprendre (zigzag, encoche) en orange
+    let a_reprendre: HashSet<u32> = examen.zigzags.iter().copied().chain(examen.encoches.iter().map(|e| e.0)).collect();
+    let (orange, bords): (Vec<(u32, u32)>, Vec<(u32, u32)>) = bords.into_iter().partition(|(i, j)| a_reprendre.contains(i) || a_reprendre.contains(j));
     let r = diag * 1.6e-3;
-    for (aretes, teinte) in [(bords, 2u16), (replis, 3u16)] {
+    for (aretes, teinte) in [(bords, 2u16), (replis, 3u16), (orange, 5u16)] {
         for (i, j) in aretes {
             let (p, q) = (ps[i as usize], ps[j as usize]);
             let u = unitaire(moins(q, p));
@@ -773,6 +1243,27 @@ pub fn affichage(m: &Maille) -> crate::csg::Maillage {
     crate::csg::maillage_de(&ps, &tris, &aspects, &palette, None)
 }
 
+/// Le plan de symétrie à dessiner (5.20) : un rectangle un peu plus grand que
+/// la boîte, des deux côtés, recentré comme l'affichage du maillage (`centre`).
+pub fn affichage_plan(m: &Maille, s: Symetrie, centre: [f32; 3]) -> Option<crate::csg::Maillage> {
+    let (lo, hi) = m.boite()?;
+    let k = 0.01;
+    let (u, v) = ((s.axe + 1) % 3, (s.axe + 2) % 3);
+    let marge = |i: usize| (hi[i] - lo[i]) * 0.06;
+    let coin = |a: f64, b: f64| -> P3 {
+        let mut p = [0.0; 3];
+        p[s.axe] = s.position * k;
+        p[u] = a * k;
+        p[v] = b * k;
+        p
+    };
+    let (u0, u1, v0, v1) = (lo[u] - marge(u), hi[u] + marge(u), lo[v] - marge(v), hi[v] + marge(v));
+    let ps = vec![coin(u0, v0), coin(u1, v0), coin(u1, v1), coin(u0, v1)];
+    let tris = vec![[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]];
+    let palette = crate::csg::Palette { teintes: TEINTES.iter().map(|c| (*c, None)).collect() };
+    Some(crate::csg::maillage_de(&ps, &tris, &[6, 6, 6, 6], &palette, Some(centre)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,7 +1277,7 @@ mod tests {
             triangles.push([q[0], q[1], q[2]]);
             triangles.push([q[0], q[2], q[3]]);
         }
-        Maille { id: "ma-test".into(), nom: "cube".into(), source: String::new(), sommets, triangles }
+        Maille { id: "ma-test".into(), nom: "cube".into(), source: String::new(), sommets, triangles, symetrie: None }
     }
 
     #[test]
@@ -862,5 +1353,41 @@ mod tests {
         assert_eq!(m.retirer_ilots(0.5), (1, 1));
         assert_eq!(m.compacter(), 3);
         assert!(m.bilan().ferme());
+    }
+
+    #[test]
+    fn un_cube_se_symetrise() {
+        let mut m = cube();
+        m.triangles.truncate(10); // une face ouverte, du côté x = 10
+        let s = Symetrie { axe: 0, position: 5.0 };
+        m.symetriser(s, false).unwrap();
+        let b = m.bilan();
+        assert!(b.ferme(), "{:?}", b);
+        assert!((b.volume - 1000.0).abs() < 1e-6, "{}", b.volume);
+        assert_eq!(m.symetrie, Some(s));
+    }
+
+    #[test]
+    fn le_plan_d_un_cube_decale_se_trouve() {
+        let mut m = cube();
+        for p in &mut m.sommets {
+            p[2] += 7.0;
+        }
+        let (s, med, _) = m.chercher_symetrie().unwrap();
+        assert!((s.position - [5.0, 5.0, 12.0][s.axe]).abs() < 0.05, "{:?}", s);
+        assert!(med < 0.01, "{med}");
+    }
+
+    #[test]
+    fn une_dent_se_rase() {
+        let mut m = cube();
+        m.triangles.truncate(10);
+        let n = m.triangles.len();
+        // une dent : un triangle collé à une seule arête de bord
+        m.sommets.push([10.0, 5.0, 15.0]);
+        m.triangles.push([5, 7, 8]);
+        assert_eq!(m.examen_bord().dents, vec![n]);
+        assert_eq!(m.araser_dents(), 1);
+        assert!(m.examen_bord().dents.is_empty());
     }
 }

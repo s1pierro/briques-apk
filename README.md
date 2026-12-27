@@ -300,6 +300,18 @@ Les trois sections du panneau (profils, réseaux, maillages) se replient, et
 leurs listes passent sur plusieurs colonnes quand le panneau est assez large
 (5.10.1), comme dans le panneau Méca.
 
+**Bord propre et symétrie** (5.20). Avant de fermer une grande ouverture, son
+bord se reprend. Le bilan compte les dents (triangles à deux arêtes de bord, en
+jaune), les sommets en zigzag et les encoches (creux de moins de 60°), en
+orange. « Araser les dents » les retire, « Combler les encoches » y pose un
+triangle, « Lisser » rapproche chaque sommet du bord du milieu de ses voisins,
+sur la surface (à répéter). « Chercher le plan » trouve le plan de symétrie
+parallèle à un plan d'axes qui rapproche le plus le maillage de son reflet (son
+écart médian et à 95 % est affiché, sa position se règle) ; il est dessiné en
+translucide et gardé dans le fichier (`symetrie = z 69.6`). Le bilan compte les
+défauts du bord de chaque côté ; « Garder z < … » coupe au plan, garde ce côté
+et le complète par son reflet, soudé sur le plan.
+
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
 outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union, une intersection ou une exclusion donne

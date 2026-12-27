@@ -9,7 +9,7 @@
 //! l'import des fichiers OBJ de `Briques/import`.
 
 use super::*;
-use crate::maille::{self, Bilan, Maille};
+use crate::maille::{self, Bilan, Maille, Symetrie, AXES};
 
 const CORPS_MAILLAGE: Id = id("corps-maillage");
 const LIENS_MAILLAGE: Id = id("liens-maillage");
@@ -24,14 +24,27 @@ pub(super) struct CopieMaille {
     pub modifie: bool,
     pub bilan: Bilan,
     pub affichage: Arc<crate::csg::Maillage>,
+    /// Le plan de symétrie (5.20) : son dessin, ses écarts (médian, 95 %, mm),
+    /// les défauts du bord de chaque côté.
+    pub plan: Option<Arc<crate::csg::Maillage>>,
+    pub ecarts: Option<(f64, f64)>,
+    pub cotes: Option<(usize, usize)>,
 }
 
 impl CopieMaille {
     pub fn new(maille: Maille, modifie: bool) -> CopieMaille {
         let bilan = maille.bilan();
         let affichage = Arc::new(maille::affichage(&maille));
-        CopieMaille { maille, modifie, bilan, affichage }
+        let plan = maille.symetrie.and_then(|s| maille::affichage_plan(&maille, s, affichage.decalage)).map(Arc::new);
+        let ecarts = maille.symetrie.map(|s| maille.ecart_symetrie(s));
+        let cotes = maille.symetrie.map(|s| maille.defauts_par_cote(s));
+        CopieMaille { maille, modifie, bilan, affichage, plan, ecarts, cotes }
     }
+}
+
+/// Le nom d'un côté du plan : « z < 69,6 » ou « z > 69,6 ».
+fn cote_plan(s: Symetrie, plus: bool) -> String {
+    format!("{} {} {}", AXES[s.axe], if plus { ">" } else { "<" }, fr(s.position))
 }
 
 /// Un nettoyage, ou tous.
@@ -47,6 +60,11 @@ pub(super) enum Nettoyage {
     Trous(usize),
     Orienter,
     Tout,
+    /// Le bord (5.20) : araser les dents, combler les encoches plus fermées
+    /// que cet angle (degrés), lisser (pas, passes).
+    Dents,
+    Encoches(f64),
+    Lisser(f64, usize),
 }
 
 enum GesteMaillage {
@@ -59,6 +77,11 @@ enum GesteMaillage {
     Importer(String),
     Unite(usize),
     DeplierImport,
+    /// La symétrie (5.20) : chercher le plan, en poser un (ou aucun), garder
+    /// le côté + (vrai) ou − et le refléter.
+    ChercherPlan,
+    Plan(Option<Symetrie>),
+    Symetriser(bool),
 }
 
 /// Une ligne de résumé : triangles, ouvert ou fermé.
@@ -226,12 +249,54 @@ impl App {
                 vec![format!("{k} triangle{} retourné{}", s(k), s(k))]
             }
             Nettoyage::Tout => m.tout_nettoyer(),
+            Nettoyage::Dents => {
+                let k = m.araser_dents();
+                vec![format!("{k} dent{} arasée{}", s(k), s(k))]
+            }
+            Nettoyage::Encoches(a) => {
+                let k = m.combler_encoches(a);
+                vec![format!("{k} encoche{} comblée{}", s(k), s(k))]
+            }
+            Nettoyage::Lisser(pas, passes) => {
+                let k = m.lisser_bord(pas, passes);
+                vec![format!("bord lissé ({k} sommet{} déplacé{})", s(k), s(k))]
+            }
         };
         let change = m != c.maille;
         if change {
             self.maille_copie = Some(CopieMaille::new(m, true));
         }
         Ok(if fait.is_empty() || !change { "Rien à faire.".into() } else { format!("{}.", fait.join(" ; ")) })
+    }
+
+    /// Cherche le plan de symétrie du maillage choisi et le pose.
+    fn chercher_plan_maille(&mut self) -> Result<String, String> {
+        let c = self.maille_copie.as_ref().ok_or("aucun maillage choisi")?;
+        let (s, med, p95) = c.maille.chercher_symetrie().ok_or("maillage vide")?;
+        self.poser_plan_maille(Some(s))?;
+        Ok(format!("Plan {} = {} mm : écart médian {} mm, 95 % {} mm.", AXES[s.axe], fr(s.position), fr((med * 10.0).round() / 10.0), fr((p95 * 10.0).round() / 10.0)))
+    }
+
+    /// Pose le plan de symétrie du maillage choisi (aucun : le retire).
+    fn poser_plan_maille(&mut self, s: Option<Symetrie>) -> Result<(), String> {
+        let c = self.maille_copie.as_ref().ok_or("aucun maillage choisi")?;
+        if c.maille.symetrie == s {
+            return Ok(());
+        }
+        let mut m = c.maille.clone();
+        m.symetrie = s;
+        self.maille_copie = Some(CopieMaille::new(m, true));
+        Ok(())
+    }
+
+    /// Garde le côté + (ou −) du plan et le reflète.
+    fn symetriser_maille(&mut self, plus: bool) -> Result<String, String> {
+        let c = self.maille_copie.as_ref().ok_or("aucun maillage choisi")?;
+        let s = c.maille.symetrie.ok_or("aucun plan de symétrie : Chercher le plan d'abord")?;
+        let mut m = c.maille.clone();
+        let n = m.symetriser(s, plus)?;
+        self.maille_copie = Some(CopieMaille::new(m, true));
+        Ok(format!("Côté {} gardé et reflété : {n} triangles.", cote_plan(s, plus)))
     }
 
     /// Une brique neuve faite du maillage choisi, s'il est fermé.
@@ -246,9 +311,15 @@ impl App {
         self.creer_brique(&nom, arbre)
     }
 
-    /// Le nom du maillage choisi (l'étape de la saisie : son id).
-    pub(super) fn modifier_maille(&mut self, id: &str, texte: &str) -> Result<(), String> {
+    /// Le nom du maillage choisi, ou la position de son plan de symétrie (l'étape
+    /// de la saisie : son id).
+    pub(super) fn modifier_maille(&mut self, id: &str, champ: &Champ, texte: &str) -> Result<(), String> {
         let c = self.maille_copie.as_mut().filter(|c| c.maille.id == id).ok_or("ce maillage n'est plus choisi")?;
+        if *champ == Champ::PlanMaille {
+            let x = lire_nombre(texte)?;
+            let s = c.maille.symetrie.ok_or("aucun plan de symétrie")?;
+            return self.poser_plan_maille(Some(Symetrie { axe: s.axe, position: x }));
+        }
         let t = texte.trim();
         if t.is_empty() {
             return Err("un maillage a besoin d'un nom".into());
@@ -262,7 +333,12 @@ impl App {
 
     /// Ce que la vue d'une cellule Maillage dessine.
     pub(super) fn objets_maillage(&self) -> Vec<(Arc<crate::csg::Maillage>, Mat4, f32)> {
-        self.maille_copie.as_ref().map(|c| vec![(c.affichage.clone(), math::scale(1.0), 1.0)]).unwrap_or_default()
+        let Some(c) = self.maille_copie.as_ref() else { return Vec::new() };
+        let mut o = vec![(c.affichage.clone(), math::scale(1.0), 1.0)];
+        if let Some(p) = &c.plan {
+            o.push((p.clone(), math::scale(1.0), 0.3));
+        }
+        o
     }
 
     /// La clé de cadrage d'une cellule Maillage : elle se cadre à chaque
@@ -287,6 +363,9 @@ impl App {
                 self.maille_unite = k;
                 Ok(String::new())
             }
+            GesteMaillage::ChercherPlan => self.chercher_plan_maille(),
+            GesteMaillage::Plan(s) => self.poser_plan_maille(s).map(|_| String::new()),
+            GesteMaillage::Symetriser(plus) => self.symetriser_maille(plus),
             GesteMaillage::DeplierImport => {
                 self.maille_import = !self.maille_import;
                 if self.maille_import {
@@ -360,12 +439,15 @@ impl App {
             return;
         };
         let (nom, bilan, modifie) = (copie.maille.nom.clone(), copie.bilan.clone(), copie.modifie);
+        let (id_maille, symetrie, ecarts, cotes) = (copie.maille.id.clone(), copie.maille.symetrie, copie.ecarts, copie.cotes);
+        let boite = bilan.boite;
+        let mut nouvelle: Option<Saisie> = None;
         // La légende des teintes, en bas à gauche de la vue
         let (h, marge) = ((cx.commande() * 0.8).round(), cx.ecart());
         if zone.h > 3.0 * h {
             let mut x = zone.x + marge;
             let y = zone.bottom() - marge - 8.0 * dp;
-            for (t, teinte) in [("bord", maille::TEINTES[2]), ("3 faces et plus", maille::TEINTES[3]), ("dessous", maille::TEINTES[1])] {
+            for (t, teinte) in [("bord", maille::TEINTES[2]), ("à reprendre", maille::TEINTES[5]), ("dent", maille::TEINTES[4]), ("3 faces et plus", maille::TEINTES[3]), ("dessous", maille::TEINTES[1])] {
                 let c: Color = [(teinte[0] * 255.0) as u8, (teinte[1] * 255.0) as u8, (teinte[2] * 255.0) as u8, 255];
                 cx.dl.rrect(Rect::new(x, y - 5.0 * dp, 10.0 * dp, 10.0 * dp), 2.0 * dp, c);
                 x += 14.0 * dp;
@@ -411,15 +493,75 @@ impl App {
             Some(_) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Orienter)),
             None => {}
         }
+        // Le bord (5.20)
+        if bilan.bords > 0 {
+            cx.section(&mut b, "BORD");
+            let d = bilan.defauts_bord();
+            cx.note(&mut b, &format!("{} arêtes de bord · {}", bilan.bords, if d.is_empty() { "propre".to_string() } else { d.join(" · ") }));
+            match cx.liens(&mut b, lien(20), &["Araser les dents", "Combler les encoches", "Lisser"]) {
+                Some(0) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Dents)),
+                Some(1) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Encoches(maille::ENCOCHE))),
+                Some(_) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Lisser(maille::PAS_LISSAGE, 1))),
+                None => {}
+            }
+        }
+        // La symétrie (5.20)
+        cx.section(&mut b, "SYMÉTRIE");
+        match symetrie {
+            None => {
+                if cx.liens(&mut b, lien(30), &["Chercher le plan"]).is_some() {
+                    geste = Some(GesteMaillage::ChercherPlan);
+                }
+            }
+            Some(s) => {
+                let axes: Vec<String> = AXES.iter().enumerate().map(|(k, a)| if k == s.axe { format!("[{a}]") } else { a.to_string() }).collect();
+                if let Some(k) = cx.choix(&mut b, lien(31), &axes.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    if k != s.axe {
+                        let milieu = boite.map_or(0.0, |(lo, hi)| ((lo[k] + hi[k]) / 2.0 * 100.0).round() / 100.0);
+                        geste = Some(GesteMaillage::Plan(Some(Symetrie { axe: k, position: milieu })));
+                    }
+                }
+                let saisie = (&mut self.saisie, &mut self.clavier);
+                rangee_champs(cx, &mut b, saisie.0, saisie.1, &mut nouvelle, |k| sub_id(CHAMPS_MAILLAGE, 2_000_000 + f as usize * 10 + k), &format!("{} (mm)", AXES[s.axe]), vec![(Champ::PlanMaille, fr(s.position))], 0, &id_maille);
+                if let Some((med, p95)) = ecarts {
+                    cx.note(&mut b, &format!("Écart au reflet : médian {} mm, 95 % {} mm.", fr((med * 10.0).round() / 10.0), fr((p95 * 10.0).round() / 10.0)));
+                }
+                if let Some((moins, plus)) = cotes {
+                    if bilan.bords > 0 {
+                        cx.note(&mut b, &format!("Défauts du bord : {} côté {}, {} côté {}.", moins, cote_plan(s, false), plus, cote_plan(s, true)));
+                    }
+                }
+                let (g, d) = (format!("Garder {}", cote_plan(s, false)), format!("Garder {}", cote_plan(s, true)));
+                match cx.liens(&mut b, lien(32), &[g.as_str(), d.as_str()]) {
+                    Some(0) => geste = Some(GesteMaillage::Symetriser(false)),
+                    Some(_) => geste = Some(GesteMaillage::Symetriser(true)),
+                    None => {}
+                }
+                match cx.liens(&mut b, lien(33), &["Chercher de nouveau", "Retirer le plan"]) {
+                    Some(0) => geste = Some(GesteMaillage::ChercherPlan),
+                    Some(_) => geste = Some(GesteMaillage::Plan(None)),
+                    None => {}
+                }
+            }
+        }
         if bilan.ferme() {
             if cx.liens(&mut b, lien(13), &["Nouvelle brique"]).is_some() {
                 geste = Some(GesteMaillage::Brique);
             }
         } else {
-            cx.note(&mut b, "Une brique se fait d'un volume fermé : les grandes ouvertures se fermeront à la 5.20.");
+            cx.note(&mut b, "Une brique se fait d'un volume fermé : la grande ouverture se fermera une fois son bord propre.");
         }
         cx.note(&mut b, "Souder : sommets confondus. Dégénérés : triangles sans aire ou en double. Replis : sur une arête à 3 faces ou plus, ne garder que les deux qui se prolongent. Îlots : morceaux de moins de 2 % du plus gros. Orienter : les faces vers l'extérieur.");
+        cx.note(&mut b, "Bord : une dent (jaune) est un triangle à deux arêtes de bord ; en orange, les sommets en zigzag et les encoches (creux de moins de 60°). Lisser rapproche chaque sommet du bord du milieu de ses voisins, sur la surface, à répéter. Symétrie : garder le meilleur côté du plan et le refléter, soudé sur le plan.");
         cx.body_end(b, &mut self.scrolls);
+        if let Some(n) = nouvelle {
+            if !self.valider_saisie() {
+                self.saisie = None;
+            }
+            self.active = f;
+            self.avis_maillages = None;
+            self.saisie = Some(n);
+        }
         if let Some(g) = geste {
             self.active = f;
             match self.geste_maillage(f, g) {
@@ -539,6 +681,15 @@ impl App {
         l.push(format!("  {} triangles, {} sommets, {} morceau(x), {}", b.triangles, b.sommets, b.composantes, dimensions(b)));
         l.push(format!("  bords {} ({} trous), 3 faces et plus {}, retournées {}, dégénérés {}, doublons {}, à souder {}, inutilisés {}", b.bords, b.trous, b.replis, b.retournees, b.degeneres, b.doublons, b.confondus, b.inutilises));
         l.push(format!("  volume {} mm³{}", fr(b.volume.round()), if b.ferme() { ", fermé" } else { "" }));
+        l.push(format!("  bord : dents {}, zigzags {}, encoches {}", b.dents, b.zigzags, b.encoches));
+        match m.symetrie {
+            None => l.push("  symétrie : aucun plan".into()),
+            Some(s) => {
+                let e = c.ecarts.map_or(String::new(), |(med, p95)| format!(", écart médian {} mm, 95 % {} mm", fr((med * 100.0).round() / 100.0), fr((p95 * 100.0).round() / 100.0)));
+                let d = c.cotes.map_or(String::new(), |(a, z)| format!(", défauts du bord {a} côté {} et {z} côté {}", cote_plan(s, false), cote_plan(s, true)));
+                l.push(format!("  symétrie : {} = {} mm{e}{d}", AXES[s.axe], fr(s.position)));
+            }
+        }
         l.push(format!("  unité d'import : {}", maille::UNITES[self.maille_unite.min(maille::UNITES.len() - 1)].0));
         l.join("\n")
     }
@@ -583,11 +734,11 @@ impl App {
             }
             "maillage-nom" => {
                 let id = self.maille_copie.as_ref().map(|c| c.maille.id.clone()).ok_or("aucun maillage choisi")?;
-                self.modifier_maille(&id, &reste)?;
+                self.modifier_maille(&id, &Champ::NomMaille, &reste)?;
                 Ok(self.etat_maille())
             }
             "maillage-nettoyer" => {
-                let aide = "maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter>";
+                let aide = "maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter | dents | encoches [degrés] | lisser [pas] [passes]>";
                 let nombre = |i: usize| m.get(i).map(|x| lire_nombre(x)).transpose();
                 let n = match m.get(1).map(|x| x.as_str()) {
                     Some("tout") => Nettoyage::Tout,
@@ -597,6 +748,9 @@ impl App {
                     Some("ilots") => Nettoyage::Ilots(nombre(2)?.map_or(maille::PART_ILOT, |p| p / 100.0)),
                     Some("trous") => Nettoyage::Trous(nombre(2)?.map_or(maille::PETIT_TROU, |n| n.max(3.0) as usize)),
                     Some("orienter") => Nettoyage::Orienter,
+                    Some("dents") => Nettoyage::Dents,
+                    Some("encoches") => Nettoyage::Encoches(nombre(2)?.unwrap_or(maille::ENCOCHE)),
+                    Some("lisser") => Nettoyage::Lisser(nombre(2)?.unwrap_or(maille::PAS_LISSAGE).clamp(0.0, 1.0), nombre(3)?.map_or(1, |n| n.clamp(1.0, 100.0) as usize)),
                     _ => return Err(aide.into()),
                 };
                 let fait = self.nettoyer_maille(n)?;
@@ -607,6 +761,32 @@ impl App {
             "maillage-copier" => self.copier_maille().map(|id| format!("{id} créé et choisi")),
             "maillage-corbeille" => self.supprimer_maille(),
             "maillage-brique" => self.brique_de_maille(),
+            "maillage-symetrie" => {
+                let aide = "maillage-symetrie [chercher | aucune | <x|y|z> <mm>]";
+                match m.get(1).map(|x| x.as_str()) {
+                    None => {}
+                    Some("chercher") => {
+                        let x = self.chercher_plan_maille()?;
+                        return Ok(format!("{x}\n{}", self.etat_maille()));
+                    }
+                    Some("aucune") => self.poser_plan_maille(None)?,
+                    Some(a) => {
+                        let axe = AXES.iter().position(|x| *x == a).ok_or(aide)?;
+                        let position = lire_nombre(m.get(2).ok_or(aide)?)?;
+                        self.poser_plan_maille(Some(Symetrie { axe, position }))?;
+                    }
+                }
+                Ok(self.etat_maille())
+            }
+            "maillage-symetriser" => {
+                let plus = match m.get(1).map(|x| x.as_str()) {
+                    Some("moins") => false,
+                    Some("plus") => true,
+                    _ => return Err("maillage-symetriser <moins|plus> (le côté gardé)".into()),
+                };
+                let x = self.symetriser_maille(plus)?;
+                Ok(format!("{x}\n{}", self.etat_maille()))
+            }
             _ => Err(format!("commande inconnue : {}", m[0])),
         }
     }
