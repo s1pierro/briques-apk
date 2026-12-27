@@ -1149,31 +1149,39 @@ impl App {
     /// La section Réseaux du panneau Profils et réseaux : la bibliothèque, le nom
     /// du réseau choisi, Copier et Supprimer.
     pub(super) fn section_reseaux(&mut self, cx: &mut Cx, b: &mut Body, nouvelle: &mut Option<Saisie>) {
-        let nouveau = cx.section_lien(b, sub_id(PANNEAU_RESEAUX, 1), "RÉSEAUX", "Nouveau");
+        let (bascule, nouveau) = cx.section_repliable(b, sub_id(PANNEAU_RESEAUX, 1), "RÉSEAUX", !self.bib_plis[1], Some("Nouveau"));
+        if bascule {
+            self.bib_plis[1] = !self.bib_plis[1];
+        }
+        if nouveau {
+            self.bib_plis[1] = false;
+        }
         if let Some(x) = &self.avis_reseaux {
             cx.note(b, x);
         }
-        let liste = self.bibliotheque_reseaux();
-        if liste.is_empty() {
+        let liste = if self.bib_plis[1] { Vec::new() } else { self.bibliotheque_reseaux() };
+        if liste.is_empty() && !self.bib_plis[1] {
             cx.note(b, "Aucun réseau dans Briques/reseaux.");
         }
         let mut choix: Option<Option<String>> = None;
         // 0 : copier, 1 : demander la corbeille, 2 : confirmer, 3 : renoncer
         let mut geste: Option<usize> = None;
         let choisi = self.reseau_copie.as_ref().map(|c| (c.reseau.clone(), c.modifie));
-        for (i, x) in liste.iter().enumerate() {
-            let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
-            let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
-            let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.ligne_double(b, sub_id(PANNEAU_RESEAUX, 100 + i), &vu.nom, None, &info, est) {
-                choix = Some(if est { None } else { Some(x.id.clone()) });
-            }
-            if !est {
-                continue;
-            }
-            rangee_champs(cx, b, &mut self.saisie, &mut self.clavier, nouvelle, |k| sub_id(CHAMPS_RESEAU, 1_000_000 + k), "nom", vec![(Champ::NomReseau, vu.nom.clone())], 0, &x.id);
-            cx.note(b, &format!("Briques/reseaux/{}.{}", x.id, crate::reseau::EXT));
-            if self.jeter_reseau {
+        let lignes: Vec<(String, String, bool)> = liste
+            .iter()
+            .map(|x| {
+                let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
+                let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
+                let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
+                (vu.nom, info, est)
+            })
+            .collect();
+        let (saisie, clavier, jeter) = (&mut self.saisie, &mut self.clavier, self.jeter_reseau);
+        let touche = profils::liste_en_colonnes(cx, b, sub_id(PANNEAU_RESEAUX, 100), &lignes, |cx, b, i| {
+            let id = &liste[i].id;
+            rangee_champs(cx, b, saisie, clavier, nouvelle, |k| sub_id(CHAMPS_RESEAU, 1_000_000 + k), "nom", vec![(Champ::NomReseau, lignes[i].0.clone())], 0, id);
+            cx.note(b, &format!("Briques/reseaux/{}.{}", id, crate::reseau::EXT));
+            if jeter {
                 cx.note(b, "Mettre ce réseau à la corbeille ?");
                 match cx.liens(b, sub_id(PANNEAU_RESEAUX, 4), &["Confirmer la suppression", "Fermer"]) {
                     Some(0) => geste = Some(2),
@@ -1187,6 +1195,9 @@ impl App {
                     None => {}
                 }
             }
+        });
+        if let Some(i) = touche {
+            choix = Some(if lignes[i].2 { None } else { Some(liste[i].id.clone()) });
         }
         let r = if nouveau {
             self.nouveau_reseau().map(|_| None)

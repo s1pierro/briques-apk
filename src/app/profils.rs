@@ -11,7 +11,7 @@ use super::*;
 use crate::profil::{Noeud, Profil, Segment, P};
 use crate::reseau::net;
 
-const PANNEAU_PROFILS: Id = id("panneau-profils");
+pub(super) const PANNEAU_PROFILS: Id = id("panneau-profils");
 const CHAMPS_PROFIL: Id = id("champs-profil");
 const PRISES: Id = id("prises-profil");
 const CORPS_PROFIL: Id = id("corps-profil");
@@ -1491,14 +1491,21 @@ impl App {
     /// profil choisi, ses usages, Copier et Supprimer ; puis celle des réseaux.
     pub(super) fn panneau_profils(&mut self, cx: &mut Cx, onglets: Rect, corps: Rect) {
         let texte = cx.couleurs().texte;
-        cx.text_at(onglets.x, onglets.cy(), "Profils et réseaux", 15.0, texte);
+        cx.text_at(onglets.x, onglets.cy(), "Profils, réseaux et maillages", 15.0, texte);
         let mut b = cx.body(PANNEAU_PROFILS, corps, &self.scrolls);
-        let nouveau = cx.section_lien(&mut b, sub_id(PANNEAU_PROFILS, 1), "PROFILS", "Nouveau");
+        // 5.10.1 : chaque section se replie, comme celles du panneau Méca
+        let (bascule, nouveau) = cx.section_repliable(&mut b, sub_id(PANNEAU_PROFILS, 1), "PROFILS", !self.bib_plis[0], Some("Nouveau"));
+        if bascule {
+            self.bib_plis[0] = !self.bib_plis[0];
+        }
+        if nouveau {
+            self.bib_plis[0] = false;
+        }
         if let Some(x) = &self.avis_profils {
             cx.note(&mut b, x);
         }
-        let liste = self.bibliotheque_profils();
-        if liste.is_empty() {
+        let liste = if self.bib_plis[0] { Vec::new() } else { self.bibliotheque_profils() };
+        if liste.is_empty() && !self.bib_plis[0] {
             cx.note(&mut b, "Aucun profil dans Briques/profils.");
         }
         let mut choix: Option<Option<String>> = None;
@@ -1506,40 +1513,46 @@ impl App {
         // 0 : copier, 1 : demander la corbeille, 2 : confirmer, 3 : renoncer
         let mut geste: Option<usize> = None;
         let choisi = self.profil_copie.as_ref().map(|c| (c.profil.clone(), c.modifie));
-        for (i, x) in liste.iter().enumerate() {
-            let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
-            let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
-            let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
-            if cx.ligne_double(&mut b, sub_id(PANNEAU_PROFILS, 100 + i), &vu.nom, None, &info, est) {
-                choix = Some(if est { None } else { Some(x.id.clone()) });
-            }
-            if !est {
-                continue;
-            }
-            rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, |k| sub_id(CHAMPS_PROFIL, 1_000_000 + k), "nom", vec![(Champ::NomProfil, vu.nom.clone())], 0, &x.id);
-            let usages = self.usages_profil(&x.id);
-            cx.note(&mut b, &match usages.len() {
+        let lignes: Vec<(String, String, bool)> = liste
+            .iter()
+            .map(|x| {
+                let est = choisi.as_ref().is_some_and(|c| c.0.id == x.id);
+                let vu = choisi.as_ref().filter(|_| est).map_or(x.as_ref().clone(), |c| c.0.clone());
+                let info = if est && choisi.as_ref().is_some_and(|c| c.1) { format!("modifié · {}", resume(&vu)) } else { resume(&vu) };
+                (vu.nom, info, est)
+            })
+            .collect();
+        let usages = lignes.iter().position(|l| l.2).map(|i| self.usages_profil(&liste[i].id)).unwrap_or_default();
+        let (saisie, clavier, jeter) = (&mut self.saisie, &mut self.clavier, self.jeter_profil);
+        let touche = liste_en_colonnes(cx, &mut b, sub_id(PANNEAU_PROFILS, 100), &lignes, |cx, b, i| {
+            let id = &liste[i].id;
+            rangee_champs(cx, b, saisie, clavier, &mut nouvelle, |k| sub_id(CHAMPS_PROFIL, 1_000_000 + k), "nom", vec![(Champ::NomProfil, lignes[i].0.clone())], 0, id);
+            cx.note(b, &match usages.len() {
                 0 => "Aucune brique du catalogue n'en garde de copie.".to_string(),
                 n if n <= 4 => format!("Copié dans : {}.", usages.join(", ")),
                 n => format!("Copié dans {n} briques, dont {}.", usages[..3].join(", ")),
             });
-            cx.note(&mut b, &format!("Briques/profils/{}.{}", x.id, crate::profil::EXT));
-            if self.jeter_profil {
-                cx.note(&mut b, "Mettre ce profil à la corbeille ? Les briques gardent leur copie.");
-                match cx.liens(&mut b, sub_id(PANNEAU_PROFILS, 4), &["Confirmer la suppression", "Fermer"]) {
+            cx.note(b, &format!("Briques/profils/{}.{}", id, crate::profil::EXT));
+            if jeter {
+                cx.note(b, "Mettre ce profil à la corbeille ? Les briques gardent leur copie.");
+                match cx.liens(b, sub_id(PANNEAU_PROFILS, 4), &["Confirmer la suppression", "Fermer"]) {
                     Some(0) => geste = Some(2),
                     Some(_) => geste = Some(3),
                     None => {}
                 }
             } else {
-                match cx.liens(&mut b, sub_id(PANNEAU_PROFILS, 5), &["Copier", "Supprimer le profil"]) {
+                match cx.liens(b, sub_id(PANNEAU_PROFILS, 5), &["Copier", "Supprimer le profil"]) {
                     Some(0) => geste = Some(0),
                     Some(_) => geste = Some(1),
                     None => {}
                 }
             }
+        });
+        if let Some(i) = touche {
+            choix = Some(if lignes[i].2 { None } else { Some(liste[i].id.clone()) });
         }
         self.section_reseaux(cx, &mut b, &mut nouvelle);
+        self.section_maillages(cx, &mut b, &mut nouvelle);
         cx.body_end(b, &mut self.scrolls);
         let r = if nouveau {
             self.nouveau_profil().map(|_| None)
@@ -1572,6 +1585,21 @@ impl App {
             self.avis_profils = None;
             self.saisie = Some(n);
         }
+    }
+
+    /// La commande `bibliotheque-replier` du pilote (5.10.1) : replie ou déplie
+    /// une section du panneau Profils, réseaux et maillages.
+    pub(super) fn piloter_plis_bibliotheque(&mut self, m: &[String]) -> Result<String, String> {
+        const NOMS: [&str; 3] = ["profils", "reseaux", "maillages"];
+        let aide = "bibliotheque-replier <profils|reseaux|maillages> [oui|non]";
+        let k = NOMS.iter().position(|x| Some(*x) == m.get(1).map(|s| s.as_str())).ok_or(aide)?;
+        self.bib_plis[k] = match m.get(2).map(|s| s.as_str()) {
+            Some("oui") => true,
+            Some("non") => false,
+            None => !self.bib_plis[k],
+            Some(_) => return Err(aide.into()),
+        };
+        Ok(NOMS.iter().zip(self.bib_plis).map(|(n, p)| format!("{n} {}", if p { "replié" } else { "déplié" })).collect::<Vec<_>>().join(" · "))
     }
 
     /// Les commandes du pilote des profils.
@@ -1873,4 +1901,40 @@ impl App {
             _ => Ok(etat(self)),
         }
     }
+}
+
+/// Une liste de bibliothèque sur plusieurs colonnes quand le panneau est assez
+/// large (5.10.1, comme les types de slots du panneau Méca) : des lignes (nom,
+/// légende, choisie) en rangées ; `detail` dessine le détail de la ligne choisie
+/// sous sa rangée, sur toute la largeur. Rend le rang de la ligne touchée.
+pub(super) fn liste_en_colonnes(cx: &mut Cx, b: &mut Body, base: Id, lignes: &[(String, String, bool)], mut detail: impl FnMut(&mut Cx, &mut Body, usize)) -> Option<usize> {
+    let dp = cx.dp;
+    let ecart = 12.0 * dp;
+    let ncol = (((b.w + ecart) / (150.0 * dp + ecart)).floor() as usize).clamp(1, lignes.len().max(1));
+    let lc = (b.w - ecart * (ncol as f32 - 1.0)) / ncol as f32;
+    let mut touche = None;
+    for (rang, rangee) in lignes.chunks(ncol).enumerate() {
+        let y0 = b.y;
+        let mut bas = y0;
+        let mut ouvert = None;
+        for (k, (titre, legende, est)) in rangee.iter().enumerate() {
+            let i = rang * ncol + k;
+            let x = b.x + k as f32 * (lc + ecart);
+            let zone = if ncol == 1 { (b.rect().x, b.rect().w) } else { (x - ecart / 2.0, lc + ecart) };
+            b.y = y0;
+            if cx.ligne_double_dans(b, sub_id(base, i), zone, (x, lc), titre, None, legende, *est, true) {
+                touche = Some(i);
+            }
+            bas = bas.max(b.y);
+            if *est {
+                ouvert = Some(i);
+            }
+        }
+        b.y = bas;
+        if let Some(i) = ouvert {
+            detail(cx, b, i);
+            b.y += 6.0 * dp;
+        }
+    }
+    touche
 }

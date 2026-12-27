@@ -493,6 +493,8 @@ pub struct Catalogue {
     pub profils: Vec<Arc<crate::profil::Profil>>,
     /// Les réseaux de sommets et d'arêtes (`Briques/reseaux`).
     pub reseaux: Vec<Arc<crate::reseau::Reseau>>,
+    /// Les maillages à nettoyer (`Briques/maillages`, 5.10).
+    pub maillages: Vec<Arc<crate::maille::Maille>>,
 }
 
 impl Catalogue {
@@ -519,6 +521,9 @@ impl Catalogue {
         let reseaux = st.reseaux();
         c.reseaux = reseaux.objets.into_iter().map(Arc::new).collect();
         c.refus.extend(reseaux.refus.into_iter().map(|(f, e)| (format!("reseaux/{f}"), e)));
+        let maillages = st.maillages();
+        c.maillages = maillages.objets.into_iter().map(Arc::new).collect();
+        c.refus.extend(maillages.refus.into_iter().map(|(f, e)| (format!("maillages/{f}"), e)));
         for (dossier, refus) in [("briques", briques.refus), ("meca/slots", types.refus), ("meca/liaisons", liaisons.refus), ("constructions", constructions.refus)] {
             c.refus.extend(refus.into_iter().map(|(f, e)| (format!("{dossier}/{f}"), e)));
         }

@@ -972,6 +972,26 @@ impl Stock {
         lire_dossier(&d, crate::reseau::EXT, crate::reseau::lire)
     }
 
+    pub fn dossier_maillages(&self) -> PathBuf {
+        self.racine.join("maillages")
+    }
+
+    pub fn enregistrer_maillage(&self, m: &crate::maille::Maille) -> Result<PathBuf, String> {
+        enregistrer(&self.dossier_maillages(), &m.id, crate::maille::EXT, &crate::maille::ecrire_fichier(m))
+    }
+
+    /// Met le fichier du maillage `id` à la corbeille ; renvoie où il est.
+    pub fn jeter_maillage(&self, id: &str) -> Result<PathBuf, String> {
+        jeter(&self.dossier_maillages(), &self.racine.join("corbeille"), id, crate::maille::EXT)
+    }
+
+    /// Les maillages de la bibliothèque (5.10) ; le dossier est créé s'il manque.
+    pub fn maillages(&self) -> Lus<crate::maille::Maille> {
+        let d = self.dossier_maillages();
+        let _ = std::fs::create_dir_all(&d);
+        lire_dossier(&d, crate::maille::EXT, crate::maille::lire)
+    }
+
     pub fn dossier_aspects(&self) -> PathBuf {
         self.racine.join("aspects")
     }

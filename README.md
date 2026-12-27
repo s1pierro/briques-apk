@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.00/briques-5.00.apk)
+**Télécharger :** [briques-5.10.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.10.1/briques-5.10.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -284,6 +284,22 @@ une brique neuve. Il est gardé dans le fichier de la brique, qui reste autonome
 Un niveau de détail en cache, sans anomalie, s'exporte en OBJ vers ce dossier :
 une brique devient ainsi une primitive figée, plus légère, d'une autre.
 
+**Mode Maillage** (5.10). Un OBJ abîmé, ouvert ou élagué se nettoie avant de
+devenir une brique. Le panneau Profils, réseaux et maillages l'importe dans la
+bibliothèque (`Briques/maillages`), dans l'unité du fichier (mm, cm, m ou
+unités Briques), sans rien souder. Une cellule Maillage le montre en haut, les
+faces des deux côtés (le dessous en ocre, vu par un trou), les arêtes de bord
+en rouge et celles de trois faces ou plus en bleu ; en bas, son bilan et les
+nettoyages, un lien chacun : souder les sommets confondus, retirer les triangles
+dégénérés ou en double, les replis (sur une arête à trois faces ou plus, ne
+garder que les deux qui se prolongent), les îlots (morceaux de moins de 2 % du
+plus gros), boucher les trous d'au plus 8 arêtes, orienter les faces vers
+l'extérieur, ou tout à la fois. On modifie une copie de travail, à enregistrer
+ou abandonner ; fermé, le maillage devient une brique neuve.
+Les trois sections du panneau (profils, réseaux, maillages) se replient, et
+leurs listes passent sur plusieurs colonnes quand le panneau est assez large
+(5.10.1), comme dans le panneau Méca.
+
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
 outil, s'il en a un : l'alésage d'un cylindre peint sort usiné. Une union, une intersection ou une exclusion donne
@@ -408,6 +424,8 @@ Tout est en texte lisible, un fichier par objet, dans `/sdcard/Briques` :
     palette.txt                       les couleurs de sélection rapide du panneau Aspects
     procedures/<id>.procedure         une procédure : script Rhai et ses paramètres
     profils/<id>.profil               un profil 2D : segments droits et courbes de Bézier
+    reseaux/<id>.reseau               un réseau 3D : sommets et arêtes
+    maillages/<id>.maillage           un maillage à nettoyer, en mm (5.10)
     brouillons/                       les constructions en cours de modification
     import/                           les fichiers OBJ à importer, les niveaux exportés
     corbeille/                        ce qui a été supprimé, récupérable

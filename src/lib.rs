@@ -32,6 +32,7 @@ pub mod gles;
 pub mod import;
 pub mod glyphes;
 pub mod lod;
+pub mod maille;
 pub mod math;
 pub mod metrologie;
 pub mod pilote;
