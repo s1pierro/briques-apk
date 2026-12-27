@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.10.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.10.1/briques-5.10.1.apk)
+**Télécharger :** [briques-5.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.30/briques-5.30.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -311,6 +311,13 @@ parallèle à un plan d'axes qui rapproche le plus le maillage de son reflet (so
 translucide et gardé dans le fichier (`symetrie = z 69.6`). Le bilan compte les
 défauts du bord de chaque côté ; « Garder z < … » coupe au plan, garde ce côté
 et le complète par son reflet, soudé sur le plan.
+
+**Fermer l'ouverture** (5.30). Le bord propre, « Fermer l'ouverture » ferme la
+plus grande : son bord, vu dans son plan moyen, est découpé en triangles (par
+oreilles, puis au critère de Delaunay), affiné jusqu'à la taille des arêtes du
+bord, et le fond est tendu en membrane sur le bord. Avec un plan de symétrie,
+« Garder z < … » refait ensuite un fond symétrique. Fermé, le maillage devient
+une brique.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

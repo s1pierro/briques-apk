@@ -65,6 +65,8 @@ pub(super) enum Nettoyage {
     Dents,
     Encoches(f64),
     Lisser(f64, usize),
+    /// Fermer la plus grande ouverture (5.30).
+    Fermer,
 }
 
 enum GesteMaillage {
@@ -256,6 +258,10 @@ impl App {
             Nettoyage::Encoches(a) => {
                 let k = m.combler_encoches(a);
                 vec![format!("{k} encoche{} comblée{}", s(k), s(k))]
+            }
+            Nettoyage::Fermer => {
+                let (b, t, k) = m.fermer_ouverture()?;
+                vec![format!("ouverture de {b} arêtes fermée : {t} triangles et {k} sommet{} ajoutés", s(k))]
             }
             Nettoyage::Lisser(pas, passes) => {
                 let k = m.lisser_bord(pas, passes);
@@ -504,6 +510,12 @@ impl App {
                 Some(_) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Lisser(maille::PAS_LISSAGE, 1))),
                 None => {}
             }
+            // La fermeture (5.30), une fois le bord propre de préférence
+            let n = bilan.trous;
+            cx.note(&mut b, &format!("{n} ouverture{} : la plus grande se ferme par un fond tendu sur son bord.", if n > 1 { "s" } else { "" }));
+            if cx.liens(&mut b, lien(21), &["Fermer l'ouverture"]).is_some() {
+                geste = Some(GesteMaillage::Nettoyer(Nettoyage::Fermer));
+            }
         }
         // La symétrie (5.20)
         cx.section(&mut b, "SYMÉTRIE");
@@ -549,7 +561,7 @@ impl App {
                 geste = Some(GesteMaillage::Brique);
             }
         } else {
-            cx.note(&mut b, "Une brique se fait d'un volume fermé : la grande ouverture se fermera une fois son bord propre.");
+            cx.note(&mut b, "Une brique se fait d'un volume fermé (les briques ouvertes viendront ensuite) : rendre le bord propre, puis Fermer l'ouverture.");
         }
         cx.note(&mut b, "Souder : sommets confondus. Dégénérés : triangles sans aire ou en double. Replis : sur une arête à 3 faces ou plus, ne garder que les deux qui se prolongent. Îlots : morceaux de moins de 2 % du plus gros. Orienter : les faces vers l'extérieur.");
         cx.note(&mut b, "Bord : une dent (jaune) est un triangle à deux arêtes de bord ; en orange, les sommets en zigzag et les encoches (creux de moins de 60°). Lisser rapproche chaque sommet du bord du milieu de ses voisins, sur la surface, à répéter. Symétrie : garder le meilleur côté du plan et le refléter, soudé sur le plan.");
@@ -738,7 +750,7 @@ impl App {
                 Ok(self.etat_maille())
             }
             "maillage-nettoyer" => {
-                let aide = "maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter | dents | encoches [degrés] | lisser [pas] [passes]>";
+                let aide = "maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter | dents | encoches [degrés] | lisser [pas] [passes] | fermer>";
                 let nombre = |i: usize| m.get(i).map(|x| lire_nombre(x)).transpose();
                 let n = match m.get(1).map(|x| x.as_str()) {
                     Some("tout") => Nettoyage::Tout,
@@ -749,6 +761,7 @@ impl App {
                     Some("trous") => Nettoyage::Trous(nombre(2)?.map_or(maille::PETIT_TROU, |n| n.max(3.0) as usize)),
                     Some("orienter") => Nettoyage::Orienter,
                     Some("dents") => Nettoyage::Dents,
+                    Some("fermer") => Nettoyage::Fermer,
                     Some("encoches") => Nettoyage::Encoches(nombre(2)?.unwrap_or(maille::ENCOCHE)),
                     Some("lisser") => Nettoyage::Lisser(nombre(2)?.unwrap_or(maille::PAS_LISSAGE).clamp(0.0, 1.0), nombre(3)?.map_or(1, |n| n.clamp(1.0, 100.0) as usize)),
                     _ => return Err(aide.into()),

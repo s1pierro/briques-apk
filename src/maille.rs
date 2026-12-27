@@ -162,6 +162,74 @@ fn angle(a: P3, b: P3) -> f64 {
     norme(vectoriel(a, b)).atan2(scalaire(a, b)).to_degrees()
 }
 
+/// Le double de l'aire signée du triangle a b c dans le plan (positif : sens direct).
+fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt()
+}
+
+/// Les segments a–b et c–d se coupent-ils (hors bouts) ?
+fn se_coupent(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    orient(a, b, c) * orient(a, b, d) < 0.0 && orient(c, d, a) * orient(c, d, b) < 0.0
+}
+
+/// Le plus petit angle (radians) d'un triangle du plan.
+fn angle_min2(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    [(a, b, c), (b, c, a), (c, a, b)]
+        .iter()
+        .map(|(x, y, z)| {
+            let (p, q) = ([y[0] - x[0], y[1] - x[1]], [z[0] - x[0], z[1] - x[1]]);
+            (p[0] * q[1] - p[1] * q[0]).abs().atan2(p[0] * q[0] + p[1] * q[1])
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// d est-il dans le cercle de a b c (en sens direct) ?
+fn dans_cercle(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
+    let m = [a, b, c].map(|p| [p[0] - d[0], p[1] - d[1], (p[0] - d[0]).powi(2) + (p[1] - d[1]).powi(2)]);
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+/// Retourne les arêtes intérieures tant qu'elles enfreignent le critère de
+/// Delaunay (le bord, qui n'a qu'un triangle, ne bouge pas).
+fn retourner_delaunay(pts: &[[f64; 2]], tris: &mut [[usize; 3]], eps: f64, h: f64) {
+    for _ in 0..100 {
+        let mut aretes: HashMap<(usize, usize), usize> = HashMap::with_capacity(tris.len() * 3);
+        for (j, t) in tris.iter().enumerate() {
+            for k in 0..3 {
+                aretes.insert((t[k], t[(k + 1) % 3]), j);
+            }
+        }
+        let mut touches: HashSet<usize> = HashSet::new();
+        let mut cles: Vec<(usize, usize)> = aretes.keys().copied().collect();
+        cles.sort();
+        let mut n = 0;
+        for (a, b) in cles {
+            let (Some(&j), Some(&j2)) = (aretes.get(&(a, b)), aretes.get(&(b, a))) else { continue };
+            if touches.contains(&j) || touches.contains(&j2) {
+                continue;
+            }
+            let c = tris[j].into_iter().find(|x| *x != a && *x != b).unwrap_or(a);
+            let d = tris[j2].into_iter().find(|x| *x != a && *x != b).unwrap_or(a);
+            if dans_cercle(pts[a], pts[b], pts[c], pts[d]) > eps * h * h {
+                let (t1, t2) = ([a, d, c], [d, b, c]);
+                if orient(pts[t1[0]], pts[t1[1]], pts[t1[2]]) > eps && orient(pts[t2[0]], pts[t2[1]], pts[t2[2]]) > eps {
+                    tris[j] = t1;
+                    tris[j2] = t2;
+                    touches.extend([j, j2]);
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 {
+            break;
+        }
+    }
+}
+
 /// La normale (non unitaire) du triangle `t` parmi les sommets `ps`.
 fn normale_de(ps: &[P3], t: [u32; 3]) -> P3 {
     let [a, b, c] = t.map(|i| ps[i as usize]);
@@ -570,6 +638,124 @@ impl Maille {
         let pris: Vec<P3> = self.sommets.iter().zip(&emploi).filter(|(_, e)| **e).map(|(p, _)| *p).collect();
         let pas = (pris.len() / n.max(1)).max(1);
         pris.into_iter().step_by(pas).collect()
+    }
+
+    /// Ferme la plus grande ouverture (5.30). Son bord, projeté dans son plan
+    /// moyen, ne doit pas se croiser : il est découpé en triangles par oreilles
+    /// (la meilleure d'abord), retournés au critère de Delaunay, affinés par
+    /// leur centre jusqu'à une aire de h² (h : l'arête médiane du bord), puis
+    /// les sommets intérieurs sont tendus en membrane, le bord fixe. Rend le
+    /// nombre d'arêtes du bord, de triangles et de sommets ajoutés.
+    pub fn fermer_ouverture(&mut self) -> Result<(usize, usize, usize), String> {
+        self.reorienter();
+        let b = self.boucles().into_iter().max_by_key(|b| b.len()).ok_or("aucune ouverture : les bords ne forment pas de boucle")?;
+        let n = b.len();
+        if n < 3 {
+            return Err("ouverture trop petite".into());
+        }
+        if b.iter().collect::<HashSet<_>>().len() != n {
+            return Err("l'ouverture passe deux fois par un même sommet".into());
+        }
+        let p: Vec<P3> = b.iter().map(|&i| self.sommets[i as usize]).collect();
+        let c: P3 = std::array::from_fn(|k| p.iter().map(|x| x[k]).sum::<f64>() / n as f64);
+        // La normale de Newell : le bord dans l'ordre du bouchon tourne autour
+        let mut nn = [0.0; 3];
+        for k in 0..n {
+            let (a, q) = (p[k], p[(k + 1) % n]);
+            nn[0] += (a[1] - q[1]) * (a[2] + q[2]);
+            nn[1] += (a[2] - q[2]) * (a[0] + q[0]);
+            nn[2] += (a[0] - q[0]) * (a[1] + q[1]);
+        }
+        let nz = unitaire(nn);
+        if norme(nz) == 0.0 {
+            return Err("ouverture sans plan moyen".into());
+        }
+        let autre = if nz[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+        let u = unitaire(vectoriel(autre, nz));
+        let v = vectoriel(nz, u);
+        let mut pts: Vec<[f64; 2]> = p.iter().map(|x| [scalaire(moins(*x, c), u), scalaire(moins(*x, c), v)]).collect();
+        for i in 0..n {
+            for j in i + 2..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+                if se_coupent(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]) {
+                    return Err("vue dans son plan moyen, l'ouverture se croise elle-même : elle ne peut pas encore se fermer".into());
+                }
+            }
+        }
+        let mut l: Vec<f64> = (0..n).map(|k| dist2(pts[k], pts[(k + 1) % n])).collect();
+        l.sort_by(f64::total_cmp);
+        let h = l[n / 2].max(1e-9);
+        let eps = h * h * 1e-9;
+        // Les oreilles, la mieux formée d'abord
+        let mut reste: Vec<usize> = (0..n).collect();
+        let mut tris: Vec<[usize; 3]> = Vec::with_capacity(n * 4);
+        while reste.len() > 3 {
+            let m = reste.len();
+            let mut meilleure: Option<(f64, usize)> = None;
+            for k in 0..m {
+                let (a, s, z) = (reste[(k + m - 1) % m], reste[k], reste[(k + 1) % m]);
+                if orient(pts[a], pts[s], pts[z]) <= eps {
+                    continue;
+                }
+                let dedans = |x: usize| x != a && x != s && x != z && orient(pts[a], pts[s], pts[x]) >= -eps && orient(pts[s], pts[z], pts[x]) >= -eps && orient(pts[z], pts[a], pts[x]) >= -eps;
+                if reste.iter().any(|x| dedans(*x)) {
+                    continue;
+                }
+                let q = angle_min2(pts[a], pts[s], pts[z]);
+                if meilleure.is_none_or(|x| q > x.0) {
+                    meilleure = Some((q, k));
+                }
+            }
+            let (_, k) = meilleure.ok_or("l'ouverture ne se découpe pas en triangles")?;
+            let m = reste.len();
+            tris.push([reste[(k + m - 1) % m], reste[k], reste[(k + 1) % m]]);
+            reste.remove(k);
+        }
+        tris.push([reste[0], reste[1], reste[2]]);
+        retourner_delaunay(&pts, &mut tris, eps, h);
+        // L'affinage : chaque triangle trop grand est partagé par son centre
+        for _ in 0..40 {
+            let gros: Vec<usize> = (0..tris.len()).filter(|&j| orient(pts[tris[j][0]], pts[tris[j][1]], pts[tris[j][2]]) / 2.0 > h * h).collect();
+            if gros.is_empty() || pts.len() > 40 * n {
+                break;
+            }
+            for j in gros {
+                let t = tris[j];
+                pts.push(std::array::from_fn(|k| (pts[t[0]][k] + pts[t[1]][k] + pts[t[2]][k]) / 3.0));
+                let i = pts.len() - 1;
+                tris[j] = [t[0], t[1], i];
+                tris.push([t[1], t[2], i]);
+                tris.push([t[2], t[0], i]);
+            }
+            retourner_delaunay(&pts, &mut tris, eps, h);
+        }
+        // Le relèvement en 3D, puis la membrane (chaque sommet intérieur au
+        // milieu de ses voisins), le bord fixe
+        let mut q3: Vec<P3> = p.clone();
+        q3.extend(pts[n..].iter().map(|x| std::array::from_fn(|k| c[k] + x[0] * u[k] + x[1] * v[k])));
+        let mut voisins: Vec<HashSet<usize>> = vec![HashSet::new(); pts.len()];
+        for t in &tris {
+            for k in 0..3 {
+                voisins[t[k]].insert(t[(k + 1) % 3]);
+                voisins[t[k]].insert(t[(k + 2) % 3]);
+            }
+        }
+        for _ in 0..80 {
+            let avant = q3.clone();
+            for i in n..q3.len() {
+                let w = voisins[i].len().max(1) as f64;
+                q3[i] = std::array::from_fn(|k| voisins[i].iter().map(|&j| avant[j][k]).sum::<f64>() / w);
+            }
+        }
+        let base = self.sommets.len();
+        self.sommets.extend_from_slice(&q3[n..]);
+        let global = |x: usize| if x < n { b[x] } else { (base + x - n) as u32 };
+        let ajoutes = tris.len();
+        self.triangles.extend(tris.iter().map(|t| t.map(global)));
+        self.reorienter();
+        Ok((n, ajoutes, pts.len() - n))
     }
 
     /// Les écarts de symétrie (médian, 95 %, en mm) par rapport au plan `s`.
@@ -1389,5 +1575,17 @@ mod tests {
         assert_eq!(m.examen_bord().dents, vec![n]);
         assert_eq!(m.araser_dents(), 1);
         assert!(m.examen_bord().dents.is_empty());
+    }
+
+    #[test]
+    fn une_ouverture_se_ferme() {
+        let mut m = cube();
+        m.triangles.truncate(10);
+        let (bord, ajoutes, _) = m.fermer_ouverture().unwrap();
+        assert_eq!(bord, 4);
+        assert!(ajoutes >= 2);
+        let b = m.bilan();
+        assert!(b.ferme(), "{:?}", b);
+        assert!((b.volume - 1000.0).abs() < 1e-6, "{}", b.volume);
     }
 }
