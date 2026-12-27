@@ -1253,7 +1253,17 @@ impl Maille {
     pub fn vers_brique(&self) -> Result<crate::modele::Maillage, String> {
         let b = self.bilan();
         if !b.ferme() {
-            return Err(format!("« {} » n'est pas un volume fermé ({}) : une brique ne peut pas encore le recevoir", self.nom, b.defauts().join(", ")));
+            // Ouvert (5.40) : une surface, gardée telle quelle, sans volume
+            let mut m = self.clone();
+            m.compacter();
+            if m.triangles.is_empty() {
+                return Err(format!("« {} » n'a aucun triangle", self.nom));
+            }
+            if crate::csg::ferme(&m.triangles) {
+                return Err(format!("« {} » est fermé mais à reprendre ({}) : nettoyer d'abord", self.nom, b.defauts().join(", ")));
+            }
+            let sommets: Vec<P3> = m.sommets.iter().map(|p| p.map(|x| x * 0.01)).collect();
+            return Ok(crate::modele::Maillage { id: m.id.clone(), source: m.nom.clone(), sommets, triangles: m.triangles });
         }
         if b.volume <= 0.0 {
             return Err("volume négatif : réorienter d'abord".into());

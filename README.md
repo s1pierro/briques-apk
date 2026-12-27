@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.30/briques-5.30.apk)
+**Télécharger :** [briques-5.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.40/briques-5.40.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -318,6 +318,15 @@ oreilles, puis au critère de Delaunay), affiné jusqu'à la taille des arêtes 
 bord, et le fond est tendu en membrane sur le bord. Avec un plan de symétrie,
 « Garder z < … » refait ensuite un fond symétrique. Fermé, le maillage devient
 une brique.
+
+**Briques ouvertes** (5.40). Un maillage ouvert devient aussi une brique
+(« Nouvelle brique ouverte ») : une surface, rendue des deux côtés, sans volume
+ni diagnostic. Elle se déplace, tourne, se met à l'échelle et se répète comme un
+volume. Unie ou en exclusion, elle reste telle quelle, juxtaposée à l'autre
+opérande ; soustraite ou intersectée, elle n'est pas un outil : les surfaces de
+a restent entières, celles de b disparaissent. Elle ne compte dans aucun volume,
+et le cache des rendus la garde telle quelle. Slots, assemblage et méca ne
+changent pas.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

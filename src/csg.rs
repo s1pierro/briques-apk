@@ -15,7 +15,7 @@ use crate::booleens::{self, Op, Volume};
 use crate::modele::{Arbre, Etape};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// cos et sin de `n / d` quarts de tour, exacts aux multiples d'un quart de tour (les
 /// faces restent ainsi exactement coplanaires d'une primitive à l'autre).
@@ -341,10 +341,132 @@ pub fn pave_arrondi(x: f64, y: f64, z: f64, r: f64, segs: usize) -> Solide {
     orienter(Solide { sommets, faces })
 }
 
+/// Une surface ouverte (5.40) : des triangles qui ne ferment pas de volume, tels
+/// qu'un maillage ouvert les donne. Elle est portée à côté du volume : déplacée,
+/// tournée, répétée comme lui ; à l'union et à l'exclusion, les surfaces des deux
+/// opérandes sont juxtaposées ; à la soustraction et à l'intersection, `b` est un
+/// outil : celles de `a` restent entières, celles de `b` disparaissent. Rendue des
+/// deux côtés, sans volume ni diagnostic.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surface {
+    pub sommets: Vec<[f64; 3]>,
+    pub triangles: Vec<[u32; 3]>,
+    pub aspect: u16,
+}
+
+pub type Surfaces = Arc<Vec<Surface>>;
+
+/// Les triangles ferment-ils un volume (chaque arête bordée par deux faces) ?
+pub fn ferme(triangles: &[[u32; 3]]) -> bool {
+    let mut n: HashMap<(u32, u32), u32> = HashMap::with_capacity(triangles.len() * 2);
+    for t in triangles {
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            *n.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    !triangles.is_empty() && n.values().all(|x| *x == 2)
+}
+
+/// Les surfaces `s` transformées par `f` (`miroir` : l'orientation s'inverse).
+fn transformer_surfaces(s: &[Surface], f: impl Fn([f64; 3]) -> [f64; 3], miroir: bool) -> Vec<Surface> {
+    s.iter()
+        .map(|x| Surface { sommets: x.sommets.iter().map(|p| f(*p)).collect(), triangles: if miroir { x.triangles.iter().map(|t| [t[0], t[2], t[1]]).collect() } else { x.triangles.clone() }, aspect: x.aspect })
+        .collect()
+}
+
+/// Les surfaces `s` placées par l'étape `e`, comme `placer` le fait d'un volume
+/// (une échelle nulle les efface).
+pub fn placer_surfaces(e: &Etape, s: Vec<Surface>) -> Vec<Surface> {
+    let (t, ro, sc) = (e.translation, e.rotation, e.echelle);
+    if s.is_empty() || (t == [0.0; 3] && ro == [0.0; 3] && sc == [1.0; 3]) {
+        return s;
+    }
+    if sc.contains(&0.0) {
+        return Vec::new();
+    }
+    let (cx, sx) = degres(ro[0]);
+    let (cy, sy) = degres(ro[1]);
+    let (cz, sz) = degres(ro[2]);
+    let f = |p: [f64; 3]| {
+        let p = [p[0] + t[0], p[1] + t[1], p[2] + t[2]];
+        let p = [p[0], p[1] * cx - p[2] * sx, p[1] * sx + p[2] * cx];
+        let p = [p[0] * cy + p[2] * sy, p[1], -p[0] * sy + p[2] * cy];
+        let p = [p[0] * cz - p[1] * sz, p[0] * sz + p[1] * cz, p[2]];
+        [p[0] * sc[0], p[1] * sc[1], p[2] * sc[2]]
+    };
+    transformer_surfaces(&s, f, sc[0] * sc[1] * sc[2] < 0.0)
+}
+
+/// Les triangles d'un rendu (5.40) : ceux du volume, puis ceux des surfaces
+/// ouvertes, des deux côtés (le revers à peine en retrait, pour ne pas se battre
+/// avec l'endroit).
+pub fn triangles_rendu(v: Option<&Volume>, s: &[Surface]) -> (Vec<[f64; 3]>, Vec<[usize; 3]>, Vec<u16>) {
+    let (mut ps, mut tris, mut asp) = v.map(booleens::triangles_aspects).unwrap_or_default();
+    if s.is_empty() {
+        return (ps, tris, asp);
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in s.iter().flat_map(|x| &x.sommets) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let diag = (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt();
+    let retrait = if diag.is_finite() { diag * 4e-4 } else { 0.0 };
+    for x in s {
+        let base = ps.len();
+        ps.extend_from_slice(&x.sommets);
+        for t in &x.triangles {
+            tris.push(t.map(|i| base + i as usize));
+            asp.push(x.aspect);
+        }
+        for t in &x.triangles {
+            let [a, b, c] = t.map(|i| x.sommets[i as usize]);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if l == 0.0 {
+                continue;
+            }
+            let k = ps.len();
+            for p in [a, c, b] {
+                ps.push(std::array::from_fn(|i| p[i] - n[i] / l * retrait));
+            }
+            tris.push([k, k + 1, k + 2]);
+            asp.push(x.aspect);
+        }
+    }
+    (ps, tris, asp)
+}
+
+/// Le rendu d'un volume et de surfaces ouvertes (5.40), recentré comme `maillage_centre`.
+pub fn maillage_rendu(v: Option<&Volume>, s: &[Surface], palette: &Palette, centre: Option<[f32; 3]>) -> Maillage {
+    let (ps, tris, asp) = triangles_rendu(v, s);
+    maillage_de(&ps, &tris, &asp, palette, centre)
+}
+
+/// La boîte d'un volume et de surfaces ouvertes.
+pub fn boite_rendu(v: Option<&Volume>, s: &[Surface]) -> Option<([f64; 3], [f64; 3])> {
+    let mut b = v.and_then(crate::diagnostic::boite);
+    for p in s.iter().flat_map(|x| &x.sommets) {
+        b = Some(match b {
+            None => (*p, *p),
+            Some((lo, hi)) => (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k]))),
+        });
+    }
+    b
+}
+
 /// Le résultat de l'évaluation d'un arbre : le volume (`None` : vide) et ce qui a été
 /// rencontré en chemin.
 pub struct Evaluation {
     pub volume: Option<Volume>,
+    /// Les surfaces ouvertes de la racine (5.40).
+    pub surfaces: Surfaces,
     pub remarques: Vec<String>,
     /// Le volume de chaque étape calculée, dans l'ordre de la liste : (id, nom,
     /// genre, volume).
@@ -358,6 +480,8 @@ struct Eval<'a> {
     /// Les aspects de l'arbre (`modele::aspects_de`).
     aspects: Vec<String>,
     faits: HashMap<usize, Option<Volume>>,
+    /// Les surfaces ouvertes de chaque étape calculée (5.40).
+    ouvertes: HashMap<usize, Surfaces>,
     remarques: Vec<String>,
     /// Les remarques sans le nom de leur étape, dans le même ordre : celles d'une
     /// étape sont gardées avec son volume, et reprises sous son nom du moment.
@@ -418,7 +542,7 @@ impl<T: Clone> Rangement<T> {
 pub struct Memoire {
     /// Augmenté à chaque évaluation : ce qui a servi le plus récemment reste.
     pub tour: u64,
-    volumes: Rangement<(Option<Volume>, Vec<String>)>,
+    volumes: Rangement<(Option<Volume>, Vec<String>, Surfaces)>,
     pub diagnostics: Rangement<crate::diagnostic::Diagnostic>,
     /// Les faces confondues des deux opérandes, et s'ils sont identiques.
     pub communes: Rangement<(Vec<crate::diagnostic::Commune>, bool)>,
@@ -431,6 +555,12 @@ impl Memoire {
     pub fn volume(&mut self, k: u64) -> Option<Option<Volume>> {
         let t = self.tour;
         self.volumes.prendre(k, t).map(|x| x.0)
+    }
+
+    /// Les surfaces ouvertes de l'étape d'empreinte `k`, si elle a été calculée.
+    pub fn surfaces(&mut self, k: u64) -> Option<Surfaces> {
+        let t = self.tour;
+        self.volumes.prendre(k, t).map(|x| x.2)
     }
 }
 
@@ -569,9 +699,67 @@ impl Eval<'_> {
         self.brutes.push(s);
     }
 
+    /// L'aspect de la chose : son rang dans les aspects de l'arbre, plus 1.
+    fn rang_aspect(&self, e: &Etape) -> u16 {
+        if e.aspect.is_empty() { 0 } else { self.aspects.iter().position(|a| *a == e.aspect).map_or(0, |k| k as u16 + 1) }
+    }
+
+    /// Les surfaces ouvertes de l'étape `i`, avant son placement (5.40) : ses
+    /// renvois sont déjà calculés.
+    fn surfaces_de(&self, i: usize) -> Vec<Surface> {
+        let arbre = self.arbre;
+        let e = &arbre.etapes[i];
+        let de = |cle: &str| -> Vec<Surface> {
+            e.renvois
+                .iter()
+                .find(|(k, _)| k == cle)
+                .and_then(|(_, id)| arbre.etapes.iter().position(|x| &x.id == id))
+                .filter(|&j| j < i)
+                .and_then(|j| self.ouvertes.get(&j))
+                .map(|s| Vec::clone(s))
+                .unwrap_or_default()
+        };
+        let n = |k: &str, d: f64| e.nombre(k).unwrap_or(d);
+        match e.genre.as_str() {
+            "maillage" => match arbre.maillage(&e.maillage) {
+                Some(m) if !ferme(&m.triangles) => vec![Surface { sommets: m.sommets.clone(), triangles: m.triangles.clone(), aspect: self.rang_aspect(e) }],
+                _ => Vec::new(),
+            },
+            "union" | "xor" => {
+                let mut s = de("a");
+                s.extend(de("b"));
+                s
+            }
+            "subtract" | "intersect" => de("a"),
+            "repeat" => {
+                let base = de("src");
+                if base.is_empty() {
+                    return base;
+                }
+                let fois = n("n", 2.0).round().max(1.0) as usize;
+                let d = [n("dx", 0.0), n("dy", 0.0), n("dz", 0.0)];
+                let ro = [n("rx", 0.0), n("ry", 0.0), n("rz", 0.0)];
+                let un_axe = ro.iter().filter(|x| **x != 0.0).count() <= 1;
+                let pas = rotation_xyz(ro);
+                let mut m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                let mut r = base.clone();
+                for k in 1..fois {
+                    let k = k as f64;
+                    m = if un_axe { rotation_xyz(ro.map(|x| k * x)) } else { produit(&pas, &m) };
+                    let f = |p: [f64; 3]| {
+                        let q: [f64; 3] = std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2]);
+                        [q[0] + k * d[0], q[1] + k * d[1], q[2] + k * d[2]]
+                    };
+                    r.extend(transformer_surfaces(&base, f, false));
+                }
+                r
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn primitive(&mut self, e: &Etape, f: Solide) -> Option<Volume> {
-        // L'aspect de la chose : son rang dans les aspects de l'arbre, plus 1
-        let aspect = if e.aspect.is_empty() { 0 } else { self.aspects.iter().position(|a| *a == e.aspect).map_or(0, |k| k as u16 + 1) };
+        let aspect = self.rang_aspect(e);
         match booleens::volume_f64_en(&f.sommets, &f.faces, aspect) {
             Ok(v) => Some(v),
             Err(x) => {
@@ -659,11 +847,12 @@ impl Eval<'_> {
                 let t = m.tour;
                 m.volumes.prendre(k, t)
             });
-            if let Some((v, brutes)) = repris {
-                for s in brutes {
-                    self.remarque(e, s);
+            if let Some((v, brutes, s)) = repris {
+                for x in brutes {
+                    self.remarque(e, x);
                 }
                 self.faits.insert(i, v.clone());
+                self.ouvertes.insert(i, s);
                 return v;
             }
         }
@@ -674,7 +863,8 @@ impl Eval<'_> {
                 let brutes = self.brutes[debut..].to_vec();
                 if let Ok(mut m) = m.lock() {
                     let t = m.tour;
-                    m.volumes.ranger(k, &e.id, (v.clone(), brutes), t);
+                    let s = self.ouvertes.get(&i).cloned().unwrap_or_default();
+                    m.volumes.ranger(k, &e.id, (v.clone(), brutes, s), t);
                 }
             }
         }
@@ -731,6 +921,8 @@ impl Eval<'_> {
                 }
             }
             "maillage" => match arbre.maillage(&e.maillage) {
+                // Ouvert : une surface, sans volume (5.40)
+                Some(m) if !ferme(&m.triangles) => None,
                 Some(m) => self.primitive(e, Solide { sommets: m.sommets.clone(), faces: m.triangles.iter().map(|t| t.to_vec()).collect() }),
                 None => {
                     self.remarque(e, format!("maillage {} absent de la brique", e.maillage));
@@ -859,7 +1051,9 @@ impl Eval<'_> {
                 None
             }
         };
+        let s = placer_surfaces(e, self.surfaces_de(i));
         let v = v.and_then(|v| self.placer(e, v));
+        self.ouvertes.insert(i, Arc::new(s));
         self.faits.insert(i, v.clone());
         v
     }
@@ -974,19 +1168,26 @@ fn evaluer_avec(a: &Arbre, suivi: Option<&Suivi>, finesse: Finesse, memoire: Opt
         m.tour += 1;
     }
     let cles = empreintes(a, finesse);
-    let mut ev = Eval { arbre: a, aspects: crate::modele::aspects_de(a), faits: HashMap::new(), remarques: Vec::new(), brutes: Vec::new(), suivi, finesse, cles, memoire };
-    let volume = match a.etapes.iter().position(|e| e.id == a.racine) {
-        Some(i) => ev.calculer(i),
+    let mut ev = Eval { arbre: a, aspects: crate::modele::aspects_de(a), faits: HashMap::new(), ouvertes: HashMap::new(), remarques: Vec::new(), brutes: Vec::new(), suivi, finesse, cles, memoire };
+    let (volume, surfaces) = match a.etapes.iter().position(|e| e.id == a.racine) {
+        Some(i) => {
+            let v = ev.calculer(i);
+            (v, ev.ouvertes.get(&i).cloned().unwrap_or_default())
+        }
         None => {
             ev.remarques.push(format!("racine {} absente", a.racine));
-            None
+            (None, Surfaces::default())
         }
     };
+    if !surfaces.is_empty() {
+        let n: usize = surfaces.iter().map(|s| s.triangles.len()).sum();
+        ev.remarques.push(format!("surface ouverte ({n} triangles) : rendue des deux côtés, sans volume ni diagnostic"));
+    }
     let mut faits: Vec<(usize, Volume)> = ev.faits.into_iter().filter_map(|(i, v)| Some((i, v?))).collect();
     faits.sort_by_key(|(i, _)| *i);
     let empreintes = faits.iter().filter_map(|(i, _)| Some((a.etapes[*i].id.clone(), *ev.cles.get(*i)?))).collect();
     let etapes = faits.into_iter().map(|(i, v)| (a.etapes[i].id.clone(), if a.etapes[i].nom.is_empty() { a.etapes[i].id.clone() } else { a.etapes[i].nom.clone() }, a.etapes[i].genre.clone(), v)).collect();
-    Evaluation { volume, remarques: ev.remarques, etapes, empreintes }
+    Evaluation { volume, surfaces, remarques: ev.remarques, etapes, empreintes }
 }
 
 /// Ce que la vue 3D dessine d'une brique : 11 nombres par sommet (position, normale,

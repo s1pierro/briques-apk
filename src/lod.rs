@@ -8,7 +8,7 @@
 //! nombre de triangles, le résumé du diagnostic et les remarques du calcul. Les
 //! coordonnées sont celles de la recette (sans recentrage).
 
-use crate::booleens::{self, Volume};
+use crate::booleens::Volume;
 use crate::modele::Brique;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -58,10 +58,12 @@ pub fn valide(chemin: &Path, empreinte: &str) -> bool {
 /// temporaire renommé : un `.obj` lu est toujours entier.
 /// Les faces sont groupées par aspect (`usemtl <id>`, `brique` pour les neutres) ;
 /// `noms` sont les aspects de l'arbre, `palette` leurs teintes (pour `brique.mtl`).
-pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, noms: &[String], palette: &crate::csg::Palette, diagnostic: Option<&crate::diagnostic::Diagnostic>, remarques: &[String]) -> Result<(), String> {
+/// Le volume et les surfaces ouvertes (5.40, écrites des deux côtés) d'un rendu.
+#[allow(clippy::too_many_arguments)]
+pub fn ecrire(chemin: &Path, empreinte: &str, v: Option<&Volume>, surfaces: &[crate::csg::Surface], noms: &[String], palette: &crate::csg::Palette, diagnostic: Option<&crate::diagnostic::Diagnostic>, remarques: &[String]) -> Result<(), String> {
     let dir = chemin.parent().ok_or("chemin sans dossier")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let (ps, tris, aspects) = booleens::triangles_aspects(v);
+    let (ps, tris, aspects) = crate::csg::triangles_rendu(v, surfaces);
     // Les triangles rangés par aspect
     let mut ordre: Vec<usize> = (0..tris.len()).collect();
     ordre.sort_by_key(|&k| aspects[k]);
@@ -73,6 +75,9 @@ pub fn ecrire(chemin: &Path, empreinte: &str, v: &Volume, noms: &[String], palet
     if let Some(d) = diagnostic {
         let _ = writeln!(s, "# diagnostic {}", d.resume().replace('\n', " "));
         let _ = writeln!(s, "# mesures {}", coder(d));
+    }
+    if v.is_none() {
+        let _ = writeln!(s, "# ouverte");
     }
     for r in remarques {
         let _ = writeln!(s, "# remarque {}", r.replace('\n', " "));
@@ -119,12 +124,15 @@ pub struct Lu {
     pub aspects: Vec<String>,
     pub diagnostic: Option<crate::diagnostic::Diagnostic>,
     pub remarques: Vec<String>,
+    /// Une brique sans volume, faite de surfaces ouvertes seules (5.40) : rien à
+    /// diagnostiquer.
+    pub ouverte: bool,
 }
 
 /// Relit un `.obj` écrit par `ecrire`, s'il porte cette empreinte.
 pub fn lire(chemin: &Path, empreinte: &str) -> Option<Lu> {
     let texte = std::fs::read_to_string(chemin).ok()?;
-    let mut lu = Lu { sommets: Vec::new(), triangles: Vec::new(), aspects: Vec::new(), diagnostic: None, remarques: Vec::new() };
+    let mut lu = Lu { sommets: Vec::new(), triangles: Vec::new(), aspects: Vec::new(), diagnostic: None, remarques: Vec::new(), ouverte: false };
     let mut bonne = false;
     let mut groupe = String::new();
     for l in texte.lines() {
@@ -135,6 +143,8 @@ pub fn lire(chemin: &Path, empreinte: &str) -> Option<Lu> {
             }
         } else if let Some(x) = l.strip_prefix("# mesures ") {
             lu.diagnostic = decoder(x);
+        } else if l == "# ouverte" {
+            lu.ouverte = true;
         } else if let Some(x) = l.strip_prefix("usemtl ") {
             groupe = if x.trim() == "brique" { String::new() } else { x.trim().to_string() };
         } else if let Some(x) = l.strip_prefix("# remarque ") {

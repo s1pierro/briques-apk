@@ -449,6 +449,14 @@ fn en_place(a: &Arbre, id: &str, mut v: Volume) -> Option<Volume> {
     Some(v)
 }
 
+/// Les surfaces ouvertes de l'étape `id` à leur place dans la brique (5.40).
+fn surfaces_en_place(a: &Arbre, id: &str, mut s: Vec<csg::Surface>) -> Vec<csg::Surface> {
+    for anc in ancetres(a, id) {
+        s = csg::placer_surfaces(anc, s);
+    }
+    s
+}
+
 /// Ce que modifie un champ du modeleur, dans l'étape choisie.
 #[derive(Clone, Debug, PartialEq)]
 enum Champ {
@@ -1136,7 +1144,7 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
         // détail des étapes, une anomalie ses étapes en défaut) le calcul suit.
         let mut montre = false;
         if let Some((c, lu)) = cache.as_ref().and_then(|c| Some((c, crate::lod::lire(&c.chemin, &c.empreinte)?))) {
-            let complet = c.suffit && lu.diagnostic.as_ref().is_some_and(|d| d.anomalies() == 0);
+            let complet = c.suffit && (lu.ouverte || lu.diagnostic.as_ref().is_some_and(|d| d.anomalies() == 0));
             let noms = crate::modele::aspects_de(&arbre);
             let aspects: Vec<u16> = lu.aspects.iter().map(|a| noms.iter().position(|x| x == a).map_or(0, |k| k as u16 + 1)).collect();
             let maillage = Some(Arc::new(csg::maillage_de(&lu.sommets, &lu.triangles, &aspects, &palette, None))).filter(|m| m.triangles > 0);
@@ -1187,27 +1195,33 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                 // repris de la mémoire, sans réévaluer la brique ; sinon évalués
                 let cles = csg::empreintes(&arbre, csg::Finesse::niveau(0));
                 let cle = |x: &str| arbre.etapes.iter().position(|y| y.id == x).and_then(|i| cles.get(i).copied());
-                let repris = |x: &str| -> Option<Option<Volume>> { mem?.lock().ok()?.volume(cle(x)?) };
+                // Le volume et les surfaces ouvertes (5.40), repris ensemble
+                let repris = |x: &str| -> Option<(Option<Volume>, csg::Surfaces)> {
+                    let k = cle(x)?;
+                    let mut m = mem?.lock().ok()?;
+                    Some((m.volume(k)?, m.surfaces(k)?))
+                };
                 let mut remarques = Vec::new();
                 let racine = repris(&arbre.racine).unwrap_or_else(|| {
                     let e = evaluer(&arbre.racine);
                     remarques = e.remarques;
-                    e.volume
+                    (e.volume, e.surfaces)
                 });
-                let propre = repris(id).unwrap_or_else(|| {
+                let (propre, propres) = repris(id).unwrap_or_else(|| {
                     let e = evaluer(id);
                     remarques.extend(e.remarques);
-                    e.volume
+                    (e.volume, e.surfaces)
                 });
                 // Arrêtée en route : le volume est incomplet
                 if arrete() {
                     return None;
                 }
                 phase("maillage", 0);
-                let centre = racine.as_ref().and_then(diagnostic::boite).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
+                let centre = csg::boite_rendu(racine.0.as_ref(), &racine.1).map(|(lo, hi)| std::array::from_fn(|i| ((lo[i] + hi[i]) / 2.0) as f32));
                 // À sa place dans la brique (une chose libre n'a pas d'ancêtre)
                 let vol = propre.and_then(|v| en_place(&arbre, id, v));
-                let maillage = vol.as_ref().map(|v| Arc::new(csg::maillage_centre(v, &palette, centre))).filter(|m| m.triangles > 0);
+                let surf = surfaces_en_place(&arbre, id, Vec::clone(&propres));
+                let maillage = Some(Arc::new(csg::maillage_rendu(vol.as_ref(), &surf, &palette, centre))).filter(|m| m.triangles > 0);
                 let diag = vol.as_ref().map(|v| diagnostiquer(cle(id).map(|k| cle_en_place(&arbre, id, k)), &format!("{id}@place"), v));
                 return Some(Rendu { maillage, remarques, diagnostic: diag, ..Default::default() });
             }
@@ -1217,7 +1231,7 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                 return None;
             }
             phase("maillage", 0);
-            let maillage = e.volume.as_ref().map(|v| Arc::new(csg::maillage(v, &palette))).filter(|m| m.triangles > 0);
+            let maillage = Some(Arc::new(csg::maillage_rendu(e.volume.as_ref(), &e.surfaces, &palette, None))).filter(|m| m.triangles > 0);
             // Montrer tout de suite (si le cache ne l'a pas déjà fait) ; les
             // diagnostics suivent
             if !montre {
@@ -1313,8 +1327,8 @@ fn calculer(arbre: Arbre, palette: csg::Palette, toutes: bool, etape: Option<Str
                 }
             }
             // Le niveau 0 mis en cache (une brique enregistrée du catalogue)
-            if let (Some(c), Some(v)) = (cache.as_ref().filter(|c| c.ecrire && !arrete()), e.volume.as_ref()) {
-                if let Err(x) = crate::lod::ecrire(&c.chemin, &c.empreinte, v, &crate::modele::aspects_de(&arbre), &palette, diag.as_ref(), &e.remarques) {
+            if let Some(c) = cache.as_ref().filter(|c| c.ecrire && !arrete() && (e.volume.is_some() || !e.surfaces.is_empty())) {
+                if let Err(x) = crate::lod::ecrire(&c.chemin, &c.empreinte, e.volume.as_ref(), &e.surfaces, &crate::modele::aspects_de(&arbre), &palette, diag.as_ref(), &e.remarques) {
                     crate::android::log(&format!("cache des rendus : {x}"));
                 }
             }
@@ -2621,7 +2635,12 @@ impl App {
                     None => types.push((sl.type_id.clone(), sl.compte() * n)),
                 }
             }
-            let vol = self.rendus.get(&cle(b)).and_then(|r| r.diagnostic.as_ref()).map(|d| d.volume * *n as f64);
+            // Une brique ouverte (une surface sans volume, 5.40) compte pour rien
+            let vol = self.rendus.get(&cle(b)).and_then(|r| match &r.diagnostic {
+                Some(d) => Some(d.volume * *n as f64),
+                None if r.maillage.is_some() && !r.diagnostics_en_cours => Some(0.0),
+                None => None,
+            });
             volume = volume.zip(vol).map(|(a, x)| a + x);
         }
         types.sort_by(|a, b| b.1.cmp(&a.1));
@@ -4086,12 +4105,12 @@ impl App {
                 if csg::arrete(Some(&suivi)) {
                     return;
                 }
-                if let Some(v) = &e.volume {
-                    let d = diagnostic::diagnostiquer(v);
+                if e.volume.is_some() || !e.surfaces.is_empty() {
+                    let d = e.volume.as_ref().map(diagnostic::diagnostiquer);
                     if csg::arrete(Some(&suivi)) {
                         return;
                     }
-                    if let Err(x) = crate::lod::ecrire(&chemin, &empreinte, v, &crate::modele::aspects_de(arbre), &palette, Some(&d), &e.remarques) {
+                    if let Err(x) = crate::lod::ecrire(&chemin, &empreinte, e.volume.as_ref(), &e.surfaces, &crate::modele::aspects_de(arbre), &palette, d.as_ref(), &e.remarques) {
                         crate::android::log(&format!("cache des rendus : {x}"));
                     }
                 }

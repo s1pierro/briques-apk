@@ -560,8 +560,13 @@ impl App {
             if cx.liens(&mut b, lien(13), &["Nouvelle brique"]).is_some() {
                 geste = Some(GesteMaillage::Brique);
             }
+        } else if bilan.bords > 0 || bilan.replis > 0 {
+            if cx.liens(&mut b, lien(13), &["Nouvelle brique ouverte"]).is_some() {
+                geste = Some(GesteMaillage::Brique);
+            }
+            cx.note(&mut b, "Une brique ouverte est une surface : rendue des deux côtés, sans volume ni diagnostic. Unie, elle reste telle quelle ; soustraite ou intersectée, elle disparaît (elle n'est pas un outil). Pour un volume : rendre le bord propre, puis Fermer l'ouverture.");
         } else {
-            cx.note(&mut b, "Une brique se fait d'un volume fermé (les briques ouvertes viendront ensuite) : rendre le bord propre, puis Fermer l'ouverture.");
+            cx.note(&mut b, "Fermé mais à reprendre : nettoyer avant d'en faire une brique.");
         }
         cx.note(&mut b, "Souder : sommets confondus. Dégénérés : triangles sans aire ou en double. Replis : sur une arête à 3 faces ou plus, ne garder que les deux qui se prolongent. Îlots : morceaux de moins de 2 % du plus gros. Orienter : les faces vers l'extérieur.");
         cx.note(&mut b, "Bord : une dent (jaune) est un triangle à deux arêtes de bord ; en orange, les sommets en zigzag et les encoches (creux de moins de 60°). Lisser rapproche chaque sommet du bord du milieu de ses voisins, sur la surface, à répéter. Symétrie : garder le meilleur côté du plan et le refléter, soudé sur le plan.");
