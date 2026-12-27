@@ -324,7 +324,7 @@ impl App {
         }
         self.graine = graine;
         let r = self.creer_brique(&nom, arbre)?;
-        Ok(format!("{r} ; origine {} : déplacée de {} mm", self.maille_origine.nom(), d.map(|x| fr(x)).join(" · ")))
+        Ok(format!("{} ; origine {} : déplacée de {} mm", r.trim_end_matches('.'), self.maille_origine.nom(), d.map(|x| fr((x * 10.0).round() / 10.0)).join(" · ")))
     }
 
     /// Le nom du maillage choisi, ou la position de son plan de symétrie (l'étape
@@ -355,6 +355,15 @@ impl App {
             o.push((p.clone(), math::scale(1.0), 0.3));
         }
         o
+    }
+
+    /// Dans la scène du mode Maillage (5.60) : l'origine de la future brique
+    /// (selon l'origine choisie et le plan de symétrie), puis celle du fichier.
+    pub(super) fn origines_maillage(&self) -> Option<([f32; 3], [f32; 3])> {
+        let c = self.maille_copie.as_ref()?;
+        let d = c.affichage.decalage;
+        let t = maille::decalage(c.bilan.boite, c.maille.symetrie, self.maille_origine);
+        Some((std::array::from_fn(|i| (-t[i] * 0.01) as f32 - d[i]), std::array::from_fn(|i| -d[i])))
     }
 
     /// La clé de cadrage d'une cellule Maillage : elle se cadre à chaque
@@ -458,6 +467,12 @@ impl App {
             }
             return;
         };
+        let _ = copie;
+        // Les axes à l'origine de la future brique, le repère d'orientation (5.60)
+        if zone.h > 3.0 * cx.commande() && zone.w > 3.0 * cx.commande() {
+            self.dessiner_axes(cx, f, zone);
+        }
+        let Some(copie) = self.maille_copie.as_ref() else { return };
         let (nom, bilan, modifie) = (copie.maille.nom.clone(), copie.bilan.clone(), copie.modifie);
         let (id_maille, symetrie, ecarts, cotes) = (copie.maille.id.clone(), copie.maille.symetrie, copie.ecarts, copie.cotes);
         let boite = bilan.boite;
@@ -465,7 +480,8 @@ impl App {
         // La légende des teintes, en bas à gauche de la vue
         let (h, marge) = ((cx.commande() * 0.8).round(), cx.ecart());
         if zone.h > 3.0 * h {
-            let mut x = zone.x + marge;
+            // À droite du repère d'orientation (5.60)
+            let mut x = zone.x + 2.0 * marge + 64.0 * dp;
             let y = zone.bottom() - marge - 8.0 * dp;
             for (t, teinte) in [("bord", maille::TEINTES[2]), ("à reprendre", maille::TEINTES[5]), ("dent", maille::TEINTES[4]), ("3 faces et plus", maille::TEINTES[3]), ("dessous", maille::TEINTES[1])] {
                 let c: Color = [(teinte[0] * 255.0) as u8, (teinte[1] * 255.0) as u8, (teinte[2] * 255.0) as u8, 255];

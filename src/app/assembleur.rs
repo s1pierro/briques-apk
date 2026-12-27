@@ -1667,13 +1667,16 @@ impl App {
         if v.libre() || v.a_charger.is_some() {
             return Vec::new();
         }
+        // Un type qu'une liaison relie (du catalogue, ou embarquée) : sans liaison,
+        // un slot ne fait aucune jonction (5.60.1)
+        let lie = |t: &str| c.meca().map_or(&[][..], |m| m.liaisons.as_slice()).iter().chain(&v.assemblage.liaisons).any(|l| l.paires.iter().any(|(a, b)| a == t || b == t));
         v.assemblage
             .briques
             .iter()
             .filter(|b| v.assemblage.instances.iter().any(|i| i.brique == b.id))
             .filter_map(|b| {
                 let x = c.brique(&b.id)?;
-                (x.modifiee != b.modifiee).then(|| (b.id.clone(), if b.nom.is_empty() { b.id.clone() } else { b.nom.clone() }, slots_changes(b, x)))
+                (x.modifiee != b.modifiee).then(|| (b.id.clone(), if b.nom.is_empty() { b.id.clone() } else { b.nom.clone() }, slots_changes(b, x, &lie)))
             })
             .collect()
     }
@@ -1819,9 +1822,11 @@ impl App {
 /// `nouvelle` dans une construction (3.30) : un de ses slots a disparu, ou changé
 /// de type, de position, d'orientation ou de répétitions. Un slot ajouté ne gêne
 /// pas (rien ne s'y accroche encore).
-pub(super) fn slots_changes(ancienne: &Brique, nouvelle: &Brique) -> Vec<String> {
+/// Un slot dont l'ancien type n'a aucune liaison (`lie` faux) ne bloque rien :
+/// il ne pouvait faire aucune jonction (5.60.1).
+pub(super) fn slots_changes(ancienne: &Brique, nouvelle: &Brique, lie: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut r = Vec::new();
-    for s in &ancienne.slots {
+    for s in ancienne.slots.iter().filter(|s| lie(&s.type_id)) {
         let Some(n) = nouvelle.slots.iter().find(|x| x.id == s.id) else {
             r.push(format!("slot {} a été supprimé", s.id));
             continue;

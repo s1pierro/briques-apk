@@ -2013,14 +2013,24 @@ impl App {
         let (dp, couleurs) = (cx.dp, cx.couleurs());
         let avec_alpha = |col: Color, a: f32| -> Color { [col[0], col[1], col[2], (col[3] as f32 * a) as u8] };
         cx.clip(Some(c));
-        let decalage = self
-            .verse_de(f)
-            .and_then(|v| v.edition.as_ref())
-            .and_then(|e| self.rendus.get(&self.cle_prete(e.cle())))
-            .and_then(|r| r.maillage.as_ref())
-            .map(|m| m.decalage);
-        if let (true, Some(d)) = (cel.axes, decalage) {
-            let o = [-d[0], -d[1], -d[2]];
+        // Le mode Maillage (5.60) : à l'origine de la future brique, et une croix
+        // à celle du fichier
+        let maillage = self.mode(f) == MODE_MAILLAGE;
+        let (origine, fichier) = if maillage {
+            match self.origines_maillage() {
+                Some((o, x)) => (Some(o), Some(x)),
+                None => (None, None),
+            }
+        } else {
+            let decalage = self
+                .verse_de(f)
+                .and_then(|v| v.edition.as_ref())
+                .and_then(|e| self.rendus.get(&self.cle_prete(e.cle())))
+                .and_then(|r| r.maillage.as_ref())
+                .map(|m| m.decalage);
+            (decalage.map(|d| [-d[0], -d[1], -d[2]]), None)
+        };
+        if let (true, Some(o)) = (cel.axes, origine) {
             let [l, pas, taille] = self.gizmo;
             // Un point de la scène à l'écran, avec sa profondeur ; rien derrière l'œil
             let proj = |p: [f32; 3]| -> Option<([f32; 2], f32)> {
@@ -2075,6 +2085,15 @@ impl App {
             if let Some((q, _)) = proj(o) {
                 let r = 3.5 * dp;
                 cx.dl.rrect(Rect::new(q[0] - r, q[1] - r, 2.0 * r, 2.0 * r), r, avec_alpha(couleurs.texte, 0.55));
+            }
+            // L'origine du fichier, si elle diffère : une croix grise
+            if let Some(x) = fichier.filter(|x| (0..3).any(|i| (x[i] - o[i]).abs() > 1e-4)) {
+                if let Some((q, _)) = proj(x) {
+                    let (e, coul) = (7.0 * dp, avec_alpha(couleurs.texte, 0.45));
+                    cx.dl.line([q[0] - e, q[1] - e], [q[0] + e, q[1] + e], 1.5 * dp, coul);
+                    cx.dl.line([q[0] - e, q[1] + e], [q[0] + e, q[1] - e], 1.5 * dp, coul);
+                    cx.text_at(q[0] + e + 3.0 * dp, q[1] - 7.0 * dp, "fichier", 11.5, coul);
+                }
             }
         }
         // Le repère d'orientation, dans le coin bas gauche

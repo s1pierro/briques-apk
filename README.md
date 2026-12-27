@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.50.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.50/briques-5.50.apk)
+**Télécharger :** [briques-5.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.60.1/briques-5.60.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -334,6 +334,12 @@ la boîte) ou base (centrée en X et Z, le plus bas en Y à 0, par défaut). Un 
 de symétrie passe alors par l'origine. Le décalage va dans le « déplacer » de
 l'étape maillage : le maillage reste celui de la bibliothèque, tourne autour de
 sa nouvelle origine, et « déplacer » à 0 le remet à la place du fichier.
+
+**Repère du mode Maillage** (5.60). La vue montre les axes du Modeleur (X, Y,
+Z gradués en unités de brique, 1 = 100 mm) à l'origine de la future brique :
+ils suivent l'origine choisie et le plan de symétrie. Une croix grise marque
+l'origine du fichier quand elle diffère. Le repère d'orientation, en bas à
+gauche, montre ou cache les axes.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
