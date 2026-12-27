@@ -267,7 +267,11 @@ fn ligne_icone(cx: &mut Cx, b: &mut Body, id: Id, texte: &str, icone: Icon, coul
 /// qui l'utilise ne s'y ajoute (une boucle). Rend le nouveau dépli au toucher d'une
 /// ligne repliable, et ce qu'il faut ajouter.
 #[allow(clippy::too_many_arguments)]
-fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbre, choses: &[Chose], haut: &str, bibliotheque: &[crate::procedure::Procedure]) -> (Option<Option<Depli>>, Option<Quoi>) {
+/// Les maillages de la bibliothèque, et l'origine où les placer (5.70).
+type Maillages<'a> = (&'a [Arc<crate::maille::Maille>], crate::import::Origine);
+
+#[allow(clippy::too_many_arguments)]
+fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbre, choses: &[Chose], haut: &str, bibliotheque: &[crate::procedure::Procedure], maillages: Maillages) -> (Option<Option<Depli>>, Option<Quoi>) {
     let lien = |k: usize| sub_id(id, k);
     let (mut depli, mut quoi) = (None, None);
     for (k, (sg, t)) in [(Signe::Ajoute, "Union"), (Signe::Retire, "Soustraction"), (Signe::Garde, "Intersection"), (Signe::Exclut, "Exclusion")].into_iter().enumerate() {
@@ -288,6 +292,14 @@ fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbr
             let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
             if let Some(k) = cx.liens_serres(b, lien(3), &l) {
                 quoi = Some(Quoi::Operation(sg, Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+            }
+        }
+        // Les maillages de la bibliothèque, ouverts ou fermés (5.70)
+        if !maillages.0.is_empty() {
+            cx.note(b, &format!("maillage (origine {}) :", maillages.1.nom()));
+            let l: Vec<&str> = maillages.0.iter().map(|m| m.nom.as_str()).collect();
+            if let Some(k) = cx.liens_serres(b, lien(5), &l) {
+                quoi = Some(Quoi::Operation(sg, Autre::Maillage(maillages.0[k].clone(), maillages.1)));
             }
         }
         // Pas de boucle : rien de ce qui utilise déjà la chose
@@ -332,7 +344,7 @@ fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbr
 /// pour une chose choisie par son titre, « Ajouter » après sa dernière étape.
 /// Posée en (x, largeur, y) ; rend le bas.
 #[allow(clippy::too_many_arguments)]
-fn rangee_ajout(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), ou: Ou, f: CelluleId, menu: Option<&MenuRecette>, s: &LigneChoisie, a: &Arbre, choses: &[Chose], bibliotheque: &[crate::procedure::Procedure], geste: &mut Option<GesteRecette>) -> f32 {
+fn rangee_ajout(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), ou: Ou, f: CelluleId, menu: Option<&MenuRecette>, s: &LigneChoisie, a: &Arbre, choses: &[Chose], bibliotheque: &[crate::procedure::Procedure], maillages: Maillages, geste: &mut Option<GesteRecette>) -> f32 {
     // La chose et le libellé : « Insérer » entre deux étapes, « Ajouter » après
     // la dernière
     let (haut, texte) = if ou == Ou::Fin {
@@ -358,7 +370,7 @@ fn rangee_ajout(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), ou: Ou, f
     if let Some(d) = ouvert {
         // Le bloc, en retrait sous sa rangée
         (b.x, b.w) = (x + 14.0 * dp, w - 14.0 * dp);
-        let (depli, quoi) = bloc_ajout(cx, b, base, d, a, choses, &haut, bibliotheque);
+        let (depli, quoi) = bloc_ajout(cx, b, base, d, a, choses, &haut, bibliotheque, maillages);
         if let Some(d) = depli {
             *geste = Some(GesteRecette::Menu(Some(MenuRecette::Ajout(ou, d))));
         }
@@ -1266,6 +1278,7 @@ impl App {
         let bibliotheque: Vec<crate::procedure::Procedure> = self.catalogue.as_ref().map(|c| c.procedures.clone()).unwrap_or_default();
         let profils_bib = self.bibliotheque_profils();
         let reseaux_bib = self.bibliotheque_reseaux();
+        let maillages_bib = self.bibliotheque_maillages();
         let reperes: Vec<String> = self.metro.reperes.iter().map(|r| r.nom.clone()).collect();
         if menu == Some(MenuRecette::Nouvelle) {
             cx.note(&mut b, "La nouvelle chose commence par :");
@@ -1282,6 +1295,14 @@ impl App {
                 let l: Vec<&str> = bibliotheque.iter().map(|p| p.nom.as_str()).collect();
                 if let Some(k) = cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, 100_000 + f as usize), &l) {
                     geste = Some(GesteRecette::Nouvelle(Autre::Procedure(Arc::new(bibliotheque[k].clone()))));
+                }
+            }
+            // Ou par un maillage de la bibliothèque, ouvert ou fermé (5.70)
+            if !maillages_bib.is_empty() {
+                cx.note(&mut b, &format!("ou par un maillage (origine {}) :", self.maille_origine.nom()));
+                let l: Vec<&str> = maillages_bib.iter().map(|m| m.nom.as_str()).collect();
+                if let Some(k) = cx.liens(&mut b, sub_id(NOUVELLE_CHOSE, 300_000 + f as usize), &l) {
+                    geste = Some(GesteRecette::Nouvelle(Autre::Maillage(maillages_bib[k].clone(), self.maille_origine)));
                 }
             }
             if !choses.is_empty() {
@@ -1407,7 +1428,7 @@ impl App {
                     // Insérer avant la ligne choisie : sa rangée d'ajout au-dessus d'elle
                     let y_avant = y;
                     if let (true, Some(s)) = (designee, &sel) {
-                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Avant, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Avant, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
                     }
                     let rect = Rect::new(x + 12.0 * dp, y, lc - 12.0 * dp, h_ligne);
                     if designee {
@@ -1454,14 +1475,14 @@ impl App {
                         let y0 = y_avant;
                         y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &reperes);
                         // Après l'étape choisie et son atelier : insérer après elle
-                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
                         bloc = Some((y0, y));
                     }
                 }
                 // La chose choisie par son titre : « Ajouter » après sa dernière étape
                 if let (true, Some(s)) = (titre_choisi, &sel) {
                     let y0 = y;
-                    y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Fin, f, menu.as_ref(), s, a, &choses, &bibliotheque, &mut geste);
+                    y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Fin, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
                     if matches!(menu, Some(MenuRecette::Ajout(Ou::Fin, _))) {
                         bloc = Some((y0, y));
                     }
@@ -1845,7 +1866,7 @@ impl App {
     /// Pour le pilote : recette [aucune | ligne <chose> <ligne, 0 : le titre> |
     /// signe <+|-|&> | ajouter <+|-|&> <primitive | chose n> | ajouter
     /// <deplacer|tourner|echelle|repeter> | retirer | voir | racine |
-    /// nouvelle <primitive | procedure id | chose n> | dissoudre].
+    /// nouvelle <primitive | procedure id | maillage id|nom | chose n> | dissoudre].
     /// Retirer le titre d'une chose libre la supprime. Les valeurs se
     /// règlent avec la commande valeur.
     pub(super) fn piloter_recette(&mut self, m: &[String]) -> Result<String, String> {
@@ -1889,6 +1910,12 @@ impl App {
         let arg = |k: usize| m.get(k).map(String::as_str).ok_or_else(|| format!("argument {k} manquant"));
         let numero = |k: usize| -> Result<usize, String> { arg(k)?.parse::<usize>().map_err(|_| format!("« {} » : un numéro", m[k])) };
         let chose = |n: usize| choses.get(n.wrapping_sub(1)).ok_or(format!("pas de chose {n}"));
+        // Un maillage de la bibliothèque, par son id ou son nom (les mots à partir de k)
+        let maille = |k: usize| -> Result<Autre, String> {
+            let n = m.get(k..).map(|x| x.join(" ")).unwrap_or_default();
+            let x = self.bibliotheque_maillages().into_iter().find(|x| x.id == n || x.nom == n).ok_or(format!("pas de maillage « {n} » dans la bibliothèque"))?;
+            Ok(Autre::Maillage(x, self.maille_origine))
+        };
         // Ce qu'ajoute « ajouter » ou « inserer », lu à partir de l'argument d
         let lire_quoi = |d: usize| -> Result<Quoi, String> {
             Ok(match arg(d)? {
@@ -1902,7 +1929,8 @@ impl App {
                         "chose" => Quoi::Operation(sg, Autre::Etape(a.etapes[chose(numero(d + 2)?)?.etape].id.clone())),
                         p if structure::PRIMITIVES.contains(&p) => Quoi::Operation(sg, Autre::Primitive(p.into())),
                         "procedure" => Quoi::Operation(sg, Autre::Procedure(Arc::new(self.procedure(arg(d + 2)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(d + 2)?))?))),
-                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
+                        "maillage" => Quoi::Operation(sg, maille(d + 2)?),
+                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id>, maillage <id|nom> ou chose <n>", structure::PRIMITIVES.join(", "))),
                     }
                 }
             })
@@ -1933,7 +1961,8 @@ impl App {
                 p if structure::PRIMITIVES.contains(&p) => GesteRecette::Nouvelle(Autre::Primitive(p.into())),
                 "procedure" => GesteRecette::Nouvelle(Autre::Procedure(Arc::new(self.procedure(arg(3)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(3)?))?))),
                 "chose" => GesteRecette::Nouvelle(Autre::Etape(a.etapes[chose(numero(3)?)?.etape].id.clone())),
-                p => return Err(format!("« {p} » : une primitive ({}), procedure <id> ou chose <n>", structure::PRIMITIVES.join(", "))),
+                "maillage" => GesteRecette::Nouvelle(maille(3)?),
+                p => return Err(format!("« {p} » : une primitive ({}), procedure <id>, maillage <id|nom> ou chose <n>", structure::PRIMITIVES.join(", "))),
             },
             "voir" => GesteRecette::VoirChose,
             "racine" => GesteRecette::Racine,
@@ -1942,7 +1971,7 @@ impl App {
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()

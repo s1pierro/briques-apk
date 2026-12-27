@@ -203,6 +203,24 @@ pub enum Autre {
     Etape(String),
     /// Une étape neuve qui exécute cette procédure (de la bibliothèque).
     Procedure(Arc<crate::procedure::Procedure>),
+    /// Une étape neuve faite de ce maillage de la bibliothèque, ouvert ou fermé,
+    /// placée à cette origine (5.70).
+    Maillage(Arc<crate::maille::Maille>, crate::import::Origine),
+}
+
+/// Une étape `maillage` neuve (5.70) : le maillage est copié dans l'arbre s'il n'y
+/// est pas (une copie déjà là est gardée), et placé par son « déplacer » à
+/// l'origine voulue, comme le fait le mode Maillage.
+fn neuve_maillage(a: &mut Arbre, id: String, m: &crate::maille::Maille, o: crate::import::Origine) -> Result<Etape, String> {
+    if a.maillage(&m.id).is_none() {
+        a.maillages.push(Arc::new(m.vers_brique()?));
+    }
+    let d = crate::maille::decalage(m.boite(), m.symetrie, o);
+    let mut e = neuve(id, "maillage");
+    e.nom = m.nom.clone();
+    e.maillage = m.id.clone();
+    e.translation = d.map(|x| (x * 0.01 * 1e6).round() / 1e6);
+    Ok(e)
 }
 
 /// Une étape `procedure` neuve : les valeurs par défaut de la procédure, son
@@ -232,6 +250,7 @@ fn creer(a: &mut Arbre, autre: &Autre, graine: &mut u64) -> Result<Option<String
         Autre::Primitive(g) if PRIMITIVES.contains(&g.as_str()) => neuve(pid.clone(), g),
         Autre::Primitive(g) => return Err(format!("primitive inconnue : {g}")),
         Autre::Procedure(p) => neuve_procedure(a, pid.clone(), p),
+        Autre::Maillage(m, o) => neuve_maillage(a, pid.clone(), m, *o)?,
         Autre::Etape(_) => unreachable!(),
     };
     a.etapes.push(e);
@@ -265,7 +284,7 @@ pub fn combiner(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, graine:
     } else if BOOLEENS.contains(&op) {
         o.renvois.push(("a".into(), id.into()));
         match autre {
-            Some(x @ (Autre::Primitive(_) | Autre::Procedure(_))) => {
+            Some(x @ (Autre::Primitive(_) | Autre::Procedure(_) | Autre::Maillage(..))) => {
                 let pid = creer(a, &x, graine)?.ok_or("opérande manquant")?;
                 o.renvois.push(("b".into(), pid.clone()));
                 choisir = pid;
@@ -464,7 +483,7 @@ pub fn ajouter_en_fin(a: &mut Arbre, id: &str, op: &str, autre: Option<Autre>, g
     if enveloppe(&a.etapes[i]) {
         let b = match (op, autre) {
             ("repeat", _) => None,
-            (_, Some(x @ (Autre::Primitive(_) | Autre::Procedure(_)))) => creer(a, &x, graine)?,
+            (_, Some(x @ (Autre::Primitive(_) | Autre::Procedure(_) | Autre::Maillage(..)))) => creer(a, &x, graine)?,
             (_, Some(Autre::Etape(b))) => {
                 position(a, &b)?;
                 if ascendants(a, id).contains(&b) {
@@ -610,7 +629,7 @@ pub fn nouvelle_chose(a: &mut Arbre, debut: &Autre, graine: &mut u64) -> Result<
             position(a, c)?;
             marquer_depart(a, c, graine)
         }
-        _ => creer(a, debut, graine)?.ok_or("une chose neuve commence par une primitive, une procédure ou une chose")?,
+        _ => creer(a, debut, graine)?.ok_or("une chose neuve commence par une primitive, une procédure, un maillage ou une chose")?,
     };
     let id = nouvel_id(a, graine);
     let mut e = neuve(id.clone(), "union");

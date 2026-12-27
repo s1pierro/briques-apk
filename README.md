@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.60.1/briques-5.60.1.apk)
+**Télécharger :** [briques-5.70.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.70/briques-5.70.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -340,6 +340,13 @@ Z gradués en unités de brique, 1 = 100 mm) à l'origine de la future brique :
 ils suivent l'origine choisie et le plan de symétrie. Une croix grise marque
 l'origine du fichier quand elle diffère. Le repère d'orientation, en bas à
 gauche, montre ou cache les axes.
+
+**Maillages dans la recette** (5.70). Dans le mode Recette, une nouvelle chose
+peut commencer par un maillage de la bibliothèque, ouvert ou fermé, et Union,
+Soustraction, Intersection et Exclusion proposent aussi la liste des maillages.
+Le maillage est copié dans la brique (une copie déjà là est gardée) et placé à
+l'origine choisie dans le mode Maillage (base par défaut), par le « déplacer »
+de son étape.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
