@@ -78,12 +78,18 @@ impl App {
         let valeurs: Vec<String> = procedure::valeurs(&p, &essai).into_iter().map(|(n, v)| format!("{n}={v}")).collect();
         // Les profils qu'elle reçoit, tels que la bibliothèque les a (copie de
         // travail du mode Profil comprise)
-        let ids = procedure::profils_de(&p, &procedure::valeurs(&p, &essai));
-        let profils: Vec<Arc<crate::profil::Profil>> = ids.iter().filter_map(|id| self.profil_vu(id)).collect();
-        let mut texte_profils: String = profils.iter().map(|x| crate::profil::ecrire(x)).collect();
-        // Et les réseaux (copie de travail du mode Réseau comprise)
+        // Et les réseaux (copie de travail du mode Réseau comprise), avec les
+        // profils de leurs sections (6.50)
         let ids = procedure::reseaux_de(&p, &procedure::valeurs(&p, &essai));
         let reseaux: Vec<Arc<crate::reseau::Reseau>> = ids.iter().filter_map(|id| self.reseau_vu(id)).collect();
+        let mut ids = procedure::profils_de(&p, &procedure::valeurs(&p, &essai));
+        for s in reseaux.iter().flat_map(|r| r.sections.iter()) {
+            if !ids.contains(&s.profil) {
+                ids.push(s.profil.clone());
+            }
+        }
+        let profils: Vec<Arc<crate::profil::Profil>> = ids.iter().filter_map(|id| self.profil_vu(id)).collect();
+        let mut texte_profils: String = profils.iter().map(|x| crate::profil::ecrire(x)).collect();
         texte_profils.extend(reseaux.iter().map(|x| crate::reseau::ecrire(x)));
         let cle = format!("{}|{:x}|{}|{k}|{:x}", p.id, empreinte(&p.texte), valeurs.join(";"), empreinte(&texte_profils));
         Some((cle, p, essai, k, profils, reseaux))

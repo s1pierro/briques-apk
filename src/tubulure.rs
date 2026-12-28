@@ -265,9 +265,9 @@ struct Anneau {
 }
 
 /// Les sections d'un chemin, dont les places `pts` (les sommets intérieurs
-/// avec leur rang dans le réseau). `rmax` : le rayon englobant du profil, pour
-/// refuser un coude qui se replierait sur lui-même.
-fn anneaux(r: &Reseau, pts: &[(P3, Option<usize>)], cyclique: bool, rmax: f64, seg: usize) -> Result<Vec<Anneau>, String> {
+/// avec leur rang dans le réseau), et sa longueur. `rmax` : le rayon englobant
+/// du profil, pour refuser un coude qui se replierait sur lui-même.
+fn anneaux(r: &Reseau, pts: &[(P3, Option<usize>)], cyclique: bool, rmax: f64, seg: usize) -> Result<(Vec<Anneau>, f64), String> {
     let der = pts.len() - 1;
     let t0 = unit(sub(pts[1].0, pts[0].0));
     let haut = if t0[1].abs() > 0.99 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
@@ -332,6 +332,7 @@ fn anneaux(r: &Reseau, pts: &[(P3, Option<usize>)], cyclique: bool, rmax: f64, s
     (u, v) = transporter(u, v, t, tl);
     t = tl;
     pousser(&mut l, pts[der].0, u, v, t, None);
+    let total = l[l.len() - 1].s;
     if cyclique {
         // Le repère revenu au départ a tourné autour de la tangente : l'écart
         // est réparti le long du chemin, puis la dernière section (le départ)
@@ -348,7 +349,7 @@ fn anneaux(r: &Reseau, pts: &[(P3, Option<usize>)], cyclique: bool, rmax: f64, s
         }
         l.pop();
     }
-    Ok(l)
+    Ok((l, total))
 }
 
 /// La maille d'un chemin de sections : le profil posé sur chacune, les côtés,
@@ -476,7 +477,7 @@ pub fn tubulure(r: &Reseau, ext: &[[f64; 2]], int: Option<&[[f64; 2]]>, seg: usi
             let der = s.len() - 1;
             s.iter().enumerate().map(|(i, &v)| (if i == 0 || i == der { centres[v] } else { place(v) }, Some(v))).collect()
         };
-        let l = anneaux(r, &pts, ch.cyclique, rmax, seg)?;
+        let (l, _) = anneaux(r, &pts, ch.cyclique, rmax, seg)?;
         if l.len() < 2 {
             continue;
         }
@@ -498,6 +499,261 @@ pub fn tubulure(r: &Reseau, ext: &[[f64; 2]], int: Option<&[[f64; 2]]>, seg: usi
         }
     }
     Ok(plan)
+}
+
+// ── Balayage à sections (6.50) ──────────────────────────────────────────────
+
+/// Le chemin unique d'un réseau sans nœud, densifié : ses places (les sommets
+/// avec leur rang ; une boucle part du milieu de sa première arête) et s'il
+/// boucle.
+fn chaine(r: &Reseau) -> Result<(Vec<(P3, Option<usize>)>, bool), String> {
+    if let Some(d) = r.defauts().first() {
+        return Err(format!("réseau « {} » : {d}", r.nom));
+    }
+    if let Some(d) = r.defaut_chaine() {
+        return Err(format!("réseau « {} » : {d}", r.nom));
+    }
+    let pass = passages(r);
+    let ch = chemins(r, &pass);
+    let [ch] = &ch[..] else { return Err(format!("réseau « {} » : {} chemins, une seule chaîne attendue", r.nom, ch.len())) };
+    let place = |v: usize| r.sommets[v].p;
+    let s = &ch.sommets;
+    let pts = if ch.cyclique {
+        let m = mul(add(place(s[0]), place(s[1])), 0.5);
+        let mut l = vec![(m, None)];
+        l.extend(s[1..].iter().map(|&v| (place(v), Some(v))));
+        l.push((m, None));
+        l
+    } else {
+        s.iter().map(|&v| (place(v), Some(v))).collect()
+    };
+    Ok((pts, ch.cyclique))
+}
+
+/// Le contour `l` (sens direct) décalé de `d` vers l'extérieur (vers
+/// l'intérieur si `d` est négatif) : chaque point poussé le long de la
+/// bissectrice de ses deux côtés, à la distance `d` de chacun.
+fn decaler(l: &[[f64; 2]], d: f64) -> Vec<[f64; 2]> {
+    let n = l.len();
+    (0..n)
+        .map(|i| {
+            let (a, p, b) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n]);
+            let normale = |x: [f64; 2], y: [f64; 2]| {
+                let (dx, dy) = (y[0] - x[0], y[1] - x[1]);
+                let h = dx.hypot(dy).max(1e-12);
+                [dy / h, -dx / h]
+            };
+            let (n1, n2) = (normale(a, p), normale(p, b));
+            let s = [n1[0] + n2[0], n1[1] + n2[1]];
+            let h = s[0].hypot(s[1]);
+            let m = if h < 1e-9 { n1 } else { [s[0] / h, s[1] / h] };
+            let k = (d / (m[0] * n1[0] + m[1] * n1[1]).max(0.25)).clamp(-4.0 * d.abs(), 4.0 * d.abs());
+            [p[0] + m[0] * k, p[1] + m[1] * k]
+        })
+        .collect()
+}
+
+/// Le raccord des sections d'un balayage (6.50.1) : lisse, une courbe par
+/// toutes les sections, à pente continue et sans dépasser ses voisines
+/// (interpolation monotone de Fritsch et Carlson) ; droit, des cônes d'une
+/// section à la suivante.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Raccord {
+    Lisse,
+    Droit,
+}
+
+/// Les pentes (d/ds) de chaque coordonnée de chaque point aux stations
+/// (abscisse, profil) rangées : nulles en raccord droit (inutiles), monotones
+/// en raccord lisse.
+fn pentes(stations: &[(f64, Vec<[f64; 2]>)], raccord: Raccord) -> Vec<Vec<[f64; 2]>> {
+    let n = stations.len();
+    let m = stations.first().map_or(0, |x| x.1.len());
+    let mut r = vec![vec![[0.0; 2]; m]; n];
+    if raccord == Raccord::Droit || n < 2 {
+        return r;
+    }
+    let h: Vec<f64> = (0..n - 1).map(|k| stations[k + 1].0 - stations[k].0).collect();
+    for i in 0..m {
+        for c in 0..2 {
+            let y = |k: usize| stations[k].1[i][c];
+            let d: Vec<f64> = (0..n - 1).map(|k| if h[k] > 1e-9 { (y(k + 1) - y(k)) / h[k] } else { 0.0 }).collect();
+            r[0][i][c] = d[0];
+            r[n - 1][i][c] = d[n - 2];
+            for k in 1..n - 1 {
+                let (a, b) = (d[k - 1], d[k]);
+                r[k][i][c] = if a * b <= 0.0 || h[k - 1] <= 1e-9 || h[k] <= 1e-9 {
+                    0.0
+                } else {
+                    let (w1, w2) = (2.0 * h[k] + h[k - 1], h[k] + 2.0 * h[k - 1]);
+                    (w1 + w2) / (w1 / a + w2 / b)
+                };
+            }
+        }
+    }
+    r
+}
+
+/// Le profil à l'abscisse `s` entre des stations (abscisse, profil) rangées,
+/// de pentes `m` (voir `pentes`).
+fn profil_en(stations: &[(f64, Vec<[f64; 2]>)], m: &[Vec<[f64; 2]>], raccord: Raccord, s: f64) -> Vec<[f64; 2]> {
+    let k = stations.iter().rposition(|x| x.0 <= s + 1e-9).unwrap_or(0);
+    let Some(b) = stations.get(k + 1).filter(|b| b.0 - stations[k].0 > 1e-9) else { return stations[k].1.clone() };
+    let a = &stations[k];
+    let h = b.0 - a.0;
+    let t = ((s - a.0) / h).clamp(0.0, 1.0);
+    match raccord {
+        Raccord::Droit => a.1.iter().zip(&b.1).map(|(p, q)| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]).collect(),
+        Raccord::Lisse => {
+            let (t2, t3) = (t * t, t * t * t);
+            let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, 3.0 * t2 - 2.0 * t3, t3 - t2);
+            (0..a.1.len()).map(|i| std::array::from_fn(|c| h00 * a.1[i][c] + h10 * h * m[k][i][c] + h01 * b.1[i][c] + h11 * h * m[k + 1][i][c])).collect()
+        }
+    }
+}
+
+/// La maille d'un chemin de sections dont chacune a son profil (tous au même
+/// nombre de points) ; ses bouts fermés s'il n'est pas cyclique.
+fn maille_variable(l: &[Anneau], profils: &[Vec<[f64; 2]>], cyclique: bool, allonge: (f64, f64)) -> Result<Maille, String> {
+    let n = profils[0].len();
+    let der = l.len() - 1;
+    let mut sommets: Vec<P3> = Vec::with_capacity(l.len() * n);
+    for (i, a) in l.iter().enumerate() {
+        let mut p = a.p;
+        if !cyclique && i == 0 {
+            p = sub(p, mul(a.t, allonge.0));
+        }
+        if !cyclique && i == der {
+            p = add(p, mul(a.t, allonge.1));
+        }
+        for q in &profils[i] {
+            let x = add(p, add(mul(a.u, q[0]), mul(a.v, q[1])));
+            sommets.push(match a.onglet {
+                Some(m) => add(x, mul(a.t, -dot(sub(x, p), m) / dot(a.t, m))),
+                None => x,
+            });
+        }
+    }
+    let s = |anneau: usize, k: usize| (anneau * n + k % n) as u32;
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    let tours = if cyclique { l.len() } else { l.len() - 1 };
+    for i in 0..tours {
+        let j = (i + 1) % l.len();
+        for k in 0..n {
+            faces.push(vec![s(i, k), s(i, k + 1), s(j, k + 1)]);
+            faces.push(vec![s(i, k), s(j, k + 1), s(j, k)]);
+        }
+    }
+    if !cyclique {
+        for (bout, rang) in [("de départ", 0), ("d'arrivée", der)] {
+            let tris = crate::profil::trianguler(&profils[rang]);
+            if tris.len() != n - 2 {
+                return Err(format!("la section {bout} n'est pas un contour simple"));
+            }
+            for t in tris {
+                faces.push(if rang == 0 { vec![s(0, t[2]), s(0, t[1]), s(0, t[0])] } else { vec![s(der, t[0]), s(der, t[1]), s(der, t[2])] });
+            }
+        }
+    }
+    Ok(Maille { sommets, faces })
+}
+
+/// Les sections d'un chemin redécoupées pour que deux voisines ne soient pas
+/// plus loin que `pas` : sur un tronçon droit, la section change en route.
+fn redecouper(l: &[Anneau], cyclique: bool, total: f64, pas: f64) -> Vec<Anneau> {
+    let mut r: Vec<Anneau> = Vec::with_capacity(l.len());
+    let tours = if cyclique { l.len() } else { l.len() - 1 };
+    for i in 0..tours {
+        let (a, b) = (l[i], l[(i + 1) % l.len()]);
+        let sb = if i + 1 == l.len() { total } else { b.s };
+        r.push(a);
+        let k = ((sb - a.s) / pas).ceil().max(1.0) as usize;
+        for j in 1..k {
+            let t = j as f64 / k as f64;
+            // Le repère du tronçon : celui de son arrivée
+            r.push(Anneau { p: add(a.p, mul(sub(b.p, a.p), t)), u: b.u, v: b.v, t: b.t, s: a.s + (sb - a.s) * t, onglet: None });
+        }
+    }
+    if !cyclique {
+        r.push(l[l.len() - 1]);
+    }
+    r
+}
+
+/// Le balayage du réseau `r` (une seule chaîne) : la section `base` aux deux
+/// bouts, et les `sections` (place de 0 à 1 le long du chemin, profil déjà à
+/// l'échelle), raccordées selon `raccord`. `epaisseur` > 0 : creux, chaque
+/// section rétrécie d'autant, ouvert aux bouts. `seg` : segments d'un quart de
+/// tour.
+pub fn balayage(r: &Reseau, base: &[[f64; 2]], sections: &[(f64, Vec<[f64; 2]>)], epaisseur: f64, raccord: Raccord, seg: usize) -> Result<Plan, String> {
+    let seg = seg.clamp(1, 64);
+    if let Some(d) = r.defauts().first() {
+        return Err(format!("réseau « {} » : {d}", r.nom));
+    }
+    let dense = r.densifier(seg);
+    let (pts, cyclique) = chaine(&dense)?;
+    // Les stations : la base aux bouts, sauf si une section y est posée
+    let mut st: Vec<(f64, Vec<[f64; 2]>)> = sections.to_vec();
+    st.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if !st.iter().any(|x| x.0 <= 1e-9) {
+        st.insert(0, (0.0, base.to_vec()));
+    }
+    if !st.iter().any(|x| x.0 >= 1.0 - 1e-9) {
+        st.push((1.0, base.to_vec()));
+    }
+    for (k, (f, p)) in st.iter().enumerate() {
+        preparer(p, &format!("section à {:.0} %", f * 100.0)).map_err(|e| if k == 0 && sections.is_empty() { format!("section de base : {e}") } else { e })?;
+    }
+    let profils = crate::profil::accorder(&st.iter().map(|x| x.1.clone()).collect::<Vec<_>>())?;
+    let rmax = profils.iter().map(|p| rayon_englobant(p)).fold(0.0, f64::max);
+    let (l, total) = anneaux(&dense, &pts, cyclique, rmax, seg)?;
+    if l.len() < 2 || total < 1e-9 {
+        return Err("chemin trop court".into());
+    }
+    let ext: Vec<(f64, Vec<[f64; 2]>)> = st.iter().zip(&profils).map(|(x, p)| (x.0 * total, p.clone())).collect();
+    // Sans section ajoutée, le profil ne change pas : pas besoin de redécouper
+    let l = if sections.is_empty() { l } else { redecouper(&l, cyclique, total, total / (6 * seg) as f64) };
+    let m = pentes(&ext, raccord);
+    let par_anneau: Vec<Vec<[f64; 2]>> = l.iter().map(|a| profil_en(&ext, &m, raccord, a.s)).collect();
+    let mut plan = Plan { exterieur: vec![maille_variable(&l, &par_anneau, cyclique, (0.0, 0.0))?], interieur: Vec::new() };
+    if epaisseur > 0.0 {
+        let int: Vec<(f64, Vec<[f64; 2]>)> = ext.iter().map(|(s, p)| (*s, decaler(p, -epaisseur))).collect();
+        for (s, p) in &int {
+            let simple = crate::profil::aire(p) > 0.0 && crate::profil::trianguler(p).len() == p.len() - 2;
+            if !simple {
+                return Err(format!("épaisseur de {epaisseur} mm trop grande pour la section à {:.0} %", s / total * 100.0));
+            }
+        }
+        let m = pentes(&int, raccord);
+        let par_anneau: Vec<Vec<[f64; 2]>> = l.iter().map(|a| profil_en(&int, &m, raccord, a.s)).collect();
+        let allonge = if cyclique { 0.0 } else { rmax * 0.25 + 0.5 };
+        plan.interieur.push(maille_variable(&l, &par_anneau, cyclique, (allonge, allonge))?);
+    }
+    Ok(plan)
+}
+
+/// Les repères (place, axe x et axe y du profil) aux places `fractions` (de 0 à
+/// 1) le long du chemin du réseau `r`, tels que le balayage les prend : pour
+/// dessiner ses sections.
+pub fn reperes(r: &Reseau, fractions: &[f64], seg: usize) -> Result<Vec<(P3, P3, P3)>, String> {
+    let dense = r.densifier(seg.clamp(1, 64));
+    let (pts, cyclique) = chaine(&dense)?;
+    let (l, total) = anneaux(&dense, &pts, cyclique, 0.0, seg.clamp(1, 64))?;
+    Ok(fractions
+        .iter()
+        .map(|f| {
+            let s = f.clamp(0.0, 1.0) * total;
+            let i = l.iter().rposition(|a| a.s <= s + 1e-9).unwrap_or(0);
+            let a = l[i];
+            let (b, sb) = match l.get(i + 1) {
+                Some(b) => (*b, b.s),
+                None if cyclique => (l[0], total),
+                None => return (a.p, a.u, a.v),
+            };
+            let t = if sb - a.s > 1e-9 { (s - a.s) / (sb - a.s) } else { 0.0 };
+            (add(a.p, mul(sub(b.p, a.p), t)), b.u, b.v)
+        })
+        .collect())
 }
 
 /// Un chemin de points (x, y, z) en réseau : chaque point intérieur cintré au

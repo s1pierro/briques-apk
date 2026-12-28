@@ -154,6 +154,12 @@ enum GesteReseau {
     FondOpacite(f64),
     FondChoisir(bool),
     FondOrigine,
+    /// Les sections du balayage (6.50) : en ajouter une, en retirer une, ouvrir
+    /// (ou fermer) la liste des profils d'une section, lui donner un profil.
+    AjouterSection,
+    RetirerSection(usize),
+    OuvrirSection(Option<usize>),
+    ProfilSection(usize, String),
     Relier(usize),
     Renoncer,
     Couper(usize),
@@ -491,6 +497,29 @@ impl App {
                     Ok(())
                 })
             }
+            Champ::SectionPosition(i) => {
+                let x = lire_nombre(t.trim_end_matches('%').trim())?;
+                if !(0.0..=100.0).contains(&x) {
+                    return Err("une place de 0 à 100 %".into());
+                }
+                let i = *i;
+                self.modifier_reseau_copie(|r| {
+                    r.sections.get_mut(i).ok_or("section inconnue")?.position = net(x);
+                    r.ranger_sections();
+                    Ok(())
+                })
+            }
+            Champ::SectionEchelle(i) => {
+                let x = lire_nombre(&t)?;
+                if x <= 0.0 {
+                    return Err("une échelle positive".into());
+                }
+                let i = *i;
+                self.modifier_reseau_copie(|r| {
+                    r.sections.get_mut(i).ok_or("section inconnue")?.echelle = net(x);
+                    Ok(())
+                })
+            }
             Champ::CalageReseau => {
                 let d = lire_nombre(&t)?;
                 self.appliquer_calage_reseau(d)
@@ -554,6 +583,32 @@ impl App {
                     fd.slot = None;
                 }
                 self.reseau_choix_slot = false;
+            }
+            GesteReseau::AjouterSection => {
+                let k = self.ajouter_section()?;
+                return Ok(Some(format!("Section {} ajoutée.", k + 1)));
+            }
+            GesteReseau::RetirerSection(i) => {
+                self.modifier_reseau_copie(|r| {
+                    if i >= r.sections.len() {
+                        return Err("section inconnue".into());
+                    }
+                    r.sections.remove(i);
+                    Ok(())
+                })?;
+                self.reseau_section = None;
+            }
+            GesteReseau::OuvrirSection(i) => self.reseau_section = i,
+            GesteReseau::ProfilSection(i, id) => {
+                let p = self.profil_vu(&id).ok_or(format!("profil inconnu : {id}"))?;
+                if !p.ferme || p.contours(1).len() > 1 {
+                    return Err(format!("« {} » : une section veut un profil fermé d'un seul contour", p.nom));
+                }
+                self.modifier_reseau_copie(|r| {
+                    r.sections.get_mut(i).ok_or("section inconnue")?.profil = id;
+                    Ok(())
+                })?;
+                self.reseau_section = None;
             }
             GesteReseau::Renoncer => {}
             GesteReseau::Couper(j) => {
@@ -689,6 +744,27 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Ajoute une section au balayage du réseau choisi (6.50) : au milieu du plus
+    /// grand intervalle libre, du profil et de l'échelle de sa voisine ; renvoie
+    /// son rang.
+    fn ajouter_section(&mut self) -> Result<usize, String> {
+        let profils = self.bibliotheque_profils();
+        let defaut = profils.iter().find(|p| p.id == "pf-cercle").or_else(|| profils.iter().find(|p| p.ferme)).map(|p| p.id.clone()).ok_or("aucun profil fermé dans la bibliothèque")?;
+        let k = self.modifier_reseau_copie(|r| {
+            let mut places: Vec<f64> = vec![0.0];
+            places.extend(r.sections.iter().map(|s| s.position));
+            places.push(100.0);
+            let i = (0..places.len() - 1).max_by(|&a, &b| (places[a + 1] - places[a]).total_cmp(&(places[b + 1] - places[b]))).unwrap_or(0);
+            let position = net(((places[i] + places[i + 1]) / 2.0 * 10.0).round() / 10.0);
+            let voisine = r.sections.get(i.saturating_sub(1)).or(r.sections.get(i)).cloned();
+            let (profil, echelle) = voisine.map_or((defaut, 1.0), |s| (s.profil, s.echelle));
+            r.sections.insert(i, crate::reseau::SectionBalayage { position, profil, echelle });
+            Ok(i)
+        })?;
+        self.reseau_section = None;
+        Ok(k)
     }
 
     /// La vue d'axe de la cellule `f`, si elle est en mode Réseau.
@@ -1186,6 +1262,20 @@ impl App {
                 trait3(cx, w[0], w[1], if sel { 4.0 * dp } else { 2.5 * dp }, if sel { col.accent } else { col.texte });
             }
         }
+        // Les sections du balayage, à leur place sur le chemin (6.50)
+        if !r.sections.is_empty() && r.defaut_chaine().is_none() {
+            let places: Vec<f64> = r.sections.iter().map(|s| s.position / 100.0).collect();
+            if let Ok(rep) = crate::tubulure::reperes(&r, &places, 8) {
+                for (k, (s, (p, u, v))) in r.sections.iter().zip(rep).enumerate() {
+                    let Some(pr) = self.profil_vu(&s.profil) else { continue };
+                    let ouverte = self.reseau_section == Some(k);
+                    let q: Vec<P3> = pr.points(1).iter().map(|w| std::array::from_fn(|i| p[i] + (u[i] * w[0] + v[i] * w[1]) * s.echelle)).collect();
+                    for j in 0..q.len() {
+                        trait3(cx, q[j], q[(j + 1) % q.len()], if ouverte { 2.5 * dp } else { 1.5 * dp }, if ouverte { col.accent } else { avec_alpha(col.accent, 0.75) });
+                    }
+                }
+            }
+        }
         // Les sommets et leur nom (avec le rayon de cintrage, ou lisse)
         for (i, s) in r.sommets.iter().enumerate() {
             let Some(e) = pj.ecran(s.p) else { continue };
@@ -1360,6 +1450,36 @@ impl App {
                     Some(_) => geste = Some(GesteReseau::LisserTout),
                     None => {}
                 }
+                // Les sections du balayage (6.50) : pour un réseau sans nœud
+                let chaine = r.defaut_chaine();
+                if chaine.is_none() || !r.sections.is_empty() {
+                    cx.note(&mut b, &match (&chaine, r.sections.len()) {
+                        (Some(d), _) => format!("Sections du balayage : {d}."),
+                        (None, 0) => "Sections du balayage : aucune, la section de base de la procédure sert tout du long.".to_string(),
+                        (None, _) => "Sections du balayage, à un % de la longueur du chemin ; la section de base de la procédure tient les bouts.".to_string(),
+                    });
+                    let champ_section = |i: usize| move |j: usize| sub_id(CHAMPS_RESEAU, 1_000_000 + (f as usize * 64 + i) * 4 + j);
+                    for (i, s) in r.sections.iter().enumerate() {
+                        rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champ_section(i), &format!("section {} : % · échelle", i + 1), vec![(Champ::SectionPosition(i), fr(s.position)), (Champ::SectionEchelle(i), fr(s.echelle))], 0, &r.id);
+                        let nom = self.profil_vu(&s.profil).map_or(format!("{} (absent)", s.profil), |p| p.nom.clone());
+                        let ouverte = self.reseau_section == Some(i);
+                        let t = [if ouverte { format!("[{nom}]") } else { nom }, "Retirer".to_string()];
+                        match cx.choix(&mut b, lien(400 + i), &[t[0].as_str(), t[1].as_str()]) {
+                            Some(0) => geste = Some(GesteReseau::OuvrirSection(if ouverte { None } else { Some(i) })),
+                            Some(_) => geste = Some(GesteReseau::RetirerSection(i)),
+                            None => {}
+                        }
+                        if ouverte {
+                            let l: Vec<(String, String)> = self.bibliotheque_profils().iter().filter(|p| p.ferme).map(|p| (p.id.clone(), p.nom.clone())).collect();
+                            if let Some(k) = cx.liens_serres(&mut b, lien(600 + i), &l.iter().map(|x| x.1.as_str()).collect::<Vec<_>>()) {
+                                geste = Some(GesteReseau::ProfilSection(i, l[k].0.clone()));
+                            }
+                        }
+                    }
+                    if chaine.is_none() && cx.liens(&mut b, lien(399), &["Ajouter une section"]).is_some() {
+                        geste = Some(GesteReseau::AjouterSection);
+                    }
+                }
             }
         }
         // La construction du verse en calque (6.40)
@@ -1526,6 +1646,10 @@ impl App {
             let (a, b) = (r.sommets.get(e.a).map_or("?", |s| s.nom.as_str()), r.sommets.get(e.b).map_or("?", |s| s.nom.as_str()));
             l.push(format!("  arête {} {a} {b}{}", j + 1, if r.est_courbe(j) { format!(" courbe ({} segments au niveau 0)", r.segments_arete(j, 12)) } else { String::new() }));
         }
+        for (k, s) in r.sections.iter().enumerate() {
+            let nom = self.profil_vu(&s.profil).map_or("absent".to_string(), |p| format!("« {} »", p.nom));
+            l.push(format!("  section {} : {} % {} {nom} échelle {}", k + 1, fr(s.position), s.profil, fr(s.echelle)));
+        }
         for d in r.defauts() {
             l.push(format!("  défaut : {d}"));
         }
@@ -1665,6 +1789,52 @@ impl App {
                 };
                 if let Some(g) = g {
                     self.geste_reseau(f, g)?;
+                }
+                Ok(self.etat_reseau())
+            }
+            "reseau-section" => {
+                // reseau-section [ajouter [% [profil [échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]
+                let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
+                let f = self.active;
+                let usage = "reseau-section [ajouter [% [profil [échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]";
+                match m.get(1).map(|x| x.as_str()) {
+                    None => {}
+                    Some("ajouter") => {
+                        let k = self.ajouter_section()?;
+                        if let Some(p) = m.get(2) {
+                            self.modifier_reseau(&id, &Champ::SectionPosition(k), p)?;
+                        }
+                        // Rangée par sa place : la retrouver
+                        let k = match m.get(2).map(|p| lire_nombre(p.trim_end_matches('%'))) {
+                            Some(p) => {
+                                let p = net(p?);
+                                self.reseau_copie.as_ref().and_then(|c| c.reseau.sections.iter().position(|s| s.position == p)).unwrap_or(k)
+                            }
+                            None => k,
+                        };
+                        if let Some(pr) = m.get(3) {
+                            self.geste_reseau(f, GesteReseau::ProfilSection(k, pr.clone()))?;
+                        }
+                        if let Some(e) = m.get(4) {
+                            self.modifier_reseau(&id, &Champ::SectionEchelle(k), e)?;
+                        }
+                    }
+                    Some("retirer") => {
+                        let i = m.get(2).and_then(|x| x.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).ok_or(usage)?;
+                        self.geste_reseau(f, GesteReseau::RetirerSection(i))?;
+                    }
+                    Some(x) => {
+                        let i = x.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).ok_or(usage)?;
+                        let v = m.get(3).ok_or(usage)?;
+                        match m.get(2).map(|x| x.as_str()) {
+                            Some("%") | Some("place") => self.modifier_reseau(&id, &Champ::SectionPosition(i), v)?,
+                            Some("echelle") => self.modifier_reseau(&id, &Champ::SectionEchelle(i), v)?,
+                            Some("profil") => {
+                                self.geste_reseau(f, GesteReseau::ProfilSection(i, v.clone()))?;
+                            }
+                            _ => return Err(usage.into()),
+                        }
+                    }
                 }
                 Ok(self.etat_reseau())
             }

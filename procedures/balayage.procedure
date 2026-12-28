@@ -1,0 +1,10 @@
+//! nom = Balayage
+//! description = Un profil balayé le long d'un réseau sans nœud (une seule chaîne, ouverte ou en boucle), sa section changeant en route : la section de base aux deux bouts, et celles que le réseau place à un pourcentage de sa longueur (atelier du mode Réseau, chacune un profil et une échelle). Raccord lisse : une courbe par toutes les sections, à pente continue, sans dépasser ses voisines ; droit : des cônes d'une section à la suivante. Les courbes lisses et les cintrages du réseau sont suivis. Épaisseur 0 : plein ; plus : creux, ouvert aux bouts, chaque section rétrécie de l'épaisseur. Cotes en mm.
+//! param reseau : reseau = rs-coude -- le chemin, et ses sections
+//! param section : profil = pf-cercle -- la section de base, aux bouts
+//! param epaisseur : nombre 0..100 = 0 -- en mm ; 0 : plein
+//! param raccord : choix lisse|droit = lisse -- d'une section à l'autre : lisse, ou des cônes
+
+// Segments d'un quart de tour, dans les courbes, selon le niveau
+let segments = [12, 8, 5, 3][niveau];
+balayage(reseau, section, epaisseur, raccord, segments)

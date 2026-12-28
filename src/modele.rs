@@ -104,12 +104,15 @@ impl Arbre {
         self.profils.iter().find(|p| p.id == id).map(|p| p.as_ref())
     }
 
-    /// Les profils que ses étapes `procedure` désignent.
+    /// Les profils que ses étapes `procedure` désignent, et ceux des sections de
+    /// leurs réseaux (6.50 : copier les réseaux d'abord).
     pub fn profils_utilises(&self) -> Vec<String> {
         let mut l: Vec<String> = Vec::new();
         for e in self.etapes.iter().filter(|e| e.genre == "procedure") {
             if let Some(p) = self.procedure(&e.procedure) {
-                for id in crate::procedure::profils_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
+                let valeurs = crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect());
+                let sections = crate::procedure::reseaux_de(p, &valeurs).into_iter().filter_map(|id| self.reseau(&id)).flat_map(|r| r.sections.iter().map(|s| s.profil.clone()).collect::<Vec<_>>());
+                for id in crate::procedure::profils_de(p, &valeurs).into_iter().chain(sections) {
                     if !l.contains(&id) {
                         l.push(id);
                     }

@@ -56,6 +56,13 @@
 //! `balayer(profil, chemin, rayon, segments)` balaie un profil le long d'un
 //! chemin de points `[[x, y, z], …]`, ses coudes cintrés au rayon donné (0 :
 //! onglets vifs) ; un chemin qui revient à son premier point fait une boucle.
+//! Le réseau reçu porte aussi ses sections (6.50) : `sections: [#{position,
+//! profil, echelle, points}, …]`. `balayage(reseau, section, epaisseur)`,
+//! `balayage(reseau, section, epaisseur, segments)`,
+//! `balayage(reseau, section, epaisseur, raccord, segments)` balaie la section
+//! le long d'un réseau sans nœud en passant par ses sections (voir
+//! `crate::tubulure::balayage`) ; `epaisseur` > 0 : creux ; `raccord` :
+//! « lisse » (par défaut) ou « droit ».
 
 use crate::booleens::{self, Op, Volume};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, FLOAT, INT};
@@ -372,6 +379,34 @@ fn tuber(r: &Map, ext: &Array, int: &Array, seg: INT) -> R<Piece> {
     };
     let plan = crate::tubulure::tubulure(&r, &ext, (!int.is_empty()).then_some(int.as_slice()), seg.max(1) as usize).map_err(|e| format!("tubulure : {e}"))?;
     assembler(plan, "tubulure")
+}
+
+/// Le balayage à sections (6.50) : le réseau `rm` (une seule chaîne) et ses
+/// sections, la section `base` aux bouts ; `epaisseur` > 0 : creux.
+fn balayer_sections(rm: &Map, base: &Array, epaisseur: f64, raccord: &str, seg: INT) -> R<Piece> {
+    let raccord = match raccord {
+        "lisse" => crate::tubulure::Raccord::Lisse,
+        "droit" => crate::tubulure::Raccord::Droit,
+        x => return Err(format!("balayage : raccord « {x} » inconnu (lisse ou droit)").into()),
+    };
+    let r = reseau_de(rm)?;
+    let base = points(base, "balayage")?;
+    let mut stations: Vec<(f64, Vec<[f64; 2]>)> = Vec::new();
+    if let Some(a) = rm.get("sections").and_then(|x| x.read_lock::<Array>().map(|a| a.clone())) {
+        for (k, s) in a.iter().enumerate() {
+            let m = s.read_lock::<Map>().ok_or(format!("balayage : la section {k} n'est pas #{{position, echelle, points}}"))?;
+            let position = num(m.get("position").ok_or(format!("balayage : la section {k} n'a pas de position"))?)?;
+            let echelle = match m.get("echelle") {
+                Some(e) => num(e)?,
+                None => 1.0,
+            };
+            let pts = m.get("points").and_then(|x| x.read_lock::<Array>().map(|a| a.clone())).ok_or(format!("balayage : la section {k} n'a pas de points"))?;
+            let pts = points(&pts, "balayage")?;
+            stations.push(((position / 100.0).clamp(0.0, 1.0), pts.iter().map(|p| [p[0] * echelle, p[1] * echelle]).collect()));
+        }
+    }
+    let plan = crate::tubulure::balayage(&r, &base, &stations, epaisseur.max(0.0), raccord, seg.max(1) as usize).map_err(|e| format!("balayage : {e}"))?;
+    assembler(plan, "balayage")
 }
 
 fn balayer(profil: &Array, chemin: &Array, rayon: f64, seg: INT) -> R<Piece> {
@@ -931,6 +966,9 @@ fn moteur(arret: Option<Arc<AtomicBool>>) -> Engine {
     e.register_fn("tubulure", |r: Map, ext: Array| tuber(&r, &ext, &Array::new(), 8));
     e.register_fn("tubulure", |r: Map, ext: Array, int: Array| tuber(&r, &ext, &int, 8));
     e.register_fn("tubulure", |r: Map, ext: Array, int: Array, seg: INT| tuber(&r, &ext, &int, seg));
+    e.register_fn("balayage", |r: Map, p: Array, ep: Dynamic| -> R<Piece> { balayer_sections(&r, &p, num(&ep)?, "lisse", 8) });
+    e.register_fn("balayage", |r: Map, p: Array, ep: Dynamic, seg: INT| -> R<Piece> { balayer_sections(&r, &p, num(&ep)?, "lisse", seg) });
+    e.register_fn("balayage", |r: Map, p: Array, ep: Dynamic, raccord: &str, seg: INT| -> R<Piece> { balayer_sections(&r, &p, num(&ep)?, raccord, seg) });
     e.register_fn("balayer", |p: Array, c: Array| balayer(&p, &c, 0.0, 8));
     e.register_fn("balayer", |p: Array, c: Array, r: Dynamic| -> R<Piece> { balayer(&p, &c, num(&r)?, 8) });
     e.register_fn("balayer", |p: Array, c: Array, r: Dynamic, seg: INT| -> R<Piece> { balayer(&p, &c, num(&r)?, seg) });
@@ -984,7 +1022,26 @@ pub fn executer(p: &Procedure, essai: &HashMap<String, String>, k: f64, niveau: 
                 if let Some(d) = r.defauts().first() {
                     return Err(format!("{nom} : réseau « {} » inutilisable, {d}", r.nom));
                 }
-                scope.push(nom, carte_reseau(r))
+                let mut m = carte_reseau(r);
+                // Ses sections (6.50), avec les points de leur profil
+                let mut sections = Array::new();
+                for s in &r.sections {
+                    let pr = profils.iter().find(|q| q.id == s.profil).ok_or(format!("{nom} : la section à {} % renvoie au profil {}, absent", s.position, s.profil))?;
+                    if let Some(d) = pr.defaut() {
+                        return Err(format!("{nom} : la section à {} %, profil « {} » inutilisable, {d}", s.position, pr.nom));
+                    }
+                    if !pr.ferme || pr.contours(niveau).len() > 1 {
+                        return Err(format!("{nom} : la section à {} % veut un profil fermé d'un seul contour, pas « {} »", s.position, pr.nom));
+                    }
+                    let mut x = Map::new();
+                    x.insert("position".into(), Dynamic::from_float(s.position));
+                    x.insert("profil".into(), Dynamic::from(s.profil.clone()));
+                    x.insert("echelle".into(), Dynamic::from_float(s.echelle));
+                    x.insert("points".into(), Dynamic::from_array(tableau(&pr.points(niveau))));
+                    sections.push(Dynamic::from_map(x));
+                }
+                m.insert("sections".into(), Dynamic::from_array(sections));
+                scope.push(nom, m)
             }
         };
     }

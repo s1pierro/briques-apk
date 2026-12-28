@@ -463,7 +463,8 @@ pub fn lire_aspect(texte: &str) -> Result<Aspect, String> {
 
 /// Les procédures de départ : la visserie de MeshCraft (moteur/visserie.js), et
 /// l'extrusion d'un profil, la transition d'un profil à un autre et la tubulure.
-const PROCEDURES_DE_DEPART: [(&str, &str); 9] = [
+const PROCEDURES_DE_DEPART: [(&str, &str); 10] = [
+    ("balayage", include_str!("../procedures/balayage.procedure")),
     ("vis-iso", include_str!("../procedures/vis-iso.procedure")),
     ("extrusion-profil", include_str!("../procedures/extrusion-profil.procedure")),
     ("tubulure", include_str!("../procedures/tubulure.procedure")),
@@ -912,12 +913,30 @@ impl Stock {
     }
 
     /// Les procédures, lues dans l'ordre de leur fichier ; le dossier et celles de
-    /// départ (la visserie de MeshCraft) sont créés s'il manque.
+    /// départ (la visserie de MeshCraft) sont créés s'il manque. Une procédure de
+    /// départ arrivée avec une version (le Balayage en 6.50) est écrite une fois,
+    /// si son fichier manque : le registre `.depart` garde celles déjà offertes,
+    /// pour qu'une procédure supprimée ne revienne pas.
     pub fn procedures(&self) -> Vec<crate::procedure::Procedure> {
         let d = self.dossier_procedures();
-        if !d.exists() && std::fs::create_dir_all(&d).is_ok() {
+        if d.exists() || std::fs::create_dir_all(&d).is_ok() {
+            let registre = d.join(".depart");
+            let offertes = std::fs::read_to_string(&registre).unwrap_or_default();
+            let offertes: Vec<&str> = offertes.lines().map(str::trim).collect();
+            let mut neuves = false;
             for (id, t) in PROCEDURES_DE_DEPART {
-                let _ = std::fs::write(d.join(format!("{id}.{}", crate::procedure::EXT)), t);
+                if offertes.contains(&id) {
+                    continue;
+                }
+                neuves = true;
+                let f = d.join(format!("{id}.{}", crate::procedure::EXT));
+                if !f.exists() {
+                    let _ = std::fs::write(f, t);
+                }
+            }
+            if neuves {
+                let tout: String = PROCEDURES_DE_DEPART.iter().map(|(id, _)| format!("{id}\n")).collect();
+                let _ = std::fs::write(&registre, tout);
             }
         }
         let Ok(entrees) = std::fs::read_dir(&d) else { return Vec::new() };

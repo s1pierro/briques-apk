@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.40.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.40.1/briques-6.40.1.apk)
+**Télécharger :** [briques-6.50.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.50.1/briques-6.50.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -532,6 +532,34 @@ brique, à l'origine de cette brique, celle de ses étapes et de ses slots
 (6.40.1). Le réglage appartient à la cellule et
 se garde avec l'espace ; pour le pilote : `reseau-fond [oui|non | <%> |
 origine | slots | slot <n>]`.
+
+**Balayage à sections** (6.50). La procédure de départ **Balayage** fait
+suivre à un profil le chemin d'un réseau sans nœud (une seule chaîne, ouverte
+ou en boucle), sa section changeant en route : un pot d'échappement, le
+volume de défonce d'un transfert, une pipe d'admission. Ses paramètres : le
+réseau, la **section de base** et l'**épaisseur**. Les autres sections sont
+portées par le réseau : dans l'atelier du mode Réseau, quand rien n'est
+choisi, « Ajouter une section » en pose une au milieu du plus grand
+intervalle libre ; chacune a sa place en % de la longueur du chemin, son
+profil (toucher son nom ouvre la liste des profils fermés) et son échelle,
+qui permet d'utiliser un seul cercle à tous les diamètres. Ce ne sont que des
+renvois aux profils de la bibliothèque (`section = 35 pf-cercle 2.1` dans le
+fichier du réseau). La vue dessine chaque section à sa place sur la courbe.
+La section de base tient les deux bouts, sauf si une section est posée à 0 ou
+100 %. Le paramètre **raccord** (6.50.1) dit comment le profil passe d'une
+section à l'autre : **lisse**, une courbe par toutes les sections, à pente
+continue et sans dépasser ses voisines (interpolation monotone), ou **droit**,
+des cônes d'une section à la suivante, comme un pot en tôle roulée. Le mélange
+en S de la 6.50 remettait la paroi à plat sur chaque section : un bourrelet à
+chacune. Courbes
+lisses et cintrages sont suivis, sans vriller. Épaisseur 0 : un volume plein ;
+plus : un tube creux, ouvert aux bouts, chaque section rétrécie de
+l'épaisseur (juste pour les formes arrondies ; une forme très creusée peut se
+replier). Les profils des sections sont copiés dans la brique avec le réseau,
+et la Recette les suit. Pour le pilote : `reseau-section [ajouter [% [profil
+[échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]`. Une procédure
+de départ ajoutée par une version s'installe une fois si son fichier manque
+(le registre `procedures/.depart` garde celles déjà offertes).
 
 ## Les données
 

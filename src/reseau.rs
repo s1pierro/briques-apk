@@ -12,6 +12,12 @@
 //! sommet lisse est ignoré ; un sommet marqué lisse qui n'est pas de degré 2
 //! (bout libre, nœud) se comporte comme s'il ne l'était pas.
 //!
+//! Un réseau sans nœud (une seule chaîne) peut porter des **sections** (6.50),
+//! que la procédure Balayage fait suivre : `section = 35 pf-cercle 2.1` place,
+//! à 35 % de la longueur du chemin, le profil `pf-cercle` de la bibliothèque à
+//! l'échelle 2,1. Ce ne sont que des renvois : les profils restent dans leur
+//! bibliothèque. La tubulure les ignore.
+//!
 //! ```text
 //! format = briques-reseau 1
 //! id = rs-collecteur
@@ -59,12 +65,23 @@ pub struct Arete {
     pub suite: String,
 }
 
+/// Une section le long du chemin (6.50) : sa place, en % de la longueur, le
+/// profil qui la fait et son échelle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionBalayage {
+    pub position: f64,
+    pub profil: String,
+    pub echelle: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Reseau {
     pub id: String,
     pub nom: String,
     pub sommets: Vec<Sommet>,
     pub aretes: Vec<Arete>,
+    /// Les sections du balayage, rangées par place.
+    pub sections: Vec<SectionBalayage>,
     /// Les photos posées dans les vues d'axe, une par plan au plus.
     pub calques: Vec<(Plan, crate::calque::Calque)>,
 }
@@ -73,7 +90,7 @@ pub struct Reseau {
 /// calques n'en font pas partie.
 impl PartialEq for Reseau {
     fn eq(&self, o: &Reseau) -> bool {
-        self.id == o.id && self.nom == o.nom && self.sommets == o.sommets && self.aretes == o.aretes
+        self.id == o.id && self.nom == o.nom && self.sommets == o.sommets && self.aretes == o.aretes && self.sections == o.sections
     }
 }
 
@@ -174,7 +191,7 @@ fn angle_entre(a: P3, b: P3) -> f64 {
 
 impl Reseau {
     pub fn vide(id: &str, nom: &str) -> Reseau {
-        Reseau { id: id.into(), nom: nom.into(), sommets: Vec::new(), aretes: Vec::new(), calques: Vec::new() }
+        Reseau { id: id.into(), nom: nom.into(), sommets: Vec::new(), aretes: Vec::new(), sections: Vec::new(), calques: Vec::new() }
     }
 
     /// Le rang du sommet nommé `nom`.
@@ -375,7 +392,40 @@ impl Reseau {
                 l.push(format!("l'arête {}–{} est en double", a.nom, b.nom));
             }
         }
+        for s in &self.sections {
+            if !(0.0..=100.0).contains(&s.position) {
+                l.push(format!("une section est à {} %, hors de 0 à 100", nb(s.position)));
+            }
+            if s.echelle <= 0.0 {
+                l.push(format!("la section à {} % a une échelle nulle ou négative", nb(s.position)));
+            }
+        }
         l
+    }
+
+    /// Ce qui empêche le balayage : un nœud (le chemin doit être une seule
+    /// chaîne), ou des morceaux séparés.
+    pub fn defaut_chaine(&self) -> Option<String> {
+        if let Some(v) = (0..self.sommets.len()).find(|&v| self.degre(v) > 2) {
+            return Some(format!("{} est un nœud (degré {}) : le balayage veut une seule chaîne, sans nœud", self.sommets[v].nom, self.degre(v)));
+        }
+        if self.sommets.is_empty() {
+            return Some("aucun sommet".into());
+        }
+        // Une chaîne d'un seul morceau : tout sommet est atteint depuis le premier
+        let mut vu = vec![false; self.sommets.len()];
+        let mut pile = vec![0];
+        while let Some(v) = pile.pop() {
+            if !std::mem::replace(&mut vu[v], true) {
+                pile.extend(self.voisins(v).into_iter().map(|x| x.1));
+            }
+        }
+        (!vu.iter().all(|x| *x)).then(|| "le réseau est en plusieurs morceaux : le balayage veut une seule chaîne".to_string())
+    }
+
+    /// Range les sections par place.
+    pub fn ranger_sections(&mut self) {
+        self.sections.sort_by(|a, b| a.position.total_cmp(&b.position));
     }
 
     /// Ajoute un sommet ; renvoie son rang.
@@ -513,6 +563,10 @@ impl Reseau {
             let suite = if e.suite.is_empty() { String::new() } else { format!(" {}", e.suite) };
             s.mettre("arete", format!("{} {}{suite}", a.nom, b.nom));
         }
+        for x in &self.sections {
+            let e = if x.echelle != 1.0 { format!(" {}", nb(x.echelle)) } else { String::new() };
+            s.mettre("section", format!("{} {}{e}", nb(x.position), x.profil));
+        }
     }
 
     /// Relit un réseau depuis ses clés.
@@ -544,6 +598,14 @@ impl Reseau {
                     let [a, b, reste @ ..] = mots.as_slice() else { return Err("arete : deux noms de sommets attendus".into()) };
                     aretes.push((a.to_string(), b.to_string(), reste.join(" ")));
                 }
+                "section" => {
+                    let (position, profil, echelle) = match mots.as_slice() {
+                        [p, id] => (nombre(p)?, id.to_string(), 1.0),
+                        [p, id, e, ..] => (nombre(p)?, id.to_string(), nombre(e)?),
+                        _ => return Err("section : une place en % et un profil attendus".into()),
+                    };
+                    r.sections.push(SectionBalayage { position, profil, echelle });
+                }
                 _ => {}
             }
         }
@@ -552,6 +614,7 @@ impl Reseau {
             let ib = r.sommet(&b).ok_or(format!("arete : pas de sommet {b}"))?;
             r.aretes.push(Arete { a: ia, b: ib, suite });
         }
+        r.ranger_sections();
         Ok(r)
     }
 }
@@ -660,5 +723,18 @@ mod tests {
         let mut q = de_depart().remove(0);
         q.sommets[0].lisse = true;
         assert!(!q.est_courbe(0));
+    }
+
+    #[test]
+    fn sections() {
+        let mut r = de_depart().remove(0);
+        r.sections.push(SectionBalayage { position: 60.0, profil: "pf-ellipse".into(), echelle: 1.0 });
+        r.sections.push(SectionBalayage { position: 35.0, profil: "pf-cercle".into(), echelle: 2.1 });
+        r.ranger_sections();
+        let l = lire(&ecrire(&r)).unwrap();
+        assert_eq!(l, r);
+        assert_eq!(l.sections[0].echelle, 2.1);
+        assert!(r.defaut_chaine().is_none());
+        assert!(de_depart()[1].defaut_chaine().is_some());
     }
 }

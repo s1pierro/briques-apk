@@ -608,6 +608,10 @@ pub fn empreintes(a: &Arbre, finesse: Finesse) -> Vec<u64> {
                 }
                 for id in crate::procedure::reseaux_de(p, &crate::procedure::valeurs(p, &e.valeurs.iter().cloned().collect())) {
                     a.reseau(&id).map(crate::reseau::ecrire).hash(&mut h);
+                    // Et les profils de ses sections (6.50)
+                    for s in a.reseau(&id).map_or(&[][..], |r| r.sections.as_slice()) {
+                        a.profil(&s.profil).map(crate::profil::ecrire).hash(&mut h);
+                    }
                 }
             }
         }
