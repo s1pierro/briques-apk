@@ -13,7 +13,7 @@
 //! profils, gardée dans le fichier du réseau.
 
 use super::*;
-use crate::reseau::{distance, net, Plan, Reseau, P3};
+use crate::reseau::{net, Plan, Reseau, P3};
 
 const CHAMPS_RESEAU: Id = id("champs-reseau");
 const CORPS_RESEAU: Id = id("corps-reseau");
@@ -188,10 +188,21 @@ fn sur_grille(x: f64, pas: f64) -> f64 {
     net((x / pas).round() * pas)
 }
 
-/// Une ligne de résumé : sommets, arêtes, longueur.
+/// Une ligne de résumé : sommets, arêtes, longueur (celle que suivent tubulure
+/// et balayage, arcs des coudes compris : 6.70).
 fn resume(r: &Reseau) -> String {
     let (n, m) = (r.sommets.len(), r.aretes.len());
-    format!("{n} sommet{} · {m} arête{} · {} mm", if n > 1 { "s" } else { "" }, if m > 1 { "s" } else { "" }, fr(net((r.longueur() * 10.0).round() / 10.0)))
+    let l: f64 = crate::tubulure::longueurs_suivies(r, SEG_MESURE).iter().sum();
+    format!("{n} sommet{} · {m} arête{} · {} mm", if n > 1 { "s" } else { "" }, if m > 1 { "s" } else { "" }, mm1(l))
+}
+
+/// Segments d'un quart de tour pour mesurer un réseau : ceux du niveau de
+/// détail 0 du balayage et de la tubulure.
+const SEG_MESURE: usize = 12;
+
+/// Une longueur en mm, au dixième.
+fn mm1(x: f64) -> String {
+    fr(net((x * 10.0).round() / 10.0))
 }
 
 /// Ce que le degré d'un sommet en fera dans une tubulure.
@@ -1385,6 +1396,8 @@ impl App {
             Some(false) => geste = Some(GesteReseau::Abandonner),
             None => {}
         }
+        // La taille du réseau, toujours sous son nom (6.70)
+        cx.note(&mut b, &resume(&r));
         if let Some(x) = &self.avis_reseaux {
             cx.note(&mut b, x);
         }
@@ -1434,6 +1447,12 @@ impl App {
                     ""
                 };
                 cx.note(&mut b, &format!("Degré {d} : {}{genre}", role(d)));
+                // Sa place le long d'une chaîne, pour poser une section (6.70)
+                if let Some((places, total)) = crate::tubulure::abscisses(&r, SEG_MESURE) {
+                    if let Some(x) = places.get(i).copied().flatten() {
+                        cx.note(&mut b, &format!("À {} mm du départ du chemin, {} %.", mm1(x), mm1(100.0 * x / total.max(1e-9))));
+                    }
+                }
                 match cx.liens(&mut b, lien(2), &["Prolonger", "Relier à…", "Supprimer"]) {
                     Some(0) => geste = Some(GesteReseau::Prolonger(i)),
                     Some(1) => geste = Some(GesteReseau::Relier(i)),
@@ -1444,8 +1463,8 @@ impl App {
             Some(ChoixReseau::Arete(j)) if j < r.aretes.len() => {
                 let e = &r.aretes[j];
                 let (a, bb) = (&r.sommets[e.a], &r.sommets[e.b]);
-                let longueur = r.courbe(j, 32).windows(2).map(|w| distance(w[0], w[1])).sum::<f64>();
-                cx.note(&mut b, &format!("Arête {} : {} – {}, {}{} mm", j + 1, a.nom, bb.nom, if r.est_courbe(j) { "courbe, " } else { "" }, fr(net((longueur * 100.0).round() / 100.0))));
+                let longueur = crate::tubulure::longueurs_suivies(&r, SEG_MESURE).get(j).copied().unwrap_or(0.0);
+                cx.note(&mut b, &format!("Arête {} : {} – {}, {}{} mm", j + 1, a.nom, bb.nom, if r.est_courbe(j) { "courbe, " } else { "" }, mm1(longueur)));
                 match cx.liens(&mut b, lien(3), &["Couper l'arête", "Supprimer l'arête"]) {
                     Some(0) => geste = Some(GesteReseau::Couper(j)),
                     Some(_) => geste = Some(GesteReseau::SupprimerArete(j)),
@@ -1677,14 +1696,20 @@ impl App {
         let Some(c) = &self.reseau_copie else { return "aucun réseau choisi".into() };
         let r = &c.reseau;
         let mut l = vec![format!("{} « {} »{} : {}", r.id, r.nom, if c.modifie { " (modifié)" } else { "" }, resume(r))];
+        let places = crate::tubulure::abscisses(r, SEG_MESURE);
         for (i, s) in r.sommets.iter().enumerate() {
             let cin = if s.cintrage > 0.0 { format!(" cintrage {}", fr(s.cintrage)) } else { String::new() };
             let lisse = if r.est_lisse(i) { " lisse" } else if s.lisse { " lisse (sans effet hors d'un coude)" } else { "" };
-            l.push(format!("  sommet {} {} {} {} {}{cin}{lisse} (degré {})", i + 1, s.nom, fr(s.p[0]), fr(s.p[1]), fr(s.p[2]), r.degre(i)));
+            let place = match &places {
+                Some((p, total)) => p.get(i).copied().flatten().map_or(String::new(), |x| format!(" à {} mm ({} %)", mm1(x), mm1(100.0 * x / total.max(1e-9)))),
+                None => String::new(),
+            };
+            l.push(format!("  sommet {} {} {} {} {}{cin}{lisse} (degré {}){place}", i + 1, s.nom, fr(s.p[0]), fr(s.p[1]), fr(s.p[2]), r.degre(i)));
         }
+        let longueurs = crate::tubulure::longueurs_suivies(r, SEG_MESURE);
         for (j, e) in r.aretes.iter().enumerate() {
             let (a, b) = (r.sommets.get(e.a).map_or("?", |s| s.nom.as_str()), r.sommets.get(e.b).map_or("?", |s| s.nom.as_str()));
-            l.push(format!("  arête {} {a} {b}{}", j + 1, if r.est_courbe(j) { format!(" courbe ({} segments au niveau 0)", r.segments_arete(j, 12)) } else { String::new() }));
+            l.push(format!("  arête {} {a} {b}{} {} mm", j + 1, if r.est_courbe(j) { format!(" courbe ({} segments au niveau 0)", r.segments_arete(j, 12)) } else { String::new() }, mm1(longueurs.get(j).copied().unwrap_or(0.0))));
         }
         for (k, s) in r.sections.iter().enumerate() {
             let nom = self.profil_vu(&s.profil).map_or("absent".to_string(), |p| format!("« {} »", p.nom));

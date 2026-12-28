@@ -768,6 +768,90 @@ pub fn reperes(r: &Reseau, fractions: &[f64], seg: usize) -> Result<Vec<(P3, P3,
         .collect())
 }
 
+/// Le réseau `r` densifié à `seg` (ce que suivent tubulure et balayage), et
+/// pour chacun de ses sommets ce que son coude cintré change à chacune de ses
+/// deux arêtes : la moitié de l'écart entre l'arc (en cordes, comme les
+/// anneaux) et les deux bouts droits qu'il remplace (6.70).
+fn suivre(r: &Reseau, seg: usize) -> (Reseau, Vec<f64>) {
+    let dense = r.densifier(seg);
+    let n = dense.sommets.len();
+    let mut voisins = vec![Vec::new(); n];
+    for e in &dense.aretes {
+        if e.a < n && e.b < n {
+            voisins[e.a].push(e.b);
+            voisins[e.b].push(e.a);
+        }
+    }
+    let mut demi = vec![0.0; n];
+    for v in 0..n {
+        let s = &dense.sommets[v];
+        let &[a, b] = &voisins[v][..] else { continue };
+        if s.cintrage <= 0.0 {
+            continue;
+        }
+        let c = coude(dense.sommets[a].p, s.p, dense.sommets[b].p, s.cintrage, part(voisins[a].len() == 1), part(voisins[b].len() == 1));
+        if c.rayon <= 0.0 || c.theta < 1e-6 {
+            continue;
+        }
+        let pas = ((c.theta / (PI / 2.0) * seg as f64).ceil() as usize).max(1);
+        let arc = 2.0 * c.rayon * (c.theta / (2.0 * pas as f64)).sin() * pas as f64;
+        demi[v] = arc / 2.0 - c.t;
+    }
+    (dense, demi)
+}
+
+/// La longueur de chaque arête du réseau `r` telle que la suivent tubulure et
+/// balayage (6.70) : le long de sa courbe, et par l'arc dans les coudes
+/// cintrés, partagé entre les deux arêtes du coude. `seg` : segments d'un
+/// quart de tour.
+pub fn longueurs_suivies(r: &Reseau, seg: usize) -> Vec<f64> {
+    let seg = seg.clamp(1, 64);
+    let (dense, demi) = suivre(r, seg);
+    let ns = r.sommets.len();
+    let mut k = 0;
+    (0..r.aretes.len())
+        .map(|j| {
+            let e = &r.aretes[j];
+            let n = r.segments_arete(j, seg);
+            let c = if n <= 1 || e.a >= ns || e.b >= ns { 1 } else { n };
+            let l = dense.aretes[k..(k + c).min(dense.aretes.len())]
+                .iter()
+                .map(|x| match (dense.sommets.get(x.a), dense.sommets.get(x.b)) {
+                    (Some(a), Some(b)) => crate::reseau::distance(a.p, b.p) + demi[x.a] + demi[x.b],
+                    _ => 0.0,
+                })
+                .sum();
+            k += c;
+            l
+        })
+        .collect()
+}
+
+/// Pour un réseau en une seule chaîne : la place de chaque sommet le long du
+/// chemin que suit le balayage, en mm depuis son départ (au milieu de l'arc
+/// pour un coude cintré), et la longueur du chemin (6.70). Rien pour un réseau
+/// qui n'est pas une chaîne.
+pub fn abscisses(r: &Reseau, seg: usize) -> Option<(Vec<Option<f64>>, f64)> {
+    if r.defaut_chaine().is_some() || !r.defauts().is_empty() {
+        return None;
+    }
+    let seg = seg.clamp(1, 64);
+    let (dense, demi) = suivre(r, seg);
+    let (pts, _) = chaine(&dense).ok()?;
+    let mut places = vec![None; r.sommets.len()];
+    if let Some(a) = pts.first()?.1.filter(|&a| a < places.len()) {
+        places[a] = Some(0.0);
+    }
+    let mut s = 0.0;
+    for w in pts.windows(2) {
+        s += crate::reseau::distance(w[0].0, w[1].0) + w[0].1.map_or(0.0, |a| demi[a]) + w[1].1.map_or(0.0, |b| demi[b]);
+        if let Some(b) = w[1].1.filter(|&b| b < places.len() && places[b].is_none()) {
+            places[b] = Some(s);
+        }
+    }
+    Some((places, s))
+}
+
 /// Un chemin de points (x, y, z) en réseau : chaque point intérieur cintré au
 /// rayon `rayon` ; un chemin qui revient à son premier point fait une boucle.
 pub fn chemin(points: &[P3], rayon: f64) -> Result<Reseau, String> {

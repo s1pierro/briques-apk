@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.60.1/briques-6.60.1.apk)
+**Télécharger :** [briques-6.70.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.70/briques-6.70.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -559,7 +559,15 @@ pivote, un ovale qui se couche). À 0°, l'axe y du profil part vers le haut
 (Y), ou vers Z si le chemin part à la verticale, puis suit le chemin sans
 vriller. La vue dessine chaque section tournée comme le balayage la pose. Dans
 l'atelier (6.60.1), une ligne par section : son numéro, son profil (le toucher
-ouvre la liste), ses trois champs % · échelle · ° et la corbeille. Courbes
+ouvre la liste), ses trois champs % · échelle · ° et la corbeille.
+
+**Longueur des réseaux** (6.70). Sous le nom du réseau, l'atelier dit toujours
+ses sommets, ses arêtes et sa longueur, celle que suivent la tubulure et le
+balayage : le long des courbes lisses, et par l'arc dans les coudes cintrés
+(le panneau et l'arête choisie la mesurent de même). Pour un réseau en
+chaîne, le sommet choisi dit sa place le long du chemin, en mm depuis le
+départ et en % : le pourcentage qu'attendent les sections du balayage (au
+milieu de l'arc pour un coude cintré). Courbes
 lisses et cintrages sont suivis, sans vriller. Épaisseur 0 : un volume plein ;
 plus : un tube creux, ouvert aux bouts, chaque section rétrécie de
 l'épaisseur (juste pour les formes arrondies ; une forme très creusée peut se
