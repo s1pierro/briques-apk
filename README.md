@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.30/briques-6.30.apk)
+**Télécharger :** [briques-6.40.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.40.1/briques-6.40.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -516,6 +516,22 @@ selon le niveau de détail. Dans le fichier, `lisse oui` suit les cotes du
 sommet ; pour le pilote : `reseau-lisse [oui|non|tout]`. Près d'une courbe,
 un coude ordinaire cintré manque de place : les arêtes de la courbe y sont
 découpées court.
+
+**Construction en calque** (6.40). Une cellule Réseau peut montrer derrière
+le réseau la construction de son verse, translucide : le lien « Construction
+en calque » de l'atelier la fait paraître, l'opacité se choisit (20, 35, 50,
+75 ou 100 %), « Masquer » la retire. Elle se voit dans toutes les vues, 3D,
+Iso, Côté, Dessus et Face. **Repère sur un slot** : les slots de la
+construction paraissent dans la vue ; celui qu'on touche vient sur l'origine
+du réseau, axes alignés, et la construction se range autour. C'est le slot
+qui portera la brique tirée du réseau : une brique dont un slot est à son
+origine, sans rotation, s'y accroche exactement là où le réseau a été tracé
+(un pot d'échappement sur la sortie du cylindre, par exemple). « Origine »
+revient au repère de la construction ; pour une cellule qui ne montre qu'une
+brique, à l'origine de cette brique, celle de ses étapes et de ses slots
+(6.40.1). Le réglage appartient à la cellule et
+se garde avec l'espace ; pour le pilote : `reseau-fond [oui|non | <%> |
+origine | slots | slot <n>]`.
 
 ## Les données
 

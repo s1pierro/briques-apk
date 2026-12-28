@@ -51,9 +51,67 @@ pub(super) struct VueAxe {
     pub k: f64,
 }
 
+/// La construction du verse posée en calque dans la vue d'une cellule Réseau
+/// (6.40) : translucide, dans le repère d'un de ses slots, celui qui portera la
+/// brique tirée du réseau (le slot vient sur l'origine du réseau, axes alignés,
+/// comme une brique dont le slot est à son origine s'y accroche).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Fond {
+    pub visible: bool,
+    /// L'opacité, de 0,05 à 1.
+    pub opacite: f64,
+    /// Le slot de repère : (rang d'instance, id du slot) ; rien : l'origine de
+    /// la construction.
+    pub slot: Option<(usize, String)>,
+}
+
+/// Les opacités proposées pour le calque de construction.
+const OPACITES_FOND: [f64; 5] = [0.2, 0.35, 0.5, 0.75, 1.0];
+
+/// Un pourcentage pour l'affichage.
+fn pourcent(x: f64) -> String {
+    format!("{} %", (x * 100.0).round())
+}
+
+/// La matrice (unités Briques → écran) et l'œil de la vue d'une cellule Réseau :
+/// la caméra en 3D ; dans une vue d'axe, la projection orthogonale de `Projo`,
+/// la profondeur selon l'axe de la vue (6.40).
+pub(super) fn vue_reseau(cam: &Camera, axe: Option<VueAxe>, zone: Rect) -> (Mat4, [f32; 3]) {
+    let (_, mvp, eye) = vue(cam, zone);
+    let Some(a) = axe else { return (mvp, eye) };
+    let (u, v): (P3, P3) = match a.plan {
+        Plan::XY => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        Plan::XZ => ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        Plan::ZY => ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+    };
+    let mut d = [0.0; 3];
+    d[a.plan.profondeur()] = 1.0;
+    let (sx, sy) = (2.0 * a.k / zone.w.max(1.0) as f64, 2.0 * a.k / zone.h.max(1.0) as f64);
+    // ±200 unités (20 m) de profondeur
+    let s = 1.0 / 200.0;
+    let mut m = [0.0f32; 16];
+    for k in 0..3 {
+        m[k * 4] = (u[k] * sx / ECHELLE) as f32;
+        m[k * 4 + 1] = (v[k] * sy / ECHELLE) as f32;
+        m[k * 4 + 2] = (-d[k] * s) as f32;
+    }
+    m[12] = (-a.centre[0] * sx) as f32;
+    m[13] = (-a.centre[1] * sy) as f32;
+    m[15] = 1.0;
+    (m, d.map(|x| (x * 1000.0) as f32))
+}
+
+/// Le conjugué d'un quaternion unitaire.
+fn conj(q: [f64; 4]) -> [f64; 4] {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
 /// Ce que le doigt a pris en se posant.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Prise {
+    /// Un slot de la construction en calque, pendant le choix du repère (son
+    /// rang dans `slots_fond`).
+    SlotFond(usize),
     /// La flèche d'un axe du sommet choisi.
     Fleche(usize),
     Sommet(usize),
@@ -90,6 +148,12 @@ enum GesteReseau {
     Lisse(usize, bool),
     /// Tous les coudes deviennent lisses.
     LisserTout,
+    /// La construction en calque : montrée ou masquée, son opacité, le choix de
+    /// son slot de repère (commencé ou abandonné), le retour à l'origine.
+    FondVisible(bool),
+    FondOpacite(f64),
+    FondChoisir(bool),
+    FondOrigine,
     Relier(usize),
     Renoncer,
     Couper(usize),
@@ -463,6 +527,34 @@ impl App {
                 })?;
                 return Ok(Some(format!("{n} coude{} lissé{}.", if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" })));
             }
+            GesteReseau::FondVisible(oui) => {
+                let c = self.cellules.get_mut(&f).ok_or("pas de cellule")?;
+                match (&mut c.fond, oui) {
+                    (Some(fd), _) => fd.visible = oui,
+                    (None, true) => c.fond = Some(Fond { visible: true, opacite: 0.35, slot: None }),
+                    (None, false) => {}
+                }
+                if !oui {
+                    self.reseau_choix_slot = false;
+                }
+            }
+            GesteReseau::FondOpacite(x) => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.opacite = x.clamp(0.05, 1.0);
+                }
+            }
+            GesteReseau::FondChoisir(oui) => {
+                if oui && self.slots_fond(f).is_empty() {
+                    return Err("aucun slot dans la construction de cette cellule".into());
+                }
+                self.reseau_choix_slot = oui;
+            }
+            GesteReseau::FondOrigine => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.slot = None;
+                }
+                self.reseau_choix_slot = false;
+            }
             GesteReseau::Renoncer => {}
             GesteReseau::Couper(j) => {
                 let k = self.modifier_reseau_copie(|r| r.couper(j))?;
@@ -507,6 +599,96 @@ impl App {
             GesteReseau::Calque(g) => self.geste_calque_reseau(f, g)?,
         }
         Ok(None)
+    }
+
+    /// Le repère (dans le monde, en unités Briques) du calque de construction de
+    /// la cellule `f` : le slot choisi ; sans slot, l'origine CSG de la brique
+    /// si le verse n'en montre qu'une (6.40.1) ; rien : l'origine de la
+    /// construction, ou un slot qui n'existe plus.
+    fn repere_fond(&self, f: CelluleId) -> Option<([f64; 3], [f64; 4])> {
+        let slot = self.cellules.get(&f)?.fond.as_ref()?.slot.clone();
+        let v = self.verse_de(f)?;
+        let Some((inst, id)) = slot else {
+            // Une brique seule est posée le centre de sa boîte sur l'origine : son
+            // origine CSG est décalée d'autant
+            if v.edition.is_some() {
+                let o = self.objets(v, MODE_RESEAU);
+                let [(m, _, _)] = &o[..] else { return None };
+                return Some((m.decalage.map(|x| -(x as f64)), crate::slots::DROIT));
+            }
+            let pieces = self.pieces(v);
+            let [p] = &pieces[..] else { return None };
+            let t = crate::slots::tourner(p.pose.1, p.m.decalage.map(|x| -(x as f64)));
+            return Some((std::array::from_fn(|i| p.pose.0[i] + t[i]), p.pose.1));
+        };
+        let pieces = self.pieces(v);
+        let p = pieces.iter().find(|p| p.inst == Some(inst))?;
+        p.slots().into_iter().find(|s| s.0 == id).map(|s| s.2)
+    }
+
+    /// La construction du verse de la cellule Réseau `f`, en calque : ses objets
+    /// ramenés dans le repère du slot choisi, à l'opacité réglée (rien s'il est
+    /// masqué).
+    pub(super) fn objets_fond(&self, f: CelluleId) -> Vec<(Arc<Maillage>, Mat4, f32)> {
+        let Some(fd) = self.cellules.get(&f).and_then(|c| c.fond.as_ref()).filter(|x| x.visible) else { return Vec::new() };
+        let Some(v) = self.verse_de(f) else { return Vec::new() };
+        let alpha = if fd.opacite >= 0.999 { 1.0 } else { fd.opacite.clamp(0.05, 1.0) as f32 };
+        let inv = self.repere_fond(f).map(|(t, q)| {
+            let qi = conj(q);
+            let ti = crate::slots::tourner(qi, t);
+            placement([-ti[0] as f32, -ti[1] as f32, -ti[2] as f32], qi.map(|x| x as f32))
+        });
+        let mut o = self.objets(v, MODE_RESEAU);
+        for x in &mut o {
+            if let Some(m) = &inv {
+                x.1 = math::mul(m, &x.1);
+            }
+            x.2 = alpha;
+        }
+        o
+    }
+
+    /// Les slots de la construction de la cellule `f`, dans le repère du calque :
+    /// (rang d'instance, id du slot, nom de la brique, place en mm).
+    fn slots_fond(&self, f: CelluleId) -> Vec<(usize, String, String, P3)> {
+        let Some(v) = self.verse_de(f) else { return Vec::new() };
+        let rep = self.repere_fond(f);
+        let mut l = Vec::new();
+        for p in &self.pieces(v) {
+            let Some(k) = p.inst else { continue };
+            for (id, _, s) in p.slots() {
+                let w = match rep {
+                    Some((t, q)) => crate::slots::tourner(conj(q), std::array::from_fn(|i| s.0[i] - t[i])),
+                    None => s.0,
+                };
+                l.push((k, id, p.brique.nom.clone(), w.map(|x| net(x / ECHELLE))));
+            }
+        }
+        l
+    }
+
+    /// Ce que dit le calque de construction de la cellule `f` : son repère.
+    fn repere_fond_texte(&self, f: CelluleId) -> String {
+        let Some(fd) = self.cellules.get(&f).and_then(|c| c.fond.as_ref()) else { return String::new() };
+        match &fd.slot {
+            None => match (self.repere_fond(f), self.verse_de(f)) {
+                (Some(_), Some(v)) => {
+                    let nom = match &v.edition {
+                        Some(e) => e.brique.nom.clone(),
+                        None => v.brique().and_then(|id| v.assemblage.briques.iter().find(|b| &b.id == id)).map_or(String::new(), |b| b.nom.clone()),
+                    };
+                    format!("repère : l'origine de la brique « {nom} »")
+                }
+                _ => "repère : l'origine de la construction".into(),
+            },
+            Some((k, id)) => {
+                let nom = self.verse_de(f).and_then(|v| v.assemblage.instances.get(*k).and_then(|i| v.assemblage.briques.iter().find(|b| b.id == i.brique))).map(|b| b.nom.clone());
+                match (nom, self.repere_fond(f).is_some()) {
+                    (Some(n), true) => format!("repère : slot {id} de « {n} » (instance {})", k + 1),
+                    _ => format!("le slot {id} de l'instance {} n'existe plus : repère à l'origine", k + 1),
+                }
+            }
+        }
     }
 
     /// La vue d'axe de la cellule `f`, si elle est en mode Réseau.
@@ -664,6 +846,11 @@ impl App {
                 }
                 return Some((Prise::Vide, [0.0; 2], 0.0));
             }
+        }
+        // Pendant le choix du slot de repère du calque : les slots seulement
+        if self.reseau_choix_slot && self.cellules.get(&f).is_some_and(|c| c.fond.as_ref().is_some_and(|x| x.visible)) {
+            let proche = self.slots_fond(f).iter().enumerate().filter_map(|(i, s)| pj.ecran(s.3).map(|e| (i, d(e)))).filter(|x| x.1 < 18.0 * dp).min_by(|a, b| a.1.total_cmp(&b.1));
+            return Some((proche.map_or(Prise::Vide, |p| Prise::SlotFond(p.0)), [0.0; 2], 0.0));
         }
         if let Ok(i) = self.sommet_choisi() {
             for (k, pointe, u, ppmm) in pj.fleches(r.sommets[i].p, 60.0 * dp) {
@@ -856,6 +1043,15 @@ impl App {
                 self.reseau_relier = None;
                 self.reseau_choix = None;
             }
+            Prise::SlotFond(i) => {
+                if let Some((k, id, nom, _)) = self.slots_fond(f).into_iter().nth(i) {
+                    if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                        fd.slot = Some((k, id.clone()));
+                    }
+                    self.reseau_choix_slot = false;
+                    self.avis_reseaux = Some(format!("Le slot {id} de « {nom} » est sur l'origine du réseau."));
+                }
+            }
             Prise::Fleche(_) | Prise::Calage(_) => {}
         }
     }
@@ -1026,6 +1222,15 @@ impl App {
                 }
             }
         }
+        // Les slots de la construction en calque, pendant le choix du repère
+        if self.reseau_choix_slot && self.cellules.get(&f).is_some_and(|c| c.fond.as_ref().is_some_and(|x| x.visible)) {
+            for s in self.slots_fond(f) {
+                if let Some(e) = pj.ecran(s.3) {
+                    disque(cx, e, 7.0 * dp, avec_alpha(col.accent, 0.45));
+                    disque(cx, e, 3.0 * dp, col.accent);
+                }
+            }
+        }
         // Les points A et B du calage, dans la vue de son plan
         if let (Some(a), Some((plan, calage))) = (axe, &self.reseau_calage) {
             if a.plan == *plan {
@@ -1154,6 +1359,37 @@ impl App {
                     Some(0) => geste = Some(GesteReseau::NouveauSommet),
                     Some(_) => geste = Some(GesteReseau::LisserTout),
                     None => {}
+                }
+            }
+        }
+        // La construction du verse en calque (6.40)
+        let fond = self.cellules.get(&f).and_then(|c| c.fond.clone()).filter(|x| x.visible);
+        match &fond {
+            None => {
+                if self.verse_de(f).is_some_and(|v| !v.assemblage.instances.is_empty() || v.edition.is_some()) && cx.liens(&mut b, lien(7), &["Construction en calque"]).is_some() {
+                    geste = Some(GesteReseau::FondVisible(true));
+                }
+            }
+            Some(fd) => {
+                cx.note(&mut b, &format!("Construction en calque, {}.", self.repere_fond_texte(f)));
+                let t: Vec<String> = OPACITES_FOND.iter().map(|o| if (o - fd.opacite).abs() < 1e-3 { format!("[{}]", pourcent(*o)) } else { pourcent(*o) }).collect();
+                if let Some(k) = cx.choix(&mut b, lien(8), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    geste = Some(GesteReseau::FondOpacite(OPACITES_FOND[k]));
+                }
+                let mut l = vec![if self.reseau_choix_slot { "Renoncer au slot" } else { "Repère sur un slot" }];
+                if fd.slot.is_some() {
+                    l.push("Origine");
+                }
+                l.push("Masquer");
+                match cx.liens(&mut b, lien(9), &l).map(|k| l[k]) {
+                    Some("Repère sur un slot") => geste = Some(GesteReseau::FondChoisir(true)),
+                    Some("Renoncer au slot") => geste = Some(GesteReseau::FondChoisir(false)),
+                    Some("Origine") => geste = Some(GesteReseau::FondOrigine),
+                    Some(_) => geste = Some(GesteReseau::FondVisible(false)),
+                    None => {}
+                }
+                if self.reseau_choix_slot {
+                    aide.push("Toucher dans la vue le slot qui portera la brique du réseau : il vient sur l'origine, axes alignés.".into());
                 }
             }
         }
@@ -1316,9 +1552,14 @@ impl App {
         let mut ids: Vec<CelluleId> = self.cellules.keys().copied().filter(|f| self.mode(*f) == MODE_RESEAU).collect();
         ids.sort();
         for f in ids {
+            let fond = match self.cellules.get(&f).and_then(|c| c.fond.as_ref()) {
+                Some(fd) if fd.visible => format!(", construction en calque {}, {}{}", pourcent(fd.opacite), self.repere_fond_texte(f), if self.reseau_choix_slot && f == self.active { ", choix du slot en cours" } else { "" }),
+                Some(_) => ", construction masquée".into(),
+                None => String::new(),
+            };
             l.push(match self.vue_axe(f) {
-                Some(a) => format!("  cellule {f} : vue {} centre {} {} échelle {} px/mm", a.plan.code(), fr((a.centre[0] * 100.0).round() / 100.0), fr((a.centre[1] * 100.0).round() / 100.0), fr((a.k * 1000.0).round() / 1000.0)),
-                None => format!("  cellule {f} : vue 3d"),
+                Some(a) => format!("  cellule {f} : vue {} centre {} {} échelle {} px/mm{fond}", a.plan.code(), fr((a.centre[0] * 100.0).round() / 100.0), fr((a.centre[1] * 100.0).round() / 100.0), fr((a.k * 1000.0).round() / 1000.0)),
+                None => format!("  cellule {f} : vue 3d{fond}"),
             });
         }
         l.join("\n")
@@ -1389,6 +1630,42 @@ impl App {
                 let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
                 let champ = if m[0] == "reseau-renommer" { Champ::NomSommet } else { Champ::Cintrage };
                 self.modifier_reseau(&id, &champ, &reste)?;
+                Ok(self.etat_reseau())
+            }
+            "reseau-fond" => {
+                // reseau-fond [oui|non | <%> | origine | slots | slot <n>]
+                let f = self.active;
+                if self.mode(f) != MODE_RESEAU {
+                    return Err("la cellule active n'est pas en mode Réseau".into());
+                }
+                let g = match m.get(1).map(|x| x.as_str()) {
+                    None => None,
+                    Some("oui") => Some(GesteReseau::FondVisible(true)),
+                    Some("non") => Some(GesteReseau::FondVisible(false)),
+                    Some("origine") => Some(GesteReseau::FondOrigine),
+                    Some("slots") => {
+                        return Ok(self.slots_fond(f).iter().enumerate().map(|(i, s)| format!("slot {} : {} de « {} » (instance {}) à {} {} {} mm", i + 1, s.1, s.2, s.0 + 1, fr(s.3[0]), fr(s.3[1]), fr(s.3[2]))).collect::<Vec<_>>().join("\n"));
+                    }
+                    Some("slot") => {
+                        let l = self.slots_fond(f);
+                        let i = m.get(2).and_then(|x| x.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).filter(|i| *i < l.len()).ok_or("reseau-fond slot <n> (compté depuis 1, voir reseau-fond slots)")?;
+                        if !self.cellules.get(&f).is_some_and(|c| c.fond.as_ref().is_some_and(|x| x.visible)) {
+                            self.geste_reseau(f, GesteReseau::FondVisible(true))?;
+                        }
+                        self.toucher_reseau(f, Rect::new(0.0, 0.0, 1.0, 1.0), Prise::SlotFond(i), 0.0, 0.0);
+                        None
+                    }
+                    Some(x) => {
+                        let p = lire_nombre(x.trim_end_matches('%')).map_err(|_| format!("reseau-fond [oui|non | <%> | origine | slots | slot <n>], pas « {x} »"))?;
+                        if !self.cellules.get(&f).is_some_and(|c| c.fond.is_some()) {
+                            self.geste_reseau(f, GesteReseau::FondVisible(true))?;
+                        }
+                        Some(GesteReseau::FondOpacite(p / 100.0))
+                    }
+                };
+                if let Some(g) = g {
+                    self.geste_reseau(f, g)?;
+                }
                 Ok(self.etat_reseau())
             }
             "reseau-lisse" => {
