@@ -834,6 +834,27 @@ fn copier(a: &mut Arbre, id: &str, renommer: &HashSet<String>, graine: &mut u64)
     Ok(ids[id].clone())
 }
 
+/// Le mode Recette (7.00) : un arbre neuf fait de la chose `id` et de ses
+/// sous-étapes, `id` pour racine ; il ne garde que les maillages, procédures,
+/// réseaux et profils dont elles se servent.
+pub fn extraire_chose(a: &Arbre, id: &str) -> Result<Arbre, String> {
+    position(a, id)?;
+    let sous = descendants(a, id);
+    let mut b = a.clone();
+    b.racine = id.into();
+    b.etapes.retain(|e| sous.contains(&e.id));
+    for e in b.etapes.iter_mut().filter(|e| e.id == id) {
+        e.visible = true;
+    }
+    let maillages: HashSet<String> = b.etapes.iter().filter(|e| e.genre == "maillage").map(|e| e.maillage.clone()).collect();
+    let procedures: HashSet<String> = b.etapes.iter().filter(|e| e.genre == "procedure").map(|e| e.procedure.clone()).collect();
+    b.maillages.retain(|m| maillages.contains(&m.id));
+    b.procedures.retain(|p| procedures.contains(&p.id));
+    b.completer_reseaux(&[]);
+    b.completer_profils(&[]);
+    Ok(b)
+}
+
 /// Prend `id` pour racine.
 pub fn prendre_racine(a: &mut Arbre, id: &str) -> Result<(), String> {
     position(a, id)?;

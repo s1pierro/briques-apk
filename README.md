@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.90/briques-6.90.apk)
+**Télécharger :** [briques-7.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v7.00/briques-7.00.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -114,7 +114,12 @@ gestes : un sélecteur de quatre signes change l'opération, et une ligne
 une primitive ou une autre chose (+ − & ‖), une transformation ou une
 répétition. Toucher le titre d'une chose permet de la renommer, et ses icônes la
 copient, la prennent pour racine ou, libre, la suppriment ; une ligne *Ajouter*
-suit alors sa dernière étape. Le nom d'une chose est indépendant de celui de sa
+suit alors sa dernière étape. Devant le nom de toute chose autre que la racine,
+une brique marquée sur sa gauche d'une flèche d'accent l'exporte (7.00) : la chose devient la
+racine d'une brique neuve du catalogue, à son nom, avec ses sous-étapes, les
+copies des procédures, profils, réseaux et maillages dont elle se sert, la
+couleur et l'aspect de la brique d'origine, et aucun slot ; la brique en cours
+reste ouverte, inchangée. Le nom d'une chose est indépendant de celui de sa
 première primitive. Un œil devant une étape qui emploie une chose y mène ; sous
 le titre, la liste de ses emplois mène à chaque chose qui l'emploie. Sous une
 étape ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui

@@ -149,6 +149,8 @@ pub enum Icon {
     Copier,
     /// Une flèche qui descend vers la gauche, vers ce qu'elle désigne.
     FlecheVers,
+    /// Une flèche vers la droite (7.00 : exporter une chose).
+    FlecheDroite,
     ChoseLibre,
     SignePlus,
     SigneMoins,
@@ -483,6 +485,7 @@ impl Cx<'_> {
             Icon::Couronne => self.trace_svg(S1P_COURONNE, r, t, color),
             Icon::Copier => self.trace_svg(ICONOIR_COPIER, r, t, color),
             Icon::FlecheVers => self.trace_svg("M19 5L7 17 M7 9V17H15", r, t, color),
+            Icon::FlecheDroite => self.trace_svg("M3 12H19 M13 6L19 12L13 18", r, t, color),
             Icon::ChoseLibre => self.trace_svg(S1P_CHOSE_LIBRE, r, t, color),
             Icon::SignePlus => self.trace_svg(S1P_PLUS, r, t, color),
             Icon::SigneMoins => self.trace_svg(S1P_MOINS, r, t, color),

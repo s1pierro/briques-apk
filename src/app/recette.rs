@@ -238,6 +238,9 @@ pub(super) enum GesteRecette {
     Envelopper,
     /// Une copie indépendante et libre de la chose choisie (son titre).
     Dupliquer,
+    /// Exporter la chose (son étape), pas la racine, vers une brique neuve du
+    /// catalogue (7.00).
+    Exporter(String),
     /// Monter (vrai) ou descendre la ligne choisie d'un cran dans sa chose.
     Deplacer(bool),
     /// L'aspect d'une primitive (son étape), sinon de toute la brique ; vide :
@@ -1364,12 +1367,20 @@ impl App {
                     cx.dl.rrect(titre.inset(1.0 * dp), 6.0 * dp, surligne);
                 }
                 // La couronne de la racine, ou le cube en pointillés d'une chose
-                // libre, devant le nom
+                // libre, devant le nom ; puis, pour toute chose autre que la racine,
+                // l'export vers une brique neuve (7.00) : la brique de la barre du
+                // bas, une flèche d'accent vers la droite sur sa gauche
                 let marque = if c.racine { Some(Icon::Couronne) } else if c.libre { Some(Icon::ChoseLibre) } else { None };
                 let dx = if marque.is_some() { 32.0 * dp } else { 0.0 };
                 if let Some(i) = marque {
                     cx.icon(Rect::new(x + 2.0 * dp, y + 3.0 * dp, 28.0 * dp, 28.0 * dp), i, ORANGE);
                 }
+                let export = (!c.racine).then(|| Rect::new(x + 2.0 * dp + dx, y + 3.0 * dp, 28.0 * dp, 28.0 * dp));
+                if let Some(ic) = export {
+                    cx.icon(ic, Icon::Brique, col.texte);
+                    cx.icon(Rect::new(ic.x - 3.0 * dp, ic.y + 9.0 * dp, 17.0 * dp, 17.0 * dp), Icon::FlecheDroite, col.accent);
+                }
+                let dx = if export.is_some() { dx + 32.0 * dp } else { dx };
                 // Choisi par la Recette, le titre est le champ du nom (après sa marque) :
                 // le reste de la ligne, à droite, la replie toujours au toucher
                 let edition = titre_choisi && sel.is_some();
@@ -1384,6 +1395,11 @@ impl App {
                 if r.contains(titre.cx(), titre.y + titre.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + 999), titre, Some(sub_id(RECETTE, f as usize))) {
                     let s = LigneChoisie { verse: vi, etape: et.id.clone(), partie: Partie::Titre };
                     geste = Some(GesteRecette::Choisir(if titre_choisi && sel.is_some() { None } else { Some(s) }));
+                }
+                if let Some(ic) = export {
+                    if r.contains(ic.cx(), ic.y + ic.h / 2.0) && cx.ui.click(sub_id(LIGNES_RECETTE, f as usize * 100_000 + n * 1000 + 995), ic.inset(-3.0 * dp), Some(sub_id(RECETTE, f as usize))) {
+                        geste = Some(GesteRecette::Exporter(et.id.clone()));
+                    }
                 }
                 // Au bout du titre choisi, ses icônes (couleur du texte) : dupliquer la
                 // chose ; prendre pour racine (la couronne, une flèche d'accent vers
@@ -1880,6 +1896,11 @@ impl App {
                     self.ligne_recette = choisir(c, Partie::Titre);
                 }
             }
+            GesteRecette::Exporter(id) => {
+                self.menu_recette = None;
+                let msg = self.exporter_chose(vi, &id)?;
+                self.avis_modeleur = Some(msg);
+            }
             GesteRecette::VoirChose => {
                 let s = sel.ok_or("aucune ligne choisie")?;
                 return self.geste_recette(vi, GesteRecette::Choisir(choisir(s.etape, Partie::Titre)));
@@ -1998,12 +2019,50 @@ impl App {
             "dissoudre" => GesteRecette::Dissoudre,
             "envelopper" => GesteRecette::Envelopper,
             "dupliquer" => GesteRecette::Dupliquer,
+            "exporter" => GesteRecette::Exporter(match m.get(2) {
+                Some(_) => a.etapes[chose(numero(2)?)?.etape].id.clone(),
+                None => self.choix_recette(vi).filter(|s| s.partie == Partie::Titre).map(|s| s.etape.clone()).ok_or("recette exporter <n>, ou choisis d'abord le titre d'une chose")?,
+            }),
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau|maillage <id>]]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | exporter [n] | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau|maillage <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()
+    }
+
+    /// Exporte la chose `id` du verse `vi`, pas la racine, vers une brique neuve
+    /// du catalogue (7.00) : la chose pour racine, ses sous-étapes et les copies
+    /// dont elles se servent ; le nom de la chose, la couleur et l'aspect de la
+    /// brique ; aucun slot. La copie de travail reste ouverte.
+    fn exporter_chose(&mut self, vi: usize, id: &str) -> Result<String, String> {
+        if !self.valider_saisie() {
+            return Err("valeur refusée dans le champ en cours".into());
+        }
+        let dossier = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let e = self.verses.get(vi).and_then(|v| v.edition.as_ref()).ok_or("pas de copie de travail")?;
+        let a = e.brique.csg.as_ref().ok_or("pas d'arbre CSG")?;
+        if a.racine == id {
+            return Err("la racine ne s'exporte pas : c'est toute la brique".into());
+        }
+        let arbre = structure::extraire_chose(a, id)?;
+        let nom = a.etape(id).map(nom).unwrap_or_else(|| id.to_string());
+        let ms = maintenant_ms();
+        let br = Brique {
+            id: format!("br-{}", base36(ms)),
+            nom,
+            tags: Vec::new(),
+            couleur: e.brique.couleur,
+            forme: String::new(),
+            slots: Vec::new(),
+            csg: Some(arbre),
+            modifiee: stock::date_iso(ms),
+            origine: String::new(),
+            aspect: e.brique.aspect.clone(),
+        };
+        Stock::new(dossier).enregistrer_brique(&br)?;
+        self.relire();
+        Ok(format!("Exportée : « {} » ({}) est dans le catalogue, sans slot.", br.nom, br.id))
     }
 
     /// Les copies que la brique du verse `vi` garde (2.10.1) : (genre, id, nom,
