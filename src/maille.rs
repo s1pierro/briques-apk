@@ -44,6 +44,9 @@ pub fn decalage(boite: Option<(P3, P3)>, symetrie: Option<Symetrie>, o: crate::i
 }
 
 /// Les unités proposées à l'import d'un OBJ : leur nom et leur valeur en mm.
+/// Les tolérances de simplification proposées (mm, 5.80).
+pub const TOLERANCES: [f64; 4] = [0.2, 0.5, 1.0, 2.0];
+
 pub const UNITES: [(&str, f64); 4] = [("mm", 1.0), ("cm", 10.0), ("m", 1000.0), ("unités Briques", 100.0)];
 
 /// La part du plus gros morceau sous laquelle un morceau est un îlot.
@@ -1270,6 +1273,244 @@ impl Maille {
 
     /// Le maillage d'une étape de brique : en unités Briques (1 = 100 mm),
     /// fermé et accepté par le moteur booléen.
+    /// Simplifie par fusion d'arêtes (5.80) : chaque sommet garde la somme des
+    /// plans de ses faces (une quadrique) ; les arêtes se fusionnent de la moins
+    /// coûteuse à la plus coûteuse, tant que l'écart moyen aux plans d'origine reste
+    /// sous `tol` (mm). Le bord ne bouge que le long de lui-même, un sommet d'une
+    /// arête à 3 faces ou plus ne bouge pas, un sommet du plan de symétrie reste
+    /// dessus ; une fusion qui retournerait une face ou pincerait la surface est
+    /// refusée. Rend le nombre de triangles retirés.
+    pub fn simplifier(&mut self, tol: f64) -> usize {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let n = self.sommets.len();
+        if self.triangles.len() < 4 || tol <= 0.0 {
+            return 0;
+        }
+        let mut tris = self.triangles.clone();
+        let mut vivant = vec![true; tris.len()];
+        let mut pos = self.sommets.clone();
+        let mut autour: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (k, t) in tris.iter().enumerate() {
+            for &i in t {
+                autour[i as usize].push(k);
+            }
+        }
+        let mut compte: HashMap<(u32, u32), u32> = HashMap::with_capacity(tris.len() * 2);
+        for t in &tris {
+            for (a, b) in cotes(*t) {
+                *compte.entry(cle(a, b)).or_default() += 1;
+            }
+        }
+        let mut bord = vec![false; n];
+        let mut fige = vec![false; n];
+        for (&(a, b), &c) in &compte {
+            if c == 1 {
+                bord[a as usize] = true;
+                bord[b as usize] = true;
+            } else if c > 2 {
+                fige[a as usize] = true;
+                fige[b as usize] = true;
+            }
+        }
+        let diag = self.diagonale().max(1e-9);
+        let sur_plan = |p: P3| self.symetrie.is_some_and(|s| (p[s.axe] - s.position).abs() <= 1e-6 * diag);
+        let mut plan: Vec<bool> = pos.iter().map(|p| sur_plan(*p)).collect();
+        // Les quadriques : a², ab, ac, ad, b², bc, bd, c², cd, d²
+        let mut q = vec![[0.0f64; 10]; n];
+        let mut w = vec![0.0f64; n];
+        let ajouter = |q: &mut [f64; 10], [a, b, c, d]: [f64; 4], k: f64| {
+            for (x, v) in q.iter_mut().zip([a * a, a * b, a * c, a * d, b * b, b * c, b * d, c * c, c * d, d * d]) {
+                *x += k * v;
+            }
+        };
+        for t in &tris {
+            let nf = unitaire(normale_de(&pos, *t));
+            if nf == [0.0; 3] {
+                continue;
+            }
+            let d = -scalaire(nf, pos[t[0] as usize]);
+            for &i in t {
+                ajouter(&mut q[i as usize], [nf[0], nf[1], nf[2], d], 1.0);
+                w[i as usize] += 1.0;
+            }
+            // Le bord : un plan qui le contient, perpendiculaire à sa face, lourd
+            for (a, b) in cotes(*t) {
+                if compte.get(&cle(a, b)) == Some(&1) {
+                    let m = unitaire(vectoriel(moins(pos[b as usize], pos[a as usize]), nf));
+                    if m != [0.0; 3] {
+                        let d = -scalaire(m, pos[a as usize]);
+                        ajouter(&mut q[a as usize], [m[0], m[1], m[2], d], 10.0);
+                        ajouter(&mut q[b as usize], [m[0], m[1], m[2], d], 10.0);
+                    }
+                }
+            }
+        }
+        let cout = |q: &[f64; 10], w: f64, p: P3| -> f64 {
+            let [x, y, z] = p;
+            let e = q[0] * x * x + 2.0 * q[1] * x * y + 2.0 * q[2] * x * z + 2.0 * q[3] * x + q[4] * y * y + 2.0 * q[5] * y * z + 2.0 * q[6] * y + q[7] * z * z + 2.0 * q[8] * z + q[9];
+            e.max(0.0) / w.max(1.0)
+        };
+        let tol2 = tol * tol;
+        let mut mort = vec![false; n];
+        // Les voisins d'un sommet, par ses faces vivantes
+        fn voisins(autour: &[Vec<usize>], tris: &[[u32; 3]], vivant: &[bool], u: usize) -> Vec<usize> {
+            let mut v: Vec<usize> = autour[u].iter().filter(|&&k| vivant[k]).flat_map(|&k| tris[k]).map(|i| i as usize).filter(|&i| i != u).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        }
+        // Le coût de fusionner u et v, et la place du sommet qui reste
+        let evaluer = |u: usize, v: usize, pos: &[P3], tris: &[[u32; 3]], vivant: &[bool], autour: &[Vec<usize>], q: &[[f64; 10]], w: &[f64], bord: &[bool], plan: &[bool], fige: &[bool]| -> Option<(f64, P3)> {
+            if fige[u] || fige[v] {
+                return None;
+            }
+            let partages = autour[u].iter().filter(|&&k| vivant[k] && tris[k].contains(&(v as u32))).count();
+            if partages == 0 {
+                return None;
+            }
+            let arete_bord = partages == 1;
+            // Le lien : u et v n'ont en commun que les sommets de leurs faces partagées
+            let (nu, nv) = (voisins(autour, tris, vivant, u), voisins(autour, tris, vivant, v));
+            if nu.iter().filter(|x| nv.binary_search(x).is_ok()).count() != partages {
+                return None;
+            }
+            let qs: [f64; 10] = std::array::from_fn(|i| q[u][i] + q[v][i]);
+            let ws = w[u] + w[v];
+            let (pu, pv) = (pos[u], pos[v]);
+            let mut cands: Vec<P3> = match (bord[u], bord[v]) {
+                (true, true) if !arete_bord => return None,
+                (true, false) => vec![pu],
+                (false, true) => vec![pv],
+                _ => {
+                    let mut c = vec![pu, pv, std::array::from_fn(|i| (pu[i] + pv[i]) / 2.0)];
+                    // Le point qui annule la dérivée de la quadrique, s'il existe
+                    let m = [[qs[0], qs[1], qs[2]], [qs[1], qs[4], qs[5]], [qs[2], qs[5], qs[7]]];
+                    let r = [-qs[3], -qs[6], -qs[8]];
+                    let det = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+                    let dm = det(m);
+                    if dm.abs() > 1e-10 * (qs[0] + qs[4] + qs[7]).powi(3).max(1e-30) {
+                        let p: P3 = std::array::from_fn(|k| {
+                            let mut mk = m;
+                            for (l, rl) in r.iter().enumerate() {
+                                mk[l][k] = *rl;
+                            }
+                            det(mk) / dm
+                        });
+                        // Pas trop loin de l'arête
+                        let l = norme(moins(pv, pu));
+                        if norme(moins(p, pu)).min(norme(moins(p, pv))) <= 2.0 * l {
+                            c.insert(0, p);
+                        }
+                    }
+                    c
+                }
+            };
+            // Le plan de symétrie : on y reste
+            match (plan[u], plan[v]) {
+                (true, true) => {
+                    if let Some(s) = self.symetrie {
+                        for c in &mut cands {
+                            c[s.axe] = s.position;
+                        }
+                    }
+                }
+                (true, false) => cands.retain(|c| *c == pu),
+                (false, true) => cands.retain(|c| *c == pv),
+                _ => {}
+            }
+            let mut meilleur: Option<(f64, P3)> = None;
+            'cand: for p in cands {
+                // Aucune face voisine ne se retourne ni ne s'aplatit
+                for &k in autour[u].iter().chain(&autour[v]) {
+                    let t = tris[k];
+                    if !vivant[k] || (t.contains(&(u as u32)) && t.contains(&(v as u32))) {
+                        continue;
+                    }
+                    let avant = normale_de(pos, t);
+                    let pts: [P3; 3] = t.map(|i| if i as usize == u || i as usize == v { p } else { pos[i as usize] });
+                    let apres = vectoriel(moins(pts[1], pts[0]), moins(pts[2], pts[0]));
+                    let (na, nb) = (norme(avant), norme(apres));
+                    if nb <= 1e-12 * diag * diag || scalaire(avant, apres) <= 0.3 * na * nb {
+                        continue 'cand;
+                    }
+                }
+                let c = cout(&qs, ws, p);
+                if meilleur.map_or(true, |(m, _)| c < m) {
+                    meilleur = Some((c, p));
+                }
+            }
+            meilleur
+        };
+        let mut tas: BinaryHeap<Reverse<(u64, usize, usize)>> = BinaryHeap::new();
+        for &(a, b) in compte.keys() {
+            let (a, b) = (a as usize, b as usize);
+            if let Some((c, _)) = evaluer(a, b, &pos, &tris, &vivant, &autour, &q, &w, &bord, &plan, &fige) {
+                if c <= tol2 {
+                    tas.push(Reverse((c.to_bits(), a, b)));
+                }
+            }
+        }
+        let mut retires = 0;
+        while let Some(Reverse((bits, u, v))) = tas.pop() {
+            if mort[u] || mort[v] {
+                continue;
+            }
+            let Some((c, p)) = evaluer(u, v, &pos, &tris, &vivant, &autour, &q, &w, &bord, &plan, &fige) else { continue };
+            if c > tol2 {
+                continue;
+            }
+            // Le coût a monté depuis : remis à sa place
+            if c > f64::from_bits(bits) * (1.0 + 1e-9) + 1e-18 {
+                tas.push(Reverse((c.to_bits(), u, v)));
+                continue;
+            }
+            // v se fond dans u
+            pos[u] = p;
+            for i in 0..10 {
+                q[u][i] += q[v][i];
+            }
+            w[u] += w[v];
+            bord[u] |= bord[v];
+            plan[u] |= plan[v];
+            for k in std::mem::take(&mut autour[v]) {
+                if !vivant[k] {
+                    continue;
+                }
+                if tris[k].contains(&(u as u32)) {
+                    vivant[k] = false;
+                    retires += 1;
+                } else {
+                    for i in tris[k].iter_mut() {
+                        if *i as usize == v {
+                            *i = u as u32;
+                        }
+                    }
+                    autour[u].push(k);
+                }
+            }
+            mort[v] = true;
+            let gardes: Vec<usize> = autour[u].iter().copied().filter(|&k| vivant[k]).collect();
+            autour[u] = gardes;
+            autour[u].sort_unstable();
+            autour[u].dedup();
+            for x in voisins(&autour, &tris, &vivant, u) {
+                if let Some((c, _)) = evaluer(u, x, &pos, &tris, &vivant, &autour, &q, &w, &bord, &plan, &fige) {
+                    if c <= tol2 {
+                        tas.push(Reverse((c.to_bits(), u, x)));
+                    }
+                }
+            }
+        }
+        if retires == 0 {
+            return 0;
+        }
+        self.sommets = pos;
+        self.triangles = tris.into_iter().zip(vivant).filter(|(_, v)| *v).map(|(t, _)| t).collect();
+        self.compacter();
+        retires
+    }
+
     pub fn vers_brique(&self) -> Result<crate::modele::Maillage, String> {
         let b = self.bilan();
         if !b.ferme() {
@@ -1351,6 +1592,22 @@ pub fn ecrire_fichier(m: &Maille) -> String {
         s.mettre("symetrie", format!("{} {}", AXES[y.axe], nombre(y.position)));
     }
     stock::ecrire(&d)
+}
+
+/// Le maillage en OBJ (5.80), en mm, pour le retoucher dans un autre logiciel.
+pub fn vers_obj(m: &Maille) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(32 * (m.sommets.len() + m.triangles.len()) + 128);
+    let _ = writeln!(s, "# {} ({}), exporté par Briques, en mm", m.nom, m.id);
+    let _ = writeln!(s, "# {} sommets, {} triangles", m.sommets.len(), m.triangles.len());
+    let _ = writeln!(s, "o {}", m.nom.replace(char::is_whitespace, "_"));
+    for p in &m.sommets {
+        let _ = writeln!(s, "v {} {} {}", nombre(p[0]), nombre(p[1]), nombre(p[2]));
+    }
+    for t in &m.triangles {
+        let _ = writeln!(s, "f {} {} {}", t[0] + 1, t[1] + 1, t[2] + 1);
+    }
+    s
 }
 
 pub fn lire(texte: &str) -> Result<Maille, String> {

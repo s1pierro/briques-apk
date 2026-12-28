@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.70.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.70/briques-5.70.apk)
+**Télécharger :** [briques-5.80.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.80.1/briques-5.80.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -347,6 +347,13 @@ Soustraction, Intersection et Exclusion proposent aussi la liste des maillages.
 Le maillage est copié dans la brique (une copie déjà là est gardée) et placé à
 l'origine choisie dans le mode Maillage (base par défaut), par le « déplacer »
 de son étape.
+
+**Simplifier et exporter** (5.80). Dans le mode Maillage, « Simplifier » fusionne
+les arêtes (par quadriques d'erreur) tant que la surface ne s'écarte pas de plus
+de la tolérance choisie (0,2, 0,5, 1 ou 2 mm). Le bord ne glisse que le long de
+lui-même, un sommet du plan de symétrie y reste, et aucune face ne se retourne.
+« Exporter en OBJ » écrit le maillage tel qu'il est, en mm, dans Briques/import,
+pour le retoucher dans un autre logiciel puis le réimporter.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

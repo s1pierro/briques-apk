@@ -65,6 +65,8 @@ pub(super) enum Nettoyage {
     Dents,
     Encoches(f64),
     Lisser(f64, usize),
+    /// Simplifier par fusion d'arêtes, à cette tolérance (mm, 5.80).
+    Simplifier(f64),
     /// Fermer la plus grande ouverture (5.30).
     Fermer,
 }
@@ -84,6 +86,8 @@ enum GesteMaillage {
     ChercherPlan,
     Plan(Option<Symetrie>),
     Symetriser(bool),
+    /// L'export du maillage choisi en OBJ (5.80).
+    Exporter,
     /// L'origine de la brique à venir (5.50).
     Origine(crate::import::Origine),
 }
@@ -265,6 +269,11 @@ impl App {
                 let (b, t, k) = m.fermer_ouverture()?;
                 vec![format!("ouverture de {b} arêtes fermée : {t} triangles et {k} sommet{} ajoutés", s(k))]
             }
+            Nettoyage::Simplifier(tol) => {
+                let avant = m.triangles.len();
+                let k = m.simplifier(tol);
+                vec![format!("{k} triangle{} retiré{} : {avant} → {} (écart au plus {} mm)", s(k), s(k), m.triangles.len(), fr(tol))]
+            }
             Nettoyage::Lisser(pas, passes) => {
                 let k = m.lisser_bord(pas, passes);
                 vec![format!("bord lissé ({k} sommet{} déplacé{})", s(k), s(k))]
@@ -275,6 +284,26 @@ impl App {
             self.maille_copie = Some(CopieMaille::new(m, true));
         }
         Ok(if fait.is_empty() || !change { "Rien à faire.".into() } else { format!("{}.", fait.join(" ; ")) })
+    }
+
+    /// Écrit le maillage choisi, tel qu'il est (modifications comprises), en OBJ
+    /// dans Briques/import (5.80), sans écraser un fichier déjà là.
+    fn exporter_maille(&mut self) -> Result<String, String> {
+        let c = self.maille_copie.as_ref().ok_or("aucun maillage choisi")?;
+        let racine = self.dossier.clone().ok_or("pas de dossier Briques")?;
+        let d = crate::import::dossier(&racine);
+        std::fs::create_dir_all(&d).map_err(|e| format!("dossier {} ({e})", d.display()))?;
+        // Les mots du nom joints par un tiret, sans tirets doublés (5.80.1)
+        let base = c.maille.nom.split(|x: char| !(x.is_alphanumeric() || x == '_')).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("-");
+        let base = if base.is_empty() { c.maille.id.clone() } else { format!("{base}-briques") };
+        let mut nom = format!("{base}.obj");
+        let mut k = 2;
+        while d.join(&nom).exists() {
+            nom = format!("{base}-{k}.obj");
+            k += 1;
+        }
+        std::fs::write(d.join(&nom), maille::vers_obj(&c.maille)).map_err(|e| format!("écriture de {nom} impossible ({e})"))?;
+        Ok(format!("Exporté : Briques/import/{nom} ({} triangles, en mm).", c.maille.triangles.len()))
     }
 
     /// Cherche le plan de symétrie du maillage choisi et le pose.
@@ -395,6 +424,7 @@ impl App {
             GesteMaillage::ChercherPlan => self.chercher_plan_maille(),
             GesteMaillage::Plan(s) => self.poser_plan_maille(s).map(|_| String::new()),
             GesteMaillage::Symetriser(plus) => self.symetriser_maille(plus),
+            GesteMaillage::Exporter => self.exporter_maille(),
             GesteMaillage::DeplierImport => {
                 self.maille_import = !self.maille_import;
                 if self.maille_import {
@@ -528,6 +558,17 @@ impl App {
             Some(0) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Trous(maille::PETIT_TROU))),
             Some(_) => geste = Some(GesteMaillage::Nettoyer(Nettoyage::Orienter)),
             None => {}
+        }
+        // La simplification (5.80)
+        cx.section(&mut b, "SIMPLIFIER");
+        cx.note(&mut b, &format!("{} triangles : fusionner les arêtes tant que la surface ne s'écarte pas de plus de :", bilan.triangles));
+        let tols: Vec<String> = maille::TOLERANCES.iter().map(|t| format!("{} mm", fr(*t))).collect();
+        if let Some(k) = cx.liens(&mut b, lien(15), &tols.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+            geste = Some(GesteMaillage::Nettoyer(Nettoyage::Simplifier(maille::TOLERANCES[k])));
+        }
+        // L'export (5.80)
+        if cx.liens(&mut b, lien(16), &["Exporter en OBJ"]).is_some() {
+            geste = Some(GesteMaillage::Exporter);
         }
         // Le bord (5.20)
         if bilan.bords > 0 {
@@ -811,6 +852,7 @@ impl App {
                     Some("orienter") => Nettoyage::Orienter,
                     Some("dents") => Nettoyage::Dents,
                     Some("fermer") => Nettoyage::Fermer,
+                    Some("simplifier") => Nettoyage::Simplifier(nombre(2)?.unwrap_or(0.5).max(0.001)),
                     Some("encoches") => Nettoyage::Encoches(nombre(2)?.unwrap_or(maille::ENCOCHE)),
                     Some("lisser") => Nettoyage::Lisser(nombre(2)?.unwrap_or(maille::PAS_LISSAGE).clamp(0.0, 1.0), nombre(3)?.map_or(1, |n| n.clamp(1.0, 100.0) as usize)),
                     _ => return Err(aide.into()),
@@ -821,6 +863,7 @@ impl App {
             "maillage-enregistrer" => self.enregistrer_maille(),
             "maillage-abandonner" => self.abandonner_maille().map(|x| format!("{x}\n{}", self.etat_maille())),
             "maillage-copier" => self.copier_maille().map(|id| format!("{id} créé et choisi")),
+            "maillage-exporter" => self.exporter_maille(),
             "maillage-corbeille" => self.supprimer_maille(),
             "maillage-brique" => {
                 if let Some(x) = m.get(1) {
