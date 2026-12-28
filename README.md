@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.10.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.10/briques-6.10.apk)
+**Télécharger :** [briques-6.20.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.20/briques-6.20.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -375,6 +375,19 @@ bibliothèque en a une autre version (retouché, simplifié…) et propose « Me
 à jour le maillage » : la copie reprend la version de la bibliothèque, le
 placement de l'étape reste le même. Pilote : `recette maj` liste aussi les
 maillages, `recette maj maillage <id>` ou `recette maj tout` les reprend.
+
+**Export GLB d'une construction** (6.20). Dans le mode Graphe (une cellule
+Assembleur du verse verrouillée), « Exporter en GLB » écrit la construction
+dans Briques/export/<nom>.glb, avec une armature déduite des liaisons : un os
+par classe d'équivalence, le bâti à la racine, les autres enchaînés du bâti
+vers l'extérieur, chacun posé sur le pivot de sa liaison (axes des degrés de
+liberté dans son repère). Chaque sommet suit en entier l'os de sa classe (peau
+rigide) ; les aspects deviennent des matériaux. Les données de Briques sont dans
+les `extras` : classe, briques, liaison (genre, degrés de liberté, bornes en
+degrés ou en mètres, pas, amortissement) ; à la scène : construction, bâti,
+mobilité, et les liaisons qui ferment une boucle. En mètres, Y en haut. Le
+niveau de détail se choisit à côté (0 : celui de l'Assembleur ; un niveau
+absent du cache se replie sur 0). Pilote : `graphe-exporter [niveau]`.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

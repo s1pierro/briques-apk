@@ -31,6 +31,7 @@ pub mod exemples;
 pub mod gles;
 pub mod import;
 pub mod glyphes;
+pub mod glb;
 pub mod lod;
 pub mod maille;
 pub mod math;

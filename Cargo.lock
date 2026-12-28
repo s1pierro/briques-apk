@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "briques"
-version = "6.10.0"
+version = "6.20.0"
 dependencies = [
  "boolmesh",
  "fontdue",

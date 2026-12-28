@@ -67,6 +67,10 @@ pub struct Arete {
     pub n: usize,
     /// Les torseurs de ses degrés de liberté dans le monde (ω, v à l'origine).
     pub torseurs: Vec<[f64; 6]>,
+    /// Le pivot de sa première jonction et le repère où ses degrés de liberté
+    /// sont donnés (celui du slot), dans le monde : l'os de l'export GLB (6.20).
+    pub pivot: [f64; 3],
+    pub repere: crate::slots::Quat,
 }
 
 impl Graphe {
@@ -451,7 +455,7 @@ impl App {
             });
             match meme {
                 Some((e, _)) => e.n += 1,
-                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), bout_a, bout_b, genre, f, n: 1, torseurs: torseurs(&l.ddl, *pivot, *q) }, droite)),
+                None => aretes.push((Arete { a, b, liaison: l.nom.clone(), bout_a, bout_b, genre, f, n: 1, torseurs: torseurs(&l.ddl, *pivot, *q), pivot: *pivot, repere: *q }, droite)),
             }
         }
         let aretes: Vec<Arete> = aretes.into_iter().map(|(e, _)| e).collect();
@@ -535,7 +539,7 @@ impl App {
     }
 
     /// Les briques d'une classe, par nom : « ×2 brique technic 1x1 ».
-    fn briques_de(&self, vi: usize, classe: &[usize]) -> Vec<String> {
+    pub(super) fn briques_de(&self, vi: usize, classe: &[usize]) -> Vec<String> {
         let Some(k) = self.verses.get(vi).map(|v| &v.assemblage) else { return Vec::new() };
         let mut noms: Vec<(String, usize)> = Vec::new();
         for i in classe {
@@ -574,16 +578,45 @@ impl App {
             1 => " ; 1 contrainte redondante".into(),
             r => format!(" ; {r} contraintes redondantes"),
         });
+        // À droite de l'en-tête : l'export GLB et son niveau de détail (6.20)
+        let lien = "Exporter en GLB";
+        let wl = cx.measure(lien, 13.0) + 12.0 * dp;
+        let y1 = c.y + 14.0 * dp;
+        cx.text_right(c.right() - 10.0 * dp, y1, lien, 13.0, col.accent);
+        let exporter = cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + 990), Rect::new(c.right() - wl - 4.0 * dp, y1 - 11.0 * dp, wl + 4.0 * dp, 22.0 * dp), None);
+        let y2 = c.y + 32.0 * dp;
+        let mut x = c.right() - 10.0 * dp;
+        let mut niveau = None;
+        for n in (0..4usize).rev() {
+            let t = if n == self.glb_niveau { format!("[{n}]") } else { n.to_string() };
+            let w = cx.measure(&t, 13.0);
+            cx.text_right(x, y2, &t, 13.0, if n == self.glb_niveau { col.texte } else { col.accent });
+            if cx.ui.click(sub_id(NOEUDS, f as usize * 1000 + 991 + n), Rect::new(x - w - 4.0 * dp, y2 - 11.0 * dp, w + 8.0 * dp, 22.0 * dp), None) {
+                niveau = Some(n);
+            }
+            x -= w + 10.0 * dp;
+        }
+        cx.text_right(x, y2, "niveau", 13.0, col.pale);
+        let wd = (c.right() - x) + cx.measure("niveau", 13.0) + 10.0 * dp;
         for (k, t) in [comptes, formule].iter().enumerate() {
-            let t = cx.raccourcir(t, 13.5, c.w - 20.0 * dp);
+            let t = cx.raccourcir(t, 13.5, c.w - 20.0 * dp - if k == 0 { wl } else { wd });
             cx.text_at(c.x + 10.0 * dp, c.y + (14.0 + 18.0 * k as f32) * dp, &t, 13.5, if k == 0 { col.texte } else { col.pale });
         }
+        // L'avis du dernier export de ce verse, sous l'en-tête
+        let avis = self.avis_glb.as_ref().filter(|(v, _)| *v == vi).map(|(_, t)| t.clone());
+        let entete = if let Some(t) = &avis {
+            let t = cx.raccourcir(t, 12.5, c.w - 20.0 * dp);
+            cx.text_at(c.x + 10.0 * dp, c.y + 50.0 * dp, &t, 12.5, col.pale);
+            62.0 * dp
+        } else {
+            44.0 * dp
+        };
         // La place du dessin : sous l'en-tête, au-dessus de la liste des briques
         let choisie = self.classe_choisie.get(&vi).copied().filter(|i| *i < g.classes.len());
         let lignes = choisie.map(|i| self.briques_de(vi, &g.classes[i]));
         let h = 18.0 * dp;
         let bas = lignes.as_ref().map_or(0.0, |l| h * (l.len().min(6) as f32 + 1.0) + 16.0 * dp);
-        let zone = Rect::new(c.x, c.y + 44.0 * dp, c.w, (c.h - 44.0 * dp - bas).max(40.0 * dp));
+        let zone = Rect::new(c.x, c.y + entete, c.w, (c.h - entete - bas).max(40.0 * dp));
         let (dx, dy, z) = self.vues_graphe.get(&f).copied().unwrap_or((0.0, 0.0, 1.0));
         // La taille de chaque pavé : la plus large de ses deux lignes
         let tailles: Vec<[f32; 2]> = g.classes.iter().enumerate().map(|(i, cl)| {
@@ -698,6 +731,15 @@ impl App {
             }
         }
         cx.clip(None);
+        if let Some(n) = niveau {
+            self.active = f;
+            self.glb_niveau = n;
+        }
+        if exporter {
+            self.active = f;
+            let r = self.exporter_glb(vi, self.glb_niveau);
+            self.avis_glb = Some((vi, r.unwrap_or_else(|e| e)));
+        }
         if let Some(b) = bati_voulu {
             self.active = f;
             if let Err(e) = self.choisir_bati(vi, b) {
