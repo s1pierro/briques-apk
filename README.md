@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.80.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.80.1/briques-5.80.1.apk)
+**Télécharger :** [briques-5.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.90/briques-5.90.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -354,6 +354,14 @@ de la tolérance choisie (0,2, 0,5, 1 ou 2 mm). Le bord ne glisse que le long de
 lui-même, un sommet du plan de symétrie y reste, et aucune face ne se retourne.
 « Exporter en OBJ » écrit le maillage tel qu'il est, en mm, dans Briques/import,
 pour le retoucher dans un autre logiciel puis le réimporter.
+
+**Mécanique protégée** (5.90). La copie de travail du panneau Méca (types et
+liaisons créés ou modifiés, pas encore enregistrés) est gardée dans
+Briques/brouillons/meca à chaque changement, et reprise à la relance de
+l'application : rien ne se perd avant « Enregistrer » ou « Abandonner ».
+Enregistrer une brique dont un slot utilise un type absent de la méca
+enregistrée le signale : type encore dans la copie de travail (à enregistrer
+dans Méca), ou type inconnu (aucune liaison possible).
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

@@ -724,6 +724,39 @@ impl Stock {
         enregistrer(&self.dossier_briques(), &b.id, EXT_BRIQUE, &ecrire_brique(b))
     }
 
+    /// La copie de travail du panneau Méca, gardée d'une relance à l'autre (5.90).
+    pub fn dossier_meca_gardee(&self) -> PathBuf {
+        self.dossier_brouillons().join("meca")
+    }
+
+    /// Garde la copie de travail Méca `m` (tous ses types et liaisons, et sa
+    /// révision) ; `None` l'efface.
+    pub fn garder_meca(&self, m: Option<(&Meca, u32)>) -> Result<(), String> {
+        let d = self.dossier_meca_gardee();
+        if d.exists() {
+            std::fs::remove_dir_all(&d).map_err(|e| format!("{} : {e}", d.display()))?;
+        }
+        let Some((m, revision)) = m else { return Ok(()) };
+        std::fs::create_dir_all(&d).map_err(|e| format!("{} : {e}", d.display()))?;
+        for t in &m.types {
+            enregistrer(&d.join("slots"), &t.id, EXT_SLOT, &ecrire_type_slot(t))?;
+        }
+        for l in &m.liaisons {
+            enregistrer(&d.join("liaisons"), &l.id, EXT_LIAISON, &ecrire_liaison(l))?;
+        }
+        std::fs::write(d.join("revision"), revision.to_string()).map_err(|e| format!("revision : {e}"))?;
+        Ok(())
+    }
+
+    /// La copie de travail Méca gardée, s'il y en a une : la méca et sa révision.
+    pub fn meca_gardee(&self) -> Option<(Meca, u32)> {
+        let d = self.dossier_meca_gardee();
+        let revision = std::fs::read_to_string(d.join("revision")).ok()?.trim().parse().unwrap_or(1);
+        let types = lire_dossier(&d.join("slots"), EXT_SLOT, lire_type_slot).objets;
+        let liaisons = lire_dossier(&d.join("liaisons"), EXT_LIAISON, lire_liaison).objets;
+        Some((Meca { types, liaisons }, revision))
+    }
+
     pub fn enregistrer_type_slot(&self, t: &TypeSlot) -> Result<PathBuf, String> {
         enregistrer(&self.dossier_slots(), &t.id, EXT_SLOT, &ecrire_type_slot(t))
     }

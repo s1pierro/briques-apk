@@ -461,8 +461,49 @@ impl App {
             let revision = self.meca_copie.as_ref().map_or(0, |x| x.revision) + 1;
             self.meca_copie = Some(CopieMeca { meca: m, revision });
             self.abandon_meca = false;
+            self.garder_meca();
         }
         Ok(())
+    }
+
+    /// Garde sur le disque la copie de travail Méca telle qu'elle est (5.90),
+    /// ou l'efface s'il n'y en a plus : une relance la retrouve.
+    pub(super) fn garder_meca(&mut self) {
+        let Some(d) = self.dossier.clone() else { return };
+        if let Err(e) = Stock::new(d).garder_meca(self.meca_copie.as_ref().map(|x| (&x.meca, x.revision))) {
+            self.avis_meca = Some(format!("copie de travail non gardée : {e}"));
+        }
+    }
+
+    /// À la première lecture du stockage (5.90) : reprend la copie de travail
+    /// Méca gardée avant la relance.
+    pub(super) fn reprendre_meca(&mut self) {
+        let Some(d) = self.dossier.clone() else { return };
+        if self.meca_copie.is_some() {
+            return;
+        }
+        if let Some((meca, revision)) = Stock::new(d).meca_gardee() {
+            self.meca_copie = Some(CopieMeca { meca, revision: revision.max(1) });
+            self.avis_meca = Some("Copie de travail de la méca reprise (non enregistrée) : Enregistrer ou Abandonner.".into());
+        }
+    }
+
+    /// Les types de slots de la brique `br` que la méca enregistrée ne connaît pas
+    /// (5.90) : (nom ou id, encore dans la copie de travail non enregistrée).
+    pub(super) fn types_non_enregistres(&self, br: &crate::modele::Brique) -> Vec<(String, bool)> {
+        let disque = self.catalogue.as_ref().and_then(|c| c.meca());
+        let mut r: Vec<(String, bool)> = Vec::new();
+        for s in &br.slots {
+            if disque.is_some_and(|m| m.types.iter().any(|t| t.id == s.type_id)) {
+                continue;
+            }
+            let copie = self.meca_copie.as_ref().and_then(|x| x.meca.types.iter().find(|t| t.id == s.type_id));
+            let nom = copie.map_or(s.type_id.clone(), |t| format!("« {} »", t.nom));
+            if !r.iter().any(|x| x.0 == nom) {
+                r.push((nom, copie.is_some()));
+            }
+        }
+        r
     }
 
     /// Un champ du panneau Méca : le nom du type ou de la liaison `id`, ou une valeur
@@ -735,6 +776,7 @@ impl App {
                     self.meca_copie = None;
                     self.abandon_meca = false;
                     self.paire = None;
+                    self.garder_meca();
                     self.avis_meca = Some("Modifications de la méca abandonnées.".into());
                 } else {
                     self.abandon_meca = true;
@@ -753,6 +795,8 @@ impl App {
         }
         let st = Stock::new(self.dossier.clone().ok_or("pas de dossier Briques")?);
         let Some(x) = self.meca_copie.take() else { return Ok("Rien à enregistrer.".into()) };
+        // La copie gardée s'efface d'abord : relire ne doit pas la reprendre
+        self.garder_meca();
         let avant = self.catalogue.as_ref().and_then(|c| c.meca()).cloned().unwrap_or_default();
         let date = stock::date_iso(maintenant_ms());
         let (mut ecrits, mut jetes) = (0, 0);
@@ -783,6 +827,7 @@ impl App {
         if let Err(e) = r {
             // Ce qui est écrit l'est ; le reste attend dans la copie
             self.meca_copie = Some(x);
+            self.garder_meca();
             return Err(e);
         }
         Ok(format!("Méca enregistrée : {ecrits} écrit{}, {jetes} à la corbeille.", if ecrits > 1 { "s" } else { "" }))

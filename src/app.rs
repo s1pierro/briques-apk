@@ -1543,6 +1543,8 @@ pub struct App {
     /// dernier geste, l'abandon à confirmer, la paire en cours de choix (son
     /// premier type une fois touché).
     meca_copie: Option<CopieMeca>,
+    /// La copie de travail Méca gardée a été reprise (5.90).
+    meca_reprise: bool,
     meca_choix: Option<String>,
     /// Le mode Assembleur : la brique saisie et sa cible, l'avis de la dernière
     /// pose, le slot choisi d'un toucher dans chaque cellule (rang d'instance, id).
@@ -1713,6 +1715,7 @@ impl App {
             choix_type: false,
             angle_slot: 90.0,
             meca_copie: None,
+            meca_reprise: false,
             meca_choix: None,
             glisse: None,
             avis_assemblage: None,
@@ -1818,6 +1821,11 @@ impl App {
                 }
             }
             self.catalogue = Some(Catalogue::du_stock(&st));
+            // Une fois : la copie de travail Méca gardée avant la relance (5.90)
+            if !self.meca_reprise {
+                self.meca_reprise = true;
+                self.reprendre_meca();
+            }
         }
     }
 
@@ -2531,7 +2539,18 @@ impl App {
         }
         br.modifiee = stock::date_iso(ms);
         let chemin = Stock::new(dossier).enregistrer_brique(&br)?;
-        let msg = format!("Enregistrée : {} ({}), {}", br.nom, br.id, chemin.display());
+        let mut msg = format!("Enregistrée : {} ({}), {}", br.nom, br.id, chemin.display());
+        // Des slots dont le type n'est pas dans la méca enregistrée (5.90)
+        let manquants = self.types_non_enregistres(&br);
+        if !manquants.is_empty() {
+            let (copie, inconnus): (Vec<_>, Vec<_>) = manquants.into_iter().partition(|x| x.1);
+            if !copie.is_empty() {
+                msg += &format!("\nAttention : type{} {} pas encore enregistré{} dans Méca : Enregistrer dans le panneau Méca, sinon les slots perdront leur liaison.", if copie.len() > 1 { "s" } else { "" }, copie.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", "), if copie.len() > 1 { "s" } else { "" });
+            }
+            if !inconnus.is_empty() {
+                msg += &format!("\nAttention : type{} inconnu{} de la méca : {} (aucune liaison possible).", if inconnus.len() > 1 { "s" } else { "" }, if inconnus.len() > 1 { "s" } else { "" }, inconnus.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", "));
+            }
+        }
         let (choisie, slot) = (e.choisie.clone(), e.slot.clone());
         let uid = self.prochaine_edition;
         self.prochaine_edition += 1;
