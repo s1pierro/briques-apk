@@ -559,15 +559,7 @@ pivote, un ovale qui se couche). À 0°, l'axe y du profil part vers le haut
 (Y), ou vers Z si le chemin part à la verticale, puis suit le chemin sans
 vriller. La vue dessine chaque section tournée comme le balayage la pose. Dans
 l'atelier (6.60.1), une ligne par section : son numéro, son profil (le toucher
-ouvre la liste), ses trois champs % · échelle · ° et la corbeille.
-
-**Longueur des réseaux** (6.70). Sous le nom du réseau, l'atelier dit toujours
-ses sommets, ses arêtes et sa longueur, celle que suivent la tubulure et le
-balayage : le long des courbes lisses, et par l'arc dans les coudes cintrés
-(le panneau et l'arête choisie la mesurent de même). Pour un réseau en
-chaîne, le sommet choisi dit sa place le long du chemin, en mm depuis le
-départ et en % : le pourcentage qu'attendent les sections du balayage (au
-milieu de l'arc pour un coude cintré). Courbes
+ouvre la liste), ses trois champs % · échelle · ° et la corbeille. Courbes
 lisses et cintrages sont suivis, sans vriller. Épaisseur 0 : un volume plein ;
 plus : un tube creux, ouvert aux bouts, chaque section rétrécie de
 l'épaisseur (juste pour les formes arrondies ; une forme très creusée peut se
@@ -577,6 +569,26 @@ et la Recette les suit. Pour le pilote : `reseau-section [ajouter [% [profil
 <n>]`. Une procédure
 de départ ajoutée par une version s'installe une fois si son fichier manque
 (le registre `procedures/.depart` garde celles déjà offertes).
+
+**Longueur des réseaux** (6.70). Sous le nom du réseau, l'atelier dit toujours
+ses sommets, ses arêtes et sa longueur, celle que suivent la tubulure et le
+balayage : le long des courbes lisses, et par l'arc dans les coudes cintrés
+(le panneau et l'arête choisie la mesurent de même). Pour un réseau en
+chaîne, le sommet choisi dit sa place le long du chemin, en mm depuis le
+départ et en % : le pourcentage qu'attendent les sections du balayage (au
+milieu de l'arc pour un coude cintré).
+
+**Construction en calque sous un profil** (6.80). Comme dans l'éditeur de
+réseau (6.40), l'atelier du mode Profil propose « Construction en calque » quand
+le verse de la cellule montre une construction ou une brique : elle se dessine
+translucide sous la grille et le contour, en projection orthogonale, à
+l'échelle du profil (en mm). On choisit le plan où se dessine le profil :
+**XZ · extrusion** (x → X, y → Z, comme `extruder`), **XY · révolution** (x →
+X, y → Y, comme la révolution autour de Y) ou **ZY** (x → Z, y → Y) ; puis son
+opacité et son repère, l'origine ou un slot à toucher sur la toile (une brique
+seule prend son origine CSG). Le réglage appartient à la cellule, pas au
+profil ; la photo en calque reste possible par-dessus. Pour le pilote :
+`profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>]`.
 
 ## Les données
 

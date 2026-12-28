@@ -9,7 +9,8 @@
 
 use super::*;
 use crate::profil::{Noeud, Profil, Segment, P};
-use crate::reseau::net;
+use crate::reseau::{net, Plan};
+use super::reseaux::{avec_alpha, pourcent, OPACITES_FOND};
 
 pub(super) const PANNEAU_PROFILS: Id = id("panneau-profils");
 const CHAMPS_PROFIL: Id = id("champs-profil");
@@ -105,7 +106,37 @@ enum GesteProfil {
     AjouterForme,
     /// Le type d'un point (2.00).
     TypeNoeud(usize, Noeud),
+    /// La construction du verse en calque (6.80) : montrée ou masquée, son
+    /// opacité, le choix d'un slot de repère, l'origine, le plan du profil.
+    FondVisible(bool),
+    FondOpacite(f64),
+    FondChoisir(bool),
+    FondOrigine,
+    FondPlan(Plan),
 }
+
+/// Les axes du monde que suivent x et y du profil dans le plan `plan` de la
+/// construction en calque (6.80) : XZ comme l'extrusion (x → X, y → Z), XY
+/// comme la révolution (x → X, y → Y), ZY (x → Z, y → Y).
+fn axes_plan(plan: Plan) -> ([f64; 3], [f64; 3]) {
+    match plan {
+        Plan::XY => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        Plan::XZ => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        Plan::ZY => ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+    }
+}
+
+/// Le nom d'un plan du calque de construction, dans l'atelier.
+fn nom_plan(plan: Plan) -> &'static str {
+    match plan {
+        Plan::XZ => "XZ · extrusion",
+        Plan::XY => "XY · révolution",
+        Plan::ZY => "ZY",
+    }
+}
+
+/// L'ordre des plans proposés.
+const PLANS_PROFIL: [Plan; 3] = [Plan::XZ, Plan::XY, Plan::ZY];
 
 /// Les formes cotées qui remplacent le contour d'un profil (1.90).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -836,6 +867,39 @@ impl App {
             }
             GesteProfil::Abandonner => self.abandonner_profil()?,
             GesteProfil::Calque(c) => self.geste_calque_profil(f, c)?,
+            GesteProfil::FondVisible(oui) => {
+                let c = self.cellules.get_mut(&f).ok_or("pas de cellule")?;
+                match (&mut c.fond, oui) {
+                    (Some(fd), _) => fd.visible = oui,
+                    (None, true) => c.fond = Some(super::reseaux::Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ }),
+                    (None, false) => {}
+                }
+                if !oui {
+                    self.profil_choix_slot = false;
+                }
+            }
+            GesteProfil::FondOpacite(x) => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.opacite = x.clamp(0.05, 1.0);
+                }
+            }
+            GesteProfil::FondChoisir(oui) => {
+                if oui && self.slots_fond(f).is_empty() {
+                    return Err("aucun slot dans la construction de cette cellule".into());
+                }
+                self.profil_choix_slot = oui;
+            }
+            GesteProfil::FondOrigine => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.slot = None;
+                }
+                self.profil_choix_slot = false;
+            }
+            GesteProfil::FondPlan(plan) => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.plan = plan;
+                }
+            }
             GesteProfil::Forme(x) => {
                 let p = self.profil_copie.as_ref().map(|c| c.profil.clone()).ok_or("aucun profil choisi")?;
                 self.profil_forme = x.map(|forme| match self.profil_forme {
@@ -983,8 +1047,38 @@ impl App {
         Ok(())
     }
 
+    /// Le calque de construction montré dans la cellule Profil `f` (6.80) : son
+    /// plan, s'il est montré et que le verse a une construction.
+    fn plan_fond_profil(&self, f: CelluleId) -> Option<Plan> {
+        let fd = self.cellules.get(&f)?.fond.as_ref().filter(|x| x.visible)?;
+        self.verse_de(f).filter(|v| !v.assemblage.instances.is_empty() || v.edition.is_some())?;
+        Some(fd.plan)
+    }
+
+    /// La vue 3D du calque de construction sous la toile de la cellule Profil
+    /// `f` (6.80) : la toile, sa matrice et l'œil ; rien sans profil choisi ou
+    /// sans calque montré.
+    pub(super) fn vue_fond_profil(&self, f: CelluleId) -> Option<(Rect, Mat4, [f32; 3])> {
+        self.profil_copie.as_ref()?;
+        let plan = self.plan_fond_profil(f)?;
+        let v = self.profil_vues.get(&f)?;
+        let (u, w) = axes_plan(plan);
+        let (m, oeil) = super::reseaux::vue_plan(u, w, v.centre, v.k, v.toile);
+        Some((v.toile, m, oeil))
+    }
+
+    /// Les slots du calque de construction de la cellule `f`, dans le plan du
+    /// profil (mm) : (rang dans `slots_fond`, place).
+    fn slots_fond_profil(&self, f: CelluleId) -> Vec<(usize, P)> {
+        let Some(plan) = self.plan_fond_profil(f) else { return Vec::new() };
+        let (u, w) = axes_plan(plan);
+        let pt = |a: [f64; 3], s: [f64; 3]| a[0] * s[0] + a[1] * s[1] + a[2] * s[2];
+        self.slots_fond(f).iter().enumerate().map(|(i, s)| (i, [pt(u, s.3), pt(w, s.3)])).collect()
+    }
+
     /// Un toucher bref en (`x`, `y`) sur la toile de la cellule `f` : un point du
-    /// calage en cours, sinon le côté le plus proche choisi.
+    /// calage en cours, le slot de repère du calque de construction pendant son
+    /// choix, sinon le côté le plus proche choisi.
     fn toucher_profil(&mut self, f: CelluleId, x: f32, y: f32, dp: f32) {
         let Some(v) = self.profil_vues.get(&f) else { return };
         let (t, centre, k) = (v.toile, v.centre, v.k);
@@ -995,8 +1089,18 @@ impl App {
             }
             return;
         }
-        let Some(p) = self.profil_copie.as_ref().map(|c| c.profil.clone()) else { return };
         let ecran = |q: P| -> [f32; 2] { [t.cx() + ((q[0] - centre[0]) * k) as f32, t.cy() - ((q[1] - centre[1]) * k) as f32] };
+        if self.profil_choix_slot && self.plan_fond_profil(f).is_some() {
+            let proche = self.slots_fond_profil(f).into_iter().map(|(i, q)| {
+                let e = ecran(q);
+                (i, ((e[0] - x).powi(2) + (e[1] - y).powi(2)).sqrt())
+            }).filter(|s| s.1 < 18.0 * dp).min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((i, _)) = proche {
+                self.choisir_slot_fond_profil(f, i);
+            }
+            return;
+        }
+        let Some(p) = self.profil_copie.as_ref().map(|c| c.profil.clone()) else { return };
         let mut meilleur: Option<(usize, f32)> = None;
         for (i, (a, g)) in cotes(&p).iter().enumerate() {
             for w in trace(*a, g).windows(2) {
@@ -1010,6 +1114,18 @@ impl App {
             self.saisie = None;
         }
         self.profil_choix = meilleur.map(|m| ChoixProfil::Segment(m.0));
+    }
+
+    /// Le slot `i` (rang dans `slots_fond`) devient le repère du calque de
+    /// construction de la cellule `f` (6.80).
+    fn choisir_slot_fond_profil(&mut self, f: CelluleId, i: usize) {
+        if let Some((k, id, nom, _)) = self.slots_fond(f).into_iter().nth(i) {
+            if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                fd.slot = Some((k, id.clone()));
+            }
+            self.profil_choix_slot = false;
+            self.avis_profils = Some(format!("Le slot {id} de « {nom} » est sur l'origine du profil."));
+        }
     }
 
     /// Les doigts posés sur la toile d'une cellule Profil, hors des points : un
@@ -1097,7 +1213,11 @@ impl App {
         let ecran = |q: P| -> [f32; 2] { [toile.cx() + ((q[0] - centre[0]) * k) as f32, toile.cy() - ((q[1] - centre[1]) * k) as f32] };
         let plan = |x: f32, y: f32| -> P { [centre[0] + (x - toile.cx()) as f64 / k, centre[1] - (y - toile.cy()) as f64 / k] };
         cx.clip(Some(toile));
-        cx.dl.rrect(toile, 0.0, col.surface);
+        // Le calque de construction se voit à travers : rendu dessous (6.80)
+        let plan_fond = self.plan_fond_profil(f);
+        if plan_fond.is_none() {
+            cx.dl.rrect(toile, 0.0, col.surface);
+        }
         // Le calque, sous la grille et le profil
         if let Some(cq) = p.calque.clone() {
             self.demander_photo(&cq.fichier);
@@ -1208,6 +1328,14 @@ impl App {
             let e = ecran(*q);
             disque(cx, e, 7.5 * dp, col.accent);
             disque(cx, e, 4.5 * dp, col.surface);
+        }
+        // Les slots du calque de construction, pendant le choix du repère
+        if self.profil_choix_slot {
+            for (_, q) in self.slots_fond_profil(f) {
+                let e = ecran(q);
+                disque(cx, e, 7.0 * dp, avec_alpha(col.accent, 0.45));
+                disque(cx, e, 3.0 * dp, col.accent);
+            }
         }
         // Les points A et B du calage
         let calage = self.profil_calage.clone().unwrap_or_default();
@@ -1449,6 +1577,41 @@ impl App {
                 Some(1) => geste = Some(GesteProfil::AjouterForme),
                 Some(_) => geste = Some(GesteProfil::Forme(None)),
                 None => {}
+            }
+        }
+        // La construction du verse en calque (6.80), comme dans l'éditeur de réseau
+        let fond = self.cellules.get(&f).and_then(|c| c.fond.clone()).filter(|x| x.visible);
+        match &fond {
+            None => {
+                if self.verse_de(f).is_some_and(|v| !v.assemblage.instances.is_empty() || v.edition.is_some()) && cx.liens(&mut b, lien(50), &["Construction en calque"]).is_some() {
+                    geste = Some(GesteProfil::FondVisible(true));
+                }
+            }
+            Some(fd) => {
+                cx.note(&mut b, &format!("Construction en calque, {}.", self.repere_fond_texte(f)));
+                let t: Vec<String> = PLANS_PROFIL.iter().map(|x| if *x == fd.plan { format!("[{}]", nom_plan(*x)) } else { nom_plan(*x).to_string() }).collect();
+                if let Some(k) = cx.choix(&mut b, lien(53), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    geste = Some(GesteProfil::FondPlan(PLANS_PROFIL[k]));
+                }
+                let t: Vec<String> = OPACITES_FOND.iter().map(|o| if (o - fd.opacite).abs() < 1e-3 { format!("[{}]", pourcent(*o)) } else { pourcent(*o) }).collect();
+                if let Some(k) = cx.choix(&mut b, lien(51), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                    geste = Some(GesteProfil::FondOpacite(OPACITES_FOND[k]));
+                }
+                let mut l = vec![if self.profil_choix_slot { "Renoncer au slot" } else { "Repère sur un slot" }];
+                if fd.slot.is_some() {
+                    l.push("Origine");
+                }
+                l.push("Masquer");
+                match cx.liens(&mut b, lien(52), &l).map(|k| l[k]) {
+                    Some("Repère sur un slot") => geste = Some(GesteProfil::FondChoisir(true)),
+                    Some("Renoncer au slot") => geste = Some(GesteProfil::FondChoisir(false)),
+                    Some("Origine") => geste = Some(GesteProfil::FondOrigine),
+                    Some(_) => geste = Some(GesteProfil::FondVisible(false)),
+                    None => {}
+                }
+                if self.profil_choix_slot {
+                    aide.push("Toucher sur la toile le slot qui portera la brique du profil : il vient sur l'origine, axes alignés.");
+                }
             }
         }
         // Le calque
@@ -1854,6 +2017,56 @@ impl App {
                     self.remplacer_contour()?;
                 }
                 Ok(etat(self))
+            }
+            "profil-fond" => {
+                // profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>] (6.80)
+                let f = self.active;
+                if self.mode(f) != MODE_PROFIL {
+                    return Err("la cellule active n'est pas en mode Profil".into());
+                }
+                let montre = |s: &App| s.cellules.get(&f).is_some_and(|c| c.fond.as_ref().is_some_and(|x| x.visible));
+                let g = match m.get(1).map(|x| x.as_str()) {
+                    None => None,
+                    Some("oui") => Some(GesteProfil::FondVisible(true)),
+                    Some("non") => Some(GesteProfil::FondVisible(false)),
+                    Some("origine") => Some(GesteProfil::FondOrigine),
+                    Some(x) if Plan::de_code(x).is_some() => {
+                        if !montre(self) {
+                            self.geste_profil(f, GesteProfil::FondVisible(true))?;
+                        }
+                        Plan::de_code(x).map(GesteProfil::FondPlan)
+                    }
+                    Some("slots") => {
+                        let plan = self.slots_fond_profil(f);
+                        return Ok(self.slots_fond(f).iter().enumerate().map(|(i, s)| {
+                            let q = plan.iter().find(|x| x.0 == i).map_or(String::new(), |x| format!(", dans le profil {} {}", fr(net((x.1[0] * 100.0).round() / 100.0)), fr(net((x.1[1] * 100.0).round() / 100.0))));
+                            format!("slot {} : {} de « {} » (instance {}) à {} {} {} mm{q}", i + 1, s.1, s.2, s.0 + 1, fr(s.3[0]), fr(s.3[1]), fr(s.3[2]))
+                        }).collect::<Vec<_>>().join("\n"));
+                    }
+                    Some("slot") => {
+                        let n = self.slots_fond(f).len();
+                        let i = m.get(2).and_then(|x| x.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).filter(|i| *i < n).ok_or("profil-fond slot <n> (compté depuis 1, voir profil-fond slots)")?;
+                        if !montre(self) {
+                            self.geste_profil(f, GesteProfil::FondVisible(true))?;
+                        }
+                        self.choisir_slot_fond_profil(f, i);
+                        None
+                    }
+                    Some(x) => {
+                        let p = lire_nombre(x.trim_end_matches('%')).map_err(|_| format!("profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>], pas « {x} »"))?;
+                        if !self.cellules.get(&f).is_some_and(|c| c.fond.is_some()) {
+                            self.geste_profil(f, GesteProfil::FondVisible(true))?;
+                        }
+                        Some(GesteProfil::FondOpacite(p / 100.0))
+                    }
+                };
+                if let Some(g) = g {
+                    self.geste_profil(f, g)?;
+                }
+                Ok(match self.cellules.get(&f).and_then(|c| c.fond.as_ref()) {
+                    Some(fd) if fd.visible => format!("cellule {f} : construction en calque {}, plan {}, {}{}{}", pourcent(fd.opacite), fd.plan.code(), self.repere_fond_texte(f), if self.plan_fond_profil(f).is_none() { " (pas de construction dans le verse)" } else { "" }, if self.profil_choix_slot { ", choix du slot en cours" } else { "" }),
+                    _ => format!("cellule {f} : pas de construction en calque"),
+                })
             }
             "profil-vue" => {
                 // profil-vue [cx cy k] : la vue de la cellule active (k en pixels par mm)

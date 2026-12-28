@@ -63,13 +63,16 @@ pub(super) struct Fond {
     /// Le slot de repère : (rang d'instance, id du slot) ; rien : l'origine de
     /// la construction.
     pub slot: Option<(usize, String)>,
+    /// Le plan de la construction où se dessine le profil, dans une cellule
+    /// Profil (6.80).
+    pub plan: Plan,
 }
 
 /// Les opacités proposées pour le calque de construction.
-const OPACITES_FOND: [f64; 5] = [0.2, 0.35, 0.5, 0.75, 1.0];
+pub(super) const OPACITES_FOND: [f64; 5] = [0.2, 0.35, 0.5, 0.75, 1.0];
 
 /// Un pourcentage pour l'affichage.
-fn pourcent(x: f64) -> String {
+pub(super) fn pourcent(x: f64) -> String {
     format!("{} %", (x * 100.0).round())
 }
 
@@ -84,8 +87,15 @@ pub(super) fn vue_reseau(cam: &Camera, axe: Option<VueAxe>, zone: Rect) -> (Mat4
         Plan::XZ => ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
         Plan::ZY => ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
     };
-    let mut d = [0.0; 3];
-    d[a.plan.profondeur()] = 1.0;
+    vue_plan(u, v, a.centre, a.k, zone)
+}
+
+/// La projection orthogonale du plan (`u`, `v`) du monde sur `zone` : `centre`
+/// (mm, dans le plan) au milieu, `k` pixels par mm, la profondeur selon u × v,
+/// vers l'œil (6.80 : partagée avec la toile du profil).
+pub(super) fn vue_plan(u: P3, v: P3, centre: [f64; 2], k: f64, zone: Rect) -> (Mat4, [f32; 3]) {
+    let d: P3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let a = VueAxe { plan: Plan::XY, centre, k };
     let (sx, sy) = (2.0 * a.k / zone.w.max(1.0) as f64, 2.0 * a.k / zone.h.max(1.0) as f64);
     // ±200 unités (20 m) de profondeur
     let s = 1.0 / 200.0;
@@ -300,7 +310,7 @@ fn disque(cx: &mut Cx, e: [f32; 2], r: f32, teinte: Color) {
     cx.dl.rrect(Rect::new(e[0] - r, e[1] - r, 2.0 * r, 2.0 * r), r, teinte);
 }
 
-fn avec_alpha(c: Color, a: f32) -> Color {
+pub(super) fn avec_alpha(c: Color, a: f32) -> Color {
     [c[0], c[1], c[2], (c[3] as f32 * a) as u8]
 }
 
@@ -579,7 +589,7 @@ impl App {
                 let c = self.cellules.get_mut(&f).ok_or("pas de cellule")?;
                 match (&mut c.fond, oui) {
                     (Some(fd), _) => fd.visible = oui,
-                    (None, true) => c.fond = Some(Fond { visible: true, opacite: 0.35, slot: None }),
+                    (None, true) => c.fond = Some(Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ }),
                     (None, false) => {}
                 }
                 if !oui {
@@ -724,7 +734,7 @@ impl App {
 
     /// Les slots de la construction de la cellule `f`, dans le repère du calque :
     /// (rang d'instance, id du slot, nom de la brique, place en mm).
-    fn slots_fond(&self, f: CelluleId) -> Vec<(usize, String, String, P3)> {
+    pub(super) fn slots_fond(&self, f: CelluleId) -> Vec<(usize, String, String, P3)> {
         let Some(v) = self.verse_de(f) else { return Vec::new() };
         let rep = self.repere_fond(f);
         let mut l = Vec::new();
@@ -742,7 +752,7 @@ impl App {
     }
 
     /// Ce que dit le calque de construction de la cellule `f` : son repère.
-    fn repere_fond_texte(&self, f: CelluleId) -> String {
+    pub(super) fn repere_fond_texte(&self, f: CelluleId) -> String {
         let Some(fd) = self.cellules.get(&f).and_then(|c| c.fond.as_ref()) else { return String::new() };
         match &fd.slot {
             None => match (self.repere_fond(f), self.verse_de(f)) {
