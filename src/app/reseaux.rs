@@ -86,6 +86,10 @@ pub(super) struct DoigtReseau {
 /// Un geste du mode Réseau ou du panneau.
 enum GesteReseau {
     Prolonger(usize),
+    /// Le sommet devient lisse (oui) ou un coude ordinaire (non).
+    Lisse(usize, bool),
+    /// Tous les coudes deviennent lisses.
+    LisserTout,
     Relier(usize),
     Renoncer,
     Couper(usize),
@@ -445,6 +449,20 @@ impl App {
                 self.reseau_choix = Some(ChoixReseau::Sommet(k));
             }
             GesteReseau::Relier(i) => self.reseau_relier = Some(i),
+            GesteReseau::Lisse(i, oui) => self.modifier_reseau_copie(|r| {
+                r.sommets.get_mut(i).ok_or("sommet inconnu")?.lisse = oui;
+                Ok(())
+            })?,
+            GesteReseau::LisserTout => {
+                let n = self.modifier_reseau_copie(|r| {
+                    let l: Vec<usize> = (0..r.sommets.len()).filter(|&i| r.degre(i) == 2 && !r.sommets[i].lisse).collect();
+                    for &i in &l {
+                        r.sommets[i].lisse = true;
+                    }
+                    Ok(l.len())
+                })?;
+                return Ok(Some(format!("{n} coude{} lissé{}.", if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" })));
+            }
             GesteReseau::Renoncer => {}
             GesteReseau::Couper(j) => {
                 let k = self.modifier_reseau_copie(|r| r.couper(j))?;
@@ -658,11 +676,12 @@ impl App {
         if let Some((i, _)) = proche {
             return Some((Prise::Sommet(i), [0.0; 2], 0.0));
         }
-        let arete = r
-            .aretes
-            .iter()
-            .enumerate()
-            .filter_map(|(j, e)| Some((j, distance_ecran(q, pj.ecran(r.sommets.get(e.a)?.p)?, pj.ecran(r.sommets.get(e.b)?.p)?))))
+        // Le long de la courbe de chaque arête (6.30)
+        let arete = (0..r.aretes.len())
+            .filter_map(|j| {
+                let l: Vec<[f32; 2]> = r.courbe(j, 16).into_iter().filter_map(|p| pj.ecran(p)).collect();
+                l.windows(2).map(|w| distance_ecran(q, w[0], w[1])).min_by(f32::total_cmp).map(|d| (j, d))
+            })
             .filter(|x| x.1 < 12.0 * dp)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         Some((arete.map_or(Prise::Vide, |a| Prise::Arete(a.0)), [0.0; 2], 0.0))
@@ -964,12 +983,14 @@ impl App {
         }
         // Les arêtes, la choisie en accent
         let choix = self.reseau_choix;
-        for (j, e) in r.aretes.iter().enumerate() {
-            let (Some(a), Some(b)) = (r.sommets.get(e.a), r.sommets.get(e.b)) else { continue };
+        for j in 0..r.aretes.len() {
             let sel = choix == Some(ChoixReseau::Arete(j));
-            trait3(cx, a.p, b.p, if sel { 4.0 * dp } else { 2.5 * dp }, if sel { col.accent } else { col.texte });
+            let l = r.courbe(j, r.segments_arete(j, 6).max(if r.est_courbe(j) { 8 } else { 1 }));
+            for w in l.windows(2) {
+                trait3(cx, w[0], w[1], if sel { 4.0 * dp } else { 2.5 * dp }, if sel { col.accent } else { col.texte });
+            }
         }
-        // Les sommets et leur nom (avec le rayon de cintrage)
+        // Les sommets et leur nom (avec le rayon de cintrage, ou lisse)
         for (i, s) in r.sommets.iter().enumerate() {
             let Some(e) = pj.ecran(s.p) else { continue };
             let sel = choix == Some(ChoixReseau::Sommet(i));
@@ -982,7 +1003,13 @@ impl App {
             } else {
                 disque(cx, e, rayon, teinte);
             }
-            let nom = if s.cintrage > 0.0 { format!("{} · r{}", s.nom, fr(s.cintrage)) } else { s.nom.clone() };
+            let nom = if r.est_lisse(i) {
+                format!("{} · lisse", s.nom)
+            } else if s.cintrage > 0.0 {
+                format!("{} · r{}", s.nom, fr(s.cintrage))
+            } else {
+                s.nom.clone()
+            };
             cx.text_at(e[0] + rayon + 4.0 * dp, e[1] - 9.0 * dp, &nom, 11.5, if sel { col.accent } else { col.pale });
         }
         // Les flèches du sommet choisi
@@ -1080,8 +1107,27 @@ impl App {
                 let d = r.degre(i);
                 rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(0), "sommet", vec![(Champ::NomSommet, s.nom.clone())], 0, &r.id);
                 rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(1), "x y z", vec![(Champ::PositionSommet(0), fr(s.p[0])), (Champ::PositionSommet(1), fr(s.p[1])), (Champ::PositionSommet(2), fr(s.p[2]))], 0, &r.id);
-                rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(2), "cintrage", vec![(Champ::Cintrage, fr(s.cintrage))], 0, &r.id);
-                cx.note(&mut b, &format!("Degré {d} : {}{}", role(d), if d == 2 && s.cintrage == 0.0 { ", onglet vif" } else { "" }));
+                let lisse = r.est_lisse(i);
+                if d == 2 {
+                    // Coude ou lisse (6.30)
+                    let t = if lisse { ["Coude", "[Lisse]"] } else { ["[Coude]", "Lisse"] };
+                    match cx.choix(&mut b, lien(5), &t) {
+                        Some(0) if lisse => geste = Some(GesteReseau::Lisse(i, false)),
+                        Some(1) if !lisse => geste = Some(GesteReseau::Lisse(i, true)),
+                        _ => {}
+                    }
+                }
+                if !lisse {
+                    rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champs(2), "cintrage", vec![(Champ::Cintrage, fr(s.cintrage))], 0, &r.id);
+                }
+                let genre = if lisse {
+                    ", le chemin y passe en courbe"
+                } else if d == 2 && s.cintrage == 0.0 {
+                    ", onglet vif"
+                } else {
+                    ""
+                };
+                cx.note(&mut b, &format!("Degré {d} : {}{genre}", role(d)));
                 match cx.liens(&mut b, lien(2), &["Prolonger", "Relier à…", "Supprimer"]) {
                     Some(0) => geste = Some(GesteReseau::Prolonger(i)),
                     Some(1) => geste = Some(GesteReseau::Relier(i)),
@@ -1092,7 +1138,8 @@ impl App {
             Some(ChoixReseau::Arete(j)) if j < r.aretes.len() => {
                 let e = &r.aretes[j];
                 let (a, bb) = (&r.sommets[e.a], &r.sommets[e.b]);
-                cx.note(&mut b, &format!("Arête {} : {} – {}, {} mm", j + 1, a.nom, bb.nom, fr(net((distance(a.p, bb.p) * 100.0).round() / 100.0))));
+                let longueur = r.courbe(j, 32).windows(2).map(|w| distance(w[0], w[1])).sum::<f64>();
+                cx.note(&mut b, &format!("Arête {} : {} – {}, {}{} mm", j + 1, a.nom, bb.nom, if r.est_courbe(j) { "courbe, " } else { "" }, fr(net((longueur * 100.0).round() / 100.0))));
                 match cx.liens(&mut b, lien(3), &["Couper l'arête", "Supprimer l'arête"]) {
                     Some(0) => geste = Some(GesteReseau::Couper(j)),
                     Some(_) => geste = Some(GesteReseau::SupprimerArete(j)),
@@ -1101,8 +1148,12 @@ impl App {
             }
             _ => {
                 aide.push(if axe.is_some() { "Toucher un sommet pour le choisir, le glisser dans le plan ou par ses flèches ; une arête pour la choisir." } else { "Toucher un sommet pour le choisir, le glisser à plat ou par ses flèches ; une arête pour la choisir." }.into());
-                if cx.liens(&mut b, lien(4), &["Nouveau sommet"]).is_some() {
-                    geste = Some(GesteReseau::NouveauSommet);
+                let a_lisser = (0..r.sommets.len()).any(|i| r.degre(i) == 2 && !r.sommets[i].lisse);
+                let t: &[&str] = if a_lisser { &["Nouveau sommet", "Lisser tous les coudes"] } else { &["Nouveau sommet"] };
+                match cx.liens(&mut b, lien(4), t) {
+                    Some(0) => geste = Some(GesteReseau::NouveauSommet),
+                    Some(_) => geste = Some(GesteReseau::LisserTout),
+                    None => {}
                 }
             }
         }
@@ -1232,11 +1283,12 @@ impl App {
         let mut l = vec![format!("{} « {} »{} : {}", r.id, r.nom, if c.modifie { " (modifié)" } else { "" }, resume(r))];
         for (i, s) in r.sommets.iter().enumerate() {
             let cin = if s.cintrage > 0.0 { format!(" cintrage {}", fr(s.cintrage)) } else { String::new() };
-            l.push(format!("  sommet {} {} {} {} {}{cin} (degré {})", i + 1, s.nom, fr(s.p[0]), fr(s.p[1]), fr(s.p[2]), r.degre(i)));
+            let lisse = if r.est_lisse(i) { " lisse" } else if s.lisse { " lisse (sans effet hors d'un coude)" } else { "" };
+            l.push(format!("  sommet {} {} {} {} {}{cin}{lisse} (degré {})", i + 1, s.nom, fr(s.p[0]), fr(s.p[1]), fr(s.p[2]), r.degre(i)));
         }
         for (j, e) in r.aretes.iter().enumerate() {
             let (a, b) = (r.sommets.get(e.a).map_or("?", |s| s.nom.as_str()), r.sommets.get(e.b).map_or("?", |s| s.nom.as_str()));
-            l.push(format!("  arête {} {a} {b}", j + 1));
+            l.push(format!("  arête {} {a} {b}{}", j + 1, if r.est_courbe(j) { format!(" courbe ({} segments au niveau 0)", r.segments_arete(j, 12)) } else { String::new() }));
         }
         for d in r.defauts() {
             l.push(format!("  défaut : {d}"));
@@ -1338,6 +1390,18 @@ impl App {
                 let champ = if m[0] == "reseau-renommer" { Champ::NomSommet } else { Champ::Cintrage };
                 self.modifier_reseau(&id, &champ, &reste)?;
                 Ok(self.etat_reseau())
+            }
+            "reseau-lisse" => {
+                // reseau-lisse [oui|non] : le sommet choisi ; tout : tous les coudes
+                let g = match m.get(1).map(|x| x.as_str()) {
+                    Some("tout") => GesteReseau::LisserTout,
+                    Some("non") => GesteReseau::Lisse(self.sommet_choisi()?, false),
+                    None | Some("oui") => GesteReseau::Lisse(self.sommet_choisi()?, true),
+                    Some(x) => return Err(format!("reseau-lisse [oui|non|tout], pas « {x} »")),
+                };
+                let f = self.active;
+                let avis = self.geste_reseau(f, g)?;
+                Ok(format!("{}{}", avis.map(|a| format!("{a}\n")).unwrap_or_default(), self.etat_reseau()))
             }
             "reseau-relier" => {
                 let a = self.sommet_designe(m.get(1).ok_or("reseau-relier <a> <b>")?)?;

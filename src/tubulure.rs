@@ -11,7 +11,9 @@
 //! englobe le profil) comble le nœud.
 //!
 //! Un coude est cintré au rayon `cintrage` de son sommet (un arc tangent aux
-//! deux arêtes), ou vif en onglet à 0. Le profil suit le chemin sans vriller
+//! deux arêtes), ou vif en onglet à 0. Un coude lisse (6.30) suit la courbe du
+//! réseau : ses arêtes courbes sont d'abord découpées en petites arêtes droites
+//! (`Reseau::densifier`), raccordées en onglets presque plats. Le profil suit le chemin sans vriller
 //! (repère transporté) ; au départ de chaque chemin, son axe y suit la verticale
 //! (Y), ou Z pour un chemin qui part à la verticale. Une tubulure creuse est
 //! l'union des tubes extérieurs moins l'union des tubes intérieurs ; ceux-ci
@@ -427,6 +429,9 @@ pub fn tubulure(r: &Reseau, ext: &[[f64; 2]], int: Option<&[[f64; 2]]>, seg: usi
         return Err(format!("réseau « {} » : {d}", r.nom));
     }
     let seg = seg.clamp(1, 64);
+    // Les courbes lisses, en petites arêtes droites
+    let dense = r.densifier(seg);
+    let r = &dense;
     let (ext, tris_e) = preparer(ext, "profil extérieur")?;
     let int = match int {
         Some(l) => {

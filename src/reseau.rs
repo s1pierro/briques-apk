@@ -1,7 +1,16 @@
 //! Les réseaux : des sommets 3D reliés par des arêtes, rangés dans
-//! `Briques/reseaux` (un fichier par réseau). Une tubulure (à venir) balaiera un
-//! profil le long de ses arêtes ; un coude, à un sommet de degré 2, y sera cintré
-//! du rayon `cintrage` de ce sommet (0 : un onglet vif).
+//! `Briques/reseaux` (un fichier par réseau). Une tubulure balaie un profil le
+//! long de ses arêtes ; un coude, à un sommet de degré 2, y est cintré du rayon
+//! `cintrage` de ce sommet (0 : un onglet vif).
+//!
+//! Un coude peut aussi être **lisse** (6.30) : le chemin y passe en courbe, sans
+//! cassure. Chaque arête qui touche un sommet lisse devient une courbe de
+//! Hermite cubique ; au sommet lisse, sa tangente est celle de la parabole qui
+//! passe par lui et ses deux voisins, pondérée par la longueur des arêtes
+//! (Bessel) ; à un bout qui n'est pas lisse, la courbe arrive sans courbure
+//! (bout naturel). Une arête sans bout lisse reste droite. Le cintrage d'un
+//! sommet lisse est ignoré ; un sommet marqué lisse qui n'est pas de degré 2
+//! (bout libre, nœud) se comporte comme s'il ne l'était pas.
 //!
 //! ```text
 //! format = briques-reseau 1
@@ -10,7 +19,7 @@
 //! sommet = s1 -20 0 0
 //! sommet = s2 20 0 0
 //! sommet = s3 0 40 0 cintrage 15
-//! sommet = s4 0 80 10
+//! sommet = s4 0 80 10 lisse oui
 //! arete = s1 s3
 //! arete = s2 s3
 //! arete = s3 s4
@@ -37,6 +46,8 @@ pub struct Sommet {
     pub p: P3,
     /// Le rayon du coude cintré à ce sommet, en mm (0 : onglet vif).
     pub cintrage: f64,
+    /// Le chemin passe ici en courbe lisse (un coude, de degré 2, seulement).
+    pub lisse: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +157,21 @@ pub fn distance(a: P3, b: P3) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
+/// La direction unitaire de `a` vers `b` (nulle s'ils se confondent).
+fn direction(a: P3, b: P3) -> P3 {
+    let n = distance(a, b);
+    if n > 1e-12 {
+        std::array::from_fn(|k| (b[k] - a[k]) / n)
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// L'angle entre deux directions unitaires.
+fn angle_entre(a: P3, b: P3) -> f64 {
+    (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).clamp(-1.0, 1.0).acos()
+}
+
 impl Reseau {
     pub fn vide(id: &str, nom: &str) -> Reseau {
         Reseau { id: id.into(), nom: nom.into(), sommets: Vec::new(), aretes: Vec::new(), calques: Vec::new() }
@@ -190,9 +216,129 @@ impl Reseau {
         Some((min, max))
     }
 
-    /// La longueur totale des arêtes, en mm.
+    /// La longueur totale des arêtes, en mm (le long des courbes).
     pub fn longueur(&self) -> f64 {
-        self.aretes.iter().filter_map(|e| Some(distance(self.sommets.get(e.a)?.p, self.sommets.get(e.b)?.p))).sum()
+        (0..self.aretes.len())
+            .map(|j| {
+                let l = self.courbe(j, 32);
+                l.windows(2).map(|w| distance(w[0], w[1])).sum::<f64>()
+            })
+            .sum()
+    }
+
+    /// Le sommet `i` est-il lisse : marqué, et de degré 2 ?
+    pub fn est_lisse(&self, i: usize) -> bool {
+        self.sommets.get(i).is_some_and(|s| s.lisse) && self.degre(i) == 2
+    }
+
+    /// La tangente unitaire au sommet lisse `v`, tournée vers son voisin `o` :
+    /// celle de la parabole qui passe par ses deux voisins et lui (Bessel).
+    fn tangente(&self, v: usize, o: usize) -> P3 {
+        let p = self.sommets[v].p;
+        let b = self.sommets[o].p;
+        let corde = direction(p, b);
+        let Some(prec) = self.voisins(v).into_iter().map(|x| x.1).find(|&w| w != o) else { return corde };
+        let a = self.sommets[prec].p;
+        let (l1, l2) = (distance(a, p), distance(p, b));
+        if l1 < 1e-9 || l2 < 1e-9 {
+            return corde;
+        }
+        let t: P3 = std::array::from_fn(|k| l2 / (l1 + l2) * (p[k] - a[k]) / l1 + l1 / (l1 + l2) * (b[k] - p[k]) / l2);
+        let n = distance(t, [0.0; 3]);
+        if n < 1e-9 {
+            corde
+        } else {
+            t.map(|x| x / n)
+        }
+    }
+
+    /// La courbe de l'arête `j`, de son bout a à son bout b : (a, dérivée en a,
+    /// b, dérivée en b) de Hermite ; rien si elle est droite (aucun bout lisse).
+    fn hermite(&self, j: usize) -> Option<(P3, P3, P3, P3)> {
+        let e = self.aretes.get(j)?;
+        let (la, lb) = (self.est_lisse(e.a), self.est_lisse(e.b));
+        if !la && !lb {
+            return None;
+        }
+        let (a, b) = (self.sommets.get(e.a)?.p, self.sommets.get(e.b)?.p);
+        let l = distance(a, b);
+        if l < 1e-9 {
+            return None;
+        }
+        let ma = la.then(|| self.tangente(e.a, e.b).map(|x| x * l));
+        let mb = lb.then(|| self.tangente(e.b, e.a).map(|x| -x * l));
+        // Un bout qui n'est pas lisse : la courbe y arrive sans courbure
+        let naturel = |m: P3| -> P3 { std::array::from_fn(|k| (3.0 * (b[k] - a[k]) - m[k]) / 2.0) };
+        let (ma, mb) = match (ma, mb) {
+            (Some(x), Some(y)) => (x, y),
+            (Some(x), None) => (x, naturel(x)),
+            (None, Some(y)) => (naturel(y), y),
+            (None, None) => return None,
+        };
+        Some((a, ma, b, mb))
+    }
+
+    /// L'arête `j` est-elle courbe ?
+    pub fn est_courbe(&self, j: usize) -> bool {
+        self.hermite(j).is_some()
+    }
+
+    /// Le point de l'arête `j` au paramètre `t` (0 : son bout a, 1 : son bout b).
+    pub fn point_arete(&self, j: usize, t: f64) -> Option<P3> {
+        let e = self.aretes.get(j)?;
+        let (a, b) = (self.sommets.get(e.a)?.p, self.sommets.get(e.b)?.p);
+        Some(match self.hermite(j) {
+            None => std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t),
+            Some((p0, m0, p1, m1)) => {
+                let (t2, t3) = (t * t, t * t * t);
+                let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, 3.0 * t2 - 2.0 * t3, t3 - t2);
+                std::array::from_fn(|k| h00 * p0[k] + h10 * m0[k] + h01 * p1[k] + h11 * m1[k])
+            }
+        })
+    }
+
+    /// Les points de l'arête `j`, de a à b : `n` segments si elle est courbe,
+    /// ses deux bouts si elle est droite.
+    pub fn courbe(&self, j: usize, n: usize) -> Vec<P3> {
+        let n = if self.est_courbe(j) { n.max(1) } else { 1 };
+        (0..=n).filter_map(|k| self.point_arete(j, k as f64 / n as f64)).collect()
+    }
+
+    /// Les segments de l'arête `j` : `seg` par quart de tour de sa courbe
+    /// (1 pour une arête droite).
+    pub fn segments_arete(&self, j: usize, seg: usize) -> usize {
+        if !self.est_courbe(j) {
+            return 1;
+        }
+        let l = self.courbe(j, 32);
+        let tour: f64 = l.windows(3).map(|w| angle_entre(direction(w[0], w[1]), direction(w[1], w[2]))).sum();
+        ((tour / std::f64::consts::FRAC_PI_2 * seg.max(1) as f64).ceil() as usize).clamp(1, 64)
+    }
+
+    /// Le réseau où chaque arête courbe devient une suite d'arêtes droites, sur
+    /// sa courbe (`seg` segments par quart de tour) : ce que voit la tubulure.
+    /// Plus aucun sommet n'y est lisse, ni cintré là où il l'était.
+    pub fn densifier(&self, seg: usize) -> Reseau {
+        let mut r = Reseau::vide(&self.id, &self.nom);
+        r.sommets = self.sommets.iter().enumerate().map(|(i, s)| Sommet { cintrage: if self.est_lisse(i) { 0.0 } else { s.cintrage }, lisse: false, ..s.clone() }).collect();
+        for (j, e) in self.aretes.iter().enumerate() {
+            let n = self.segments_arete(j, seg);
+            if n <= 1 || e.a >= self.sommets.len() || e.b >= self.sommets.len() {
+                r.aretes.push(e.clone());
+                continue;
+            }
+            let pts = self.courbe(j, n);
+            let mut prec = e.a;
+            for (k, p) in pts[1..n].iter().enumerate() {
+                let nom = format!("{}-{}.{}", self.sommets[e.a].nom, self.sommets[e.b].nom, k + 1);
+                r.sommets.push(Sommet { nom, p: *p, cintrage: 0.0, lisse: false });
+                let i = r.sommets.len() - 1;
+                r.aretes.push(Arete { a: prec, b: i, suite: String::new() });
+                prec = i;
+            }
+            r.aretes.push(Arete { a: prec, b: e.b, suite: e.suite.clone() });
+        }
+        r
     }
 
     /// Ce qui empêcherait d'en tirer une tubulure, une phrase par défaut.
@@ -235,7 +381,7 @@ impl Reseau {
     /// Ajoute un sommet ; renvoie son rang.
     pub fn ajouter(&mut self, p: P3) -> usize {
         let nom = self.nom_libre();
-        self.sommets.push(Sommet { nom, p: p.map(net), cintrage: 0.0 });
+        self.sommets.push(Sommet { nom, p: p.map(net), cintrage: 0.0, lisse: false });
         self.sommets.len() - 1
     }
 
@@ -255,33 +401,43 @@ impl Reseau {
     }
 
     /// Un nouveau sommet relié à `i`, un pas plus loin dans le prolongement de
-    /// sa dernière arête (selon +X pour un sommet seul) ; renvoie son rang.
+    /// sa dernière arête, tangent à sa courbe (selon +X pour un sommet seul) ;
+    /// renvoie son rang. Au bout d'un chemin lisse (6.30), `i` devient lisse, et
+    /// le nouveau sommet aussi, pour que la courbe continue.
     pub fn prolonger(&mut self, i: usize, pas: f64) -> Result<usize, String> {
         let s = self.sommets.get(i).ok_or("sommet inconnu")?.p;
-        let dir = self
-            .voisins(i)
+        let voisins = self.voisins(i);
+        let dir = voisins
             .last()
-            .map(|&(_, autre)| {
-                let o = self.sommets[autre].p;
-                let d = [s[0] - o[0], s[1] - o[1], s[2] - o[2]];
-                let n = distance(s, o);
-                if n > 1e-9 {
-                    d.map(|x| x / n)
+            .map(|&(j, _)| {
+                let l = self.courbe(j, 64);
+                let n = l.len();
+                if self.aretes[j].b == i {
+                    direction(l[n - 2], l[n - 1])
                 } else {
-                    [1.0, 0.0, 0.0]
+                    direction(l[1], l[0])
                 }
             })
+            .filter(|d| d.iter().any(|x| *x != 0.0))
             .unwrap_or([1.0, 0.0, 0.0]);
+        let lisse = self.sommets[i].lisse || (voisins.len() == 1 && self.sommets[voisins[0].1].lisse);
         let k = self.ajouter([s[0] + dir[0] * pas, s[1] + dir[1] * pas, s[2] + dir[2] * pas]);
         self.relier(i, k)?;
+        if lisse {
+            self.sommets[i].lisse = true;
+            self.sommets[k].lisse = true;
+        }
         Ok(k)
     }
 
-    /// Coupe l'arête `j` en son milieu ; renvoie le rang du sommet ajouté.
+    /// Coupe l'arête `j` en son milieu, sur sa courbe ; renvoie le rang du
+    /// sommet ajouté, lisse si l'arête était courbe.
     pub fn couper(&mut self, j: usize) -> Result<usize, String> {
         let e = self.aretes.get(j).cloned().ok_or("arête inconnue")?;
-        let (a, b) = (self.sommets[e.a].p, self.sommets[e.b].p);
-        let k = self.ajouter(std::array::from_fn(|i| (a[i] + b[i]) / 2.0));
+        let m = self.point_arete(j, 0.5).ok_or("arête inconnue")?;
+        let courbe = self.est_courbe(j);
+        let k = self.ajouter(m);
+        self.sommets[k].lisse = courbe;
         self.aretes[j].b = k;
         self.aretes.insert(j + 1, Arete { a: k, b: e.b, suite: e.suite });
         Ok(k)
@@ -349,7 +505,8 @@ impl Reseau {
         s.mettre("nom", &self.nom);
         for v in &self.sommets {
             let c = if v.cintrage != 0.0 { format!(" cintrage {}", nb(v.cintrage)) } else { String::new() };
-            s.mettre("sommet", format!("{} {} {} {}{c}", v.nom, nb(v.p[0]), nb(v.p[1]), nb(v.p[2])));
+            let l = if v.lisse { " lisse oui" } else { "" };
+            s.mettre("sommet", format!("{} {} {} {}{c}{l}", v.nom, nb(v.p[0]), nb(v.p[1]), nb(v.p[2])));
         }
         for e in &self.aretes {
             let (Some(a), Some(b)) = (self.sommets.get(e.a), self.sommets.get(e.b)) else { continue };
@@ -371,14 +528,17 @@ impl Reseau {
                         return Err(format!("deux sommets se nomment {nom}"));
                     }
                     let mut cintrage = 0.0;
+                    let mut lisse = false;
                     let mut it = reste.iter();
                     while let Some(cle) = it.next() {
                         let val = it.next().ok_or(format!("sommet {nom} : {cle} sans valeur"))?;
-                        if *cle == "cintrage" {
-                            cintrage = nombre(val)?;
+                        match *cle {
+                            "cintrage" => cintrage = nombre(val)?,
+                            "lisse" => lisse = *val == "oui",
+                            _ => {}
                         }
                     }
-                    r.sommets.push(Sommet { nom: nom.to_string(), p: [nombre(x)?, nombre(y)?, nombre(z)?], cintrage });
+                    r.sommets.push(Sommet { nom: nom.to_string(), p: [nombre(x)?, nombre(y)?, nombre(z)?], cintrage, lisse });
                 }
                 "arete" => {
                     let [a, b, reste @ ..] = mots.as_slice() else { return Err("arete : deux noms de sommets attendus".into()) };
@@ -483,5 +643,22 @@ mod tests {
         let m = r.couper(0).unwrap();
         assert_eq!(r.sommets[m].p, [20.0, 0.0, 0.0]);
         assert_eq!(r.degre(m), 2);
+    }
+
+    #[test]
+    fn courbe_lisse() {
+        // s1 (0,0) – s2 (40,0) lisse – s3 (40,40) : une courbe qui passe par s2
+        let mut r = de_depart().remove(0);
+        r.sommets[1].lisse = true;
+        assert!(r.est_courbe(0) && r.est_courbe(1));
+        assert_eq!(r.point_arete(0, 1.0).unwrap(), [40.0, 0.0, 0.0]);
+        let d = r.densifier(8);
+        assert!(d.sommets.len() > 3 && d.aretes.len() == d.sommets.len() - 1);
+        assert!(d.sommets.iter().all(|s| !s.lisse && s.cintrage == 0.0));
+        assert_eq!(lire(&ecrire(&r)).unwrap(), r);
+        // Un bout libre marqué lisse n'y change rien
+        let mut q = de_depart().remove(0);
+        q.sommets[0].lisse = true;
+        assert!(!q.est_courbe(0));
     }
 }

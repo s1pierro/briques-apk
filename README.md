@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.20.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.20/briques-6.20.apk)
+**Télécharger :** [briques-6.30.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.30/briques-6.30.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -499,6 +499,23 @@ départ « Tubulure » y balaie un profil (`tubulure`, `balayer`) : coudes cintr
 ou en onglet, passage et piquages aux nœuds, rotule là où aucune paire
 d'arêtes n'est alignée, creuse avec un profil intérieur. À côté d'une cellule
 Réseau, l'Aperçu suit le réseau pendant qu'on le retouche.
+
+**Courbes lisses** (6.30). Un coude (un sommet de degré 2) est soit un coude
+ordinaire, cintré à son rayon ou vif en onglet, soit **lisse** : le chemin y
+passe en courbe, sans cassure. Le choix Coude · Lisse est dans l'atelier du
+sommet ; « Lisser tous les coudes », quand rien n'est choisi, les rend tous
+lisses. Il suffit de poser quelques points, sur la photo d'un calque par
+exemple : la courbe passe par eux. Chaque arête qui touche un sommet lisse
+devient une courbe (Hermite cubique) ; au sommet lisse, sa tangente est celle
+de la parabole qui passe par lui et ses deux voisins ; à un bout libre, à un
+nœud ou à un coude ordinaire, elle arrive sans courbure. Une arête entre deux
+sommets qui ne sont pas lisses reste droite. Prolonger depuis le bout d'un
+chemin lisse continue la courbe, tangente ; Couper une arête courbe pose le
+nouveau sommet sur la courbe, lisse. La tubulure suit les courbes, découpées
+selon le niveau de détail. Dans le fichier, `lisse oui` suit les cotes du
+sommet ; pour le pilote : `reseau-lisse [oui|non|tout]`. Près d'une courbe,
+un coude ordinaire cintré manque de place : les arêtes de la courbe y sont
+découpées court.
 
 ## Les données
 

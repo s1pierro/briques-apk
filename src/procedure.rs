@@ -45,11 +45,12 @@
 //!
 //! Un paramètre de genre `reseau` (`param chemin : reseau = rs-coude`) désigne
 //! un réseau de la bibliothèque (`crate::reseau`), copié dans la brique ; le
-//! script le reçoit en `#{nom, sommets: [#{nom, x, y, z, cintrage}, …],
+//! script le reçoit en `#{nom, sommets: [#{nom, x, y, z, cintrage, lisse}, …],
 //! aretes: [[a, b], …]}` (les arêtes par rangs de sommets, ou par noms).
 //! `tubulure(reseau, exterieur)`, `tubulure(reseau, exterieur, interieur)`,
 //! `tubulure(reseau, exterieur, interieur, segments)` y balaie un profil (voir
-//! `crate::tubulure` : coudes cintrés, passages et piquages aux nœuds, rotules) ;
+//! `crate::tubulure` : coudes cintrés ou lisses, passages et piquages aux nœuds,
+//! rotules) ;
 //! `interieur` vide (`[]`) : pleine ; `segments` : d'un quart de tour (8 par
 //! défaut). `balayer(profil, chemin)`, `balayer(profil, chemin, rayon)`,
 //! `balayer(profil, chemin, rayon, segments)` balaie un profil le long d'un
@@ -269,6 +270,7 @@ fn carte_reseau(r: &crate::reseau::Reseau) -> Map {
             x.insert("y".into(), Dynamic::from_float(s.p[1]));
             x.insert("z".into(), Dynamic::from_float(s.p[2]));
             x.insert("cintrage".into(), Dynamic::from_float(s.cintrage));
+            x.insert("lisse".into(), Dynamic::from_bool(s.lisse));
             Dynamic::from_map(x)
         })
         .collect();
@@ -293,6 +295,9 @@ fn reseau_de(m: &Map) -> R<crate::reseau::Reseau> {
         };
         if let Some(nom) = x.get("nom").and_then(|v| v.clone().into_string().ok()) {
             r.sommets[i].nom = nom;
+        }
+        if let Some(l) = x.get("lisse").and_then(|v| v.as_bool().ok()) {
+            r.sommets[i].lisse = l;
         }
     }
     let aretes = m.get("aretes").and_then(|x| x.read_lock::<Array>().map(|a| a.clone())).ok_or("réseau : aretes: [[a, b], …] attendu")?;
