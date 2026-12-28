@@ -13,9 +13,10 @@
 //! (bout libre, nœud) se comporte comme s'il ne l'était pas.
 //!
 //! Un réseau sans nœud (une seule chaîne) peut porter des **sections** (6.50),
-//! que la procédure Balayage fait suivre : `section = 35 pf-cercle 2.1` place,
-//! à 35 % de la longueur du chemin, le profil `pf-cercle` de la bibliothèque à
-//! l'échelle 2,1. Ce ne sont que des renvois : les profils restent dans leur
+//! que la procédure Balayage fait suivre : `section = 35 pf-cercle 2.1 30`
+//! place, à 35 % de la longueur du chemin, le profil `pf-cercle` de la
+//! bibliothèque à l'échelle 2,1, tourné de 30° autour du chemin (6.60 ;
+//! échelle et rotation facultatives). Ce ne sont que des renvois : les profils restent dans leur
 //! bibliothèque. La tubulure les ignore.
 //!
 //! ```text
@@ -66,12 +67,14 @@ pub struct Arete {
 }
 
 /// Une section le long du chemin (6.50) : sa place, en % de la longueur, le
-/// profil qui la fait et son échelle.
+/// profil qui la fait, son échelle, et sa rotation autour du chemin en degrés
+/// (6.60).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SectionBalayage {
     pub position: f64,
     pub profil: String,
     pub echelle: f64,
+    pub rotation: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -564,7 +567,13 @@ impl Reseau {
             s.mettre("arete", format!("{} {}{suite}", a.nom, b.nom));
         }
         for x in &self.sections {
-            let e = if x.echelle != 1.0 { format!(" {}", nb(x.echelle)) } else { String::new() };
+            let e = if x.rotation != 0.0 {
+                format!(" {} {}", nb(x.echelle), nb(x.rotation))
+            } else if x.echelle != 1.0 {
+                format!(" {}", nb(x.echelle))
+            } else {
+                String::new()
+            };
             s.mettre("section", format!("{} {}{e}", nb(x.position), x.profil));
         }
     }
@@ -599,12 +608,13 @@ impl Reseau {
                     aretes.push((a.to_string(), b.to_string(), reste.join(" ")));
                 }
                 "section" => {
-                    let (position, profil, echelle) = match mots.as_slice() {
-                        [p, id] => (nombre(p)?, id.to_string(), 1.0),
-                        [p, id, e, ..] => (nombre(p)?, id.to_string(), nombre(e)?),
+                    let (position, profil, echelle, rotation) = match mots.as_slice() {
+                        [p, id] => (nombre(p)?, id.to_string(), 1.0, 0.0),
+                        [p, id, e] => (nombre(p)?, id.to_string(), nombre(e)?, 0.0),
+                        [p, id, e, a, ..] => (nombre(p)?, id.to_string(), nombre(e)?, nombre(a)?),
                         _ => return Err("section : une place en % et un profil attendus".into()),
                     };
-                    r.sections.push(SectionBalayage { position, profil, echelle });
+                    r.sections.push(SectionBalayage { position, profil, echelle, rotation });
                 }
                 _ => {}
             }
@@ -728,8 +738,8 @@ mod tests {
     #[test]
     fn sections() {
         let mut r = de_depart().remove(0);
-        r.sections.push(SectionBalayage { position: 60.0, profil: "pf-ellipse".into(), echelle: 1.0 });
-        r.sections.push(SectionBalayage { position: 35.0, profil: "pf-cercle".into(), echelle: 2.1 });
+        r.sections.push(SectionBalayage { position: 60.0, profil: "pf-ellipse".into(), echelle: 1.0, rotation: 30.0 });
+        r.sections.push(SectionBalayage { position: 35.0, profil: "pf-cercle".into(), echelle: 2.1, rotation: 0.0 });
         r.ranger_sections();
         let l = lire(&ecrire(&r)).unwrap();
         assert_eq!(l, r);

@@ -520,6 +520,14 @@ impl App {
                     Ok(())
                 })
             }
+            Champ::SectionRotation(i) => {
+                let x = lire_nombre(t.trim_end_matches('°').trim())?;
+                let i = *i;
+                self.modifier_reseau_copie(|r| {
+                    r.sections.get_mut(i).ok_or("section inconnue")?.rotation = net(x);
+                    Ok(())
+                })
+            }
             Champ::CalageReseau => {
                 let d = lire_nombre(&t)?;
                 self.appliquer_calage_reseau(d)
@@ -759,8 +767,8 @@ impl App {
             let i = (0..places.len() - 1).max_by(|&a, &b| (places[a + 1] - places[a]).total_cmp(&(places[b + 1] - places[b]))).unwrap_or(0);
             let position = net(((places[i] + places[i + 1]) / 2.0 * 10.0).round() / 10.0);
             let voisine = r.sections.get(i.saturating_sub(1)).or(r.sections.get(i)).cloned();
-            let (profil, echelle) = voisine.map_or((defaut, 1.0), |s| (s.profil, s.echelle));
-            r.sections.insert(i, crate::reseau::SectionBalayage { position, profil, echelle });
+            let (profil, echelle, rotation) = voisine.map_or((defaut, 1.0, 0.0), |s| (s.profil, s.echelle, s.rotation));
+            r.sections.insert(i, crate::reseau::SectionBalayage { position, profil, echelle, rotation });
             Ok(i)
         })?;
         self.reseau_section = None;
@@ -1269,6 +1277,9 @@ impl App {
                 for (k, (s, (p, u, v))) in r.sections.iter().zip(rep).enumerate() {
                     let Some(pr) = self.profil_vu(&s.profil) else { continue };
                     let ouverte = self.reseau_section == Some(k);
+                    // Tournée autour du chemin (6.60), comme le balayage la pose
+                    let (sn, cs) = s.rotation.to_radians().sin_cos();
+                    let (u, v): (P3, P3) = (std::array::from_fn(|i| u[i] * cs + v[i] * sn), std::array::from_fn(|i| v[i] * cs - u[i] * sn));
                     let q: Vec<P3> = pr.points(1).iter().map(|w| std::array::from_fn(|i| p[i] + (u[i] * w[0] + v[i] * w[1]) * s.echelle)).collect();
                     for j in 0..q.len() {
                         trait3(cx, q[j], q[(j + 1) % q.len()], if ouverte { 2.5 * dp } else { 1.5 * dp }, if ouverte { col.accent } else { avec_alpha(col.accent, 0.75) });
@@ -1456,19 +1467,48 @@ impl App {
                     cx.note(&mut b, &match (&chaine, r.sections.len()) {
                         (Some(d), _) => format!("Sections du balayage : {d}."),
                         (None, 0) => "Sections du balayage : aucune, la section de base de la procédure sert tout du long.".to_string(),
-                        (None, _) => "Sections du balayage, à un % de la longueur du chemin ; la section de base de la procédure tient les bouts.".to_string(),
+                        (None, _) => "Sections du balayage : profil, place en % de la longueur du chemin, échelle, rotation en degrés ; la section de base de la procédure tient les bouts.".to_string(),
                     });
                     let champ_section = |i: usize| move |j: usize| sub_id(CHAMPS_RESEAU, 1_000_000 + (f as usize * 64 + i) * 4 + j);
+                    // Une ligne par section (6.60.1) : « n : », le profil (un lien,
+                    // qui ouvre la liste), les trois champs % · échelle · ° à parts
+                    // égales, et la corbeille
                     for (i, s) in r.sections.iter().enumerate() {
-                        rangee_champs(cx, &mut b, &mut self.saisie, &mut self.clavier, &mut nouvelle, champ_section(i), &format!("section {} : % · échelle", i + 1), vec![(Champ::SectionPosition(i), fr(s.position)), (Champ::SectionEchelle(i), fr(s.echelle))], 0, &r.id);
-                        let nom = self.profil_vu(&s.profil).map_or(format!("{} (absent)", s.profil), |p| p.nom.clone());
+                        let (dp, couleurs) = (cx.dp, cx.couleurs());
+                        let h = (cx.commande() * 0.8).round();
+                        let ecart = 6.0 * dp;
+                        let y = b.y + 3.0 * dp;
+                        let x0 = b.x + 8.0 * dp;
+                        let numero = format!("{} :", i + 1);
+                        cx.text_at(x0, y + h / 2.0, &numero, 13.5, couleurs.pale);
+                        let xp = x0 + cx.mesure(&numero, 13.5) + 10.0 * dp;
                         let ouverte = self.reseau_section == Some(i);
-                        let t = [if ouverte { format!("[{nom}]") } else { nom }, "Retirer".to_string()];
-                        match cx.choix(&mut b, lien(400 + i), &[t[0].as_str(), t[1].as_str()]) {
-                            Some(0) => geste = Some(GesteReseau::OuvrirSection(if ouverte { None } else { Some(i) })),
-                            Some(_) => geste = Some(GesteReseau::RetirerSection(i)),
-                            None => {}
+                        let nom = self.profil_vu(&s.profil).map_or(format!("{} (absent)", s.profil), |p| p.nom.clone());
+                        let nom = cx.raccourcir(&nom, 15.0, (b.w * 0.3).max(60.0 * dp));
+                        let wn = cx.measure(&nom, 15.0);
+                        let kp = sub_id(lien(400 + i), 0);
+                        if cx.ui.click(kp, Rect::new(xp - 6.0 * dp, y, wn + 12.0 * dp, h), Some(b.id())) {
+                            geste = Some(GesteReseau::OuvrirSection(if ouverte { None } else { Some(i) }));
                         }
+                        let teinte = if ouverte || cx.ui.pressed(kp) { couleurs.accent } else { couleurs.texte };
+                        cx.text_at(xp, y + h / 2.0, &nom, 15.0, teinte);
+                        // La corbeille, au bout de la ligne
+                        let rc = Rect::new(b.x + b.w - h, y, h, h);
+                        let kc = sub_id(lien(400 + i), 1);
+                        if cx.ui.click(kc, rc, Some(b.id())) {
+                            geste = Some(GesteReseau::RetirerSection(i));
+                        }
+                        if cx.ui.pressed(kc) {
+                            let rayon = cx.theme.rayon(h);
+                            cx.dl.rrect(rc, rayon, couleurs.puce);
+                        }
+                        cx.icon(rc.inset(h * 0.22), Icon::Corbeille, couleurs.pale);
+                        // Les trois champs, dans l'espace qui reste
+                        let xc = xp + wn + 12.0 * dp;
+                        let w = ((rc.x - ecart - xc - 2.0 * ecart) / 3.0).max(30.0 * dp);
+                        let champs = vec![(Champ::SectionPosition(i), fr(s.position)), (Champ::SectionEchelle(i), fr(s.echelle)), (Champ::SectionRotation(i), fr(s.rotation))];
+                        champs_a(cx, &b, &mut self.saisie, &mut self.clavier, &mut nouvelle, &champ_section(i), champs, 0, &r.id, Rect::new(xc, y, w, h), ecart, false);
+                        b.y += h + ecart;
                         if ouverte {
                             let l: Vec<(String, String)> = self.bibliotheque_profils().iter().filter(|p| p.ferme).map(|p| (p.id.clone(), p.nom.clone())).collect();
                             if let Some(k) = cx.liens_serres(&mut b, lien(600 + i), &l.iter().map(|x| x.1.as_str()).collect::<Vec<_>>()) {
@@ -1648,7 +1688,7 @@ impl App {
         }
         for (k, s) in r.sections.iter().enumerate() {
             let nom = self.profil_vu(&s.profil).map_or("absent".to_string(), |p| format!("« {} »", p.nom));
-            l.push(format!("  section {} : {} % {} {nom} échelle {}", k + 1, fr(s.position), s.profil, fr(s.echelle)));
+            l.push(format!("  section {} : {} % {} {nom} échelle {} rotation {}°", k + 1, fr(s.position), s.profil, fr(s.echelle), fr(s.rotation)));
         }
         for d in r.defauts() {
             l.push(format!("  défaut : {d}"));
@@ -1796,7 +1836,7 @@ impl App {
                 // reseau-section [ajouter [% [profil [échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]
                 let id = self.reseau_copie.as_ref().map(|c| c.reseau.id.clone()).ok_or("aucun réseau choisi")?;
                 let f = self.active;
-                let usage = "reseau-section [ajouter [% [profil [échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]";
+                let usage = "reseau-section [ajouter [% [profil [échelle [rotation]]]] | <n> <%|profil|echelle|rotation> <valeur> | retirer <n>]";
                 match m.get(1).map(|x| x.as_str()) {
                     None => {}
                     Some("ajouter") => {
@@ -1818,6 +1858,9 @@ impl App {
                         if let Some(e) = m.get(4) {
                             self.modifier_reseau(&id, &Champ::SectionEchelle(k), e)?;
                         }
+                        if let Some(a) = m.get(5) {
+                            self.modifier_reseau(&id, &Champ::SectionRotation(k), a)?;
+                        }
                     }
                     Some("retirer") => {
                         let i = m.get(2).and_then(|x| x.parse::<usize>().ok()).and_then(|k| k.checked_sub(1)).ok_or(usage)?;
@@ -1829,6 +1872,7 @@ impl App {
                         match m.get(2).map(|x| x.as_str()) {
                             Some("%") | Some("place") => self.modifier_reseau(&id, &Champ::SectionPosition(i), v)?,
                             Some("echelle") => self.modifier_reseau(&id, &Champ::SectionEchelle(i), v)?,
+                            Some("rotation") => self.modifier_reseau(&id, &Champ::SectionRotation(i), v)?,
                             Some("profil") => {
                                 self.geste_reseau(f, GesteReseau::ProfilSection(i, v.clone()))?;
                             }

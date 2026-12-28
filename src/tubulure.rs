@@ -680,12 +680,16 @@ fn redecouper(l: &[Anneau], cyclique: bool, total: f64, pas: f64) -> Vec<Anneau>
     r
 }
 
-/// Le balayage du réseau `r` (une seule chaîne) : la section `base` aux deux
-/// bouts, et les `sections` (place de 0 à 1 le long du chemin, profil déjà à
-/// l'échelle), raccordées selon `raccord`. `epaisseur` > 0 : creux, chaque
-/// section rétrécie d'autant, ouvert aux bouts. `seg` : segments d'un quart de
-/// tour.
-pub fn balayage(r: &Reseau, base: &[[f64; 2]], sections: &[(f64, Vec<[f64; 2]>)], epaisseur: f64, raccord: Raccord, seg: usize) -> Result<Plan, String> {
+/// Une section d'un balayage : sa place (de 0 à 1 le long du chemin), son
+/// profil (déjà à l'échelle) et sa rotation autour du chemin, en degrés.
+pub type Station = (f64, Vec<[f64; 2]>, f64);
+
+/// Le balayage du réseau `r` (une seule chaîne) : la section `base`, tournée de
+/// `rotation` degrés, aux deux bouts, et les `sections`, raccordées selon
+/// `raccord` (la forme comme la rotation : le profil peut tourner en route).
+/// `epaisseur` > 0 : creux, chaque section rétrécie d'autant, ouvert aux bouts.
+/// `seg` : segments d'un quart de tour.
+pub fn balayage(r: &Reseau, base: &[[f64; 2]], rotation: f64, sections: &[Station], epaisseur: f64, raccord: Raccord, seg: usize) -> Result<Plan, String> {
     let seg = seg.clamp(1, 64);
     if let Some(d) = r.defauts().first() {
         return Err(format!("réseau « {} » : {d}", r.nom));
@@ -693,15 +697,15 @@ pub fn balayage(r: &Reseau, base: &[[f64; 2]], sections: &[(f64, Vec<[f64; 2]>)]
     let dense = r.densifier(seg);
     let (pts, cyclique) = chaine(&dense)?;
     // Les stations : la base aux bouts, sauf si une section y est posée
-    let mut st: Vec<(f64, Vec<[f64; 2]>)> = sections.to_vec();
+    let mut st: Vec<Station> = sections.to_vec();
     st.sort_by(|a, b| a.0.total_cmp(&b.0));
     if !st.iter().any(|x| x.0 <= 1e-9) {
-        st.insert(0, (0.0, base.to_vec()));
+        st.insert(0, (0.0, base.to_vec(), rotation));
     }
     if !st.iter().any(|x| x.0 >= 1.0 - 1e-9) {
-        st.push((1.0, base.to_vec()));
+        st.push((1.0, base.to_vec(), rotation));
     }
-    for (k, (f, p)) in st.iter().enumerate() {
+    for (k, (f, p, _)) in st.iter().enumerate() {
         preparer(p, &format!("section à {:.0} %", f * 100.0)).map_err(|e| if k == 0 && sections.is_empty() { format!("section de base : {e}") } else { e })?;
     }
     let profils = crate::profil::accorder(&st.iter().map(|x| x.1.clone()).collect::<Vec<_>>())?;
@@ -712,7 +716,15 @@ pub fn balayage(r: &Reseau, base: &[[f64; 2]], sections: &[(f64, Vec<[f64; 2]>)]
     }
     let ext: Vec<(f64, Vec<[f64; 2]>)> = st.iter().zip(&profils).map(|(x, p)| (x.0 * total, p.clone())).collect();
     // Sans section ajoutée, le profil ne change pas : pas besoin de redécouper
-    let l = if sections.is_empty() { l } else { redecouper(&l, cyclique, total, total / (6 * seg) as f64) };
+    let mut l = if sections.is_empty() { l } else { redecouper(&l, cyclique, total, total / (6 * seg) as f64) };
+    // La rotation autour du chemin, raccordée comme la forme (6.60) : le repère
+    // de chaque section tourne d'autant
+    let angles: Vec<(f64, Vec<[f64; 2]>)> = st.iter().map(|x| (x.0 * total, vec![[x.2.to_radians(), 0.0]])).collect();
+    let ma = pentes(&angles, raccord);
+    for a in &mut l {
+        let (s, c) = profil_en(&angles, &ma, raccord, a.s)[0][0].sin_cos();
+        (a.u, a.v) = (add(mul(a.u, c), mul(a.v, s)), sub(mul(a.v, c), mul(a.u, s)));
+    }
     let m = pentes(&ext, raccord);
     let par_anneau: Vec<Vec<[f64; 2]>> = l.iter().map(|a| profil_en(&ext, &m, raccord, a.s)).collect();
     let mut plan = Plan { exterieur: vec![maille_variable(&l, &par_anneau, cyclique, (0.0, 0.0))?], interieur: Vec::new() };

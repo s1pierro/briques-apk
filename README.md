@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.50.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.50.1/briques-6.50.1.apk)
+**Télécharger :** [briques-6.60.1.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.60.1/briques-6.60.1.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -551,13 +551,22 @@ section à l'autre : **lisse**, une courbe par toutes les sections, à pente
 continue et sans dépasser ses voisines (interpolation monotone), ou **droit**,
 des cônes d'une section à la suivante, comme un pot en tôle roulée. Le mélange
 en S de la 6.50 remettait la paroi à plat sur chaque section : un bourrelet à
-chacune. Courbes
+chacune. **Rotation** (6.60) : chaque section a aussi un angle autour du
+chemin (troisième champ de sa ligne, en degrés), et le paramètre rotation de
+la procédure oriente la section de base ; le profil tourne en route d'une
+section à l'autre, raccordé comme sa forme (une fenêtre de transfert qui
+pivote, un ovale qui se couche). À 0°, l'axe y du profil part vers le haut
+(Y), ou vers Z si le chemin part à la verticale, puis suit le chemin sans
+vriller. La vue dessine chaque section tournée comme le balayage la pose. Dans
+l'atelier (6.60.1), une ligne par section : son numéro, son profil (le toucher
+ouvre la liste), ses trois champs % · échelle · ° et la corbeille. Courbes
 lisses et cintrages sont suivis, sans vriller. Épaisseur 0 : un volume plein ;
 plus : un tube creux, ouvert aux bouts, chaque section rétrécie de
 l'épaisseur (juste pour les formes arrondies ; une forme très creusée peut se
 replier). Les profils des sections sont copiés dans la brique avec le réseau,
 et la Recette les suit. Pour le pilote : `reseau-section [ajouter [% [profil
-[échelle]]] | <n> <%|profil|echelle> <valeur> | retirer <n>]`. Une procédure
+[échelle [rotation]]]] | <n> <%|profil|echelle|rotation> <valeur> | retirer
+<n>]`. Une procédure
 de départ ajoutée par une version s'installe une fois si son fichier manque
 (le registre `procedures/.depart` garde celles déjà offertes).
 
