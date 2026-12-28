@@ -66,6 +66,11 @@ pub(super) struct Fond {
     /// Le plan de la construction où se dessine le profil, dans une cellule
     /// Profil (6.80).
     pub plan: Plan,
+    /// Ce plan vu de l'autre côté (6.80.1).
+    pub renverse: bool,
+    /// À la place du plan : celui d'une section du balayage d'un réseau
+    /// (6.90).
+    pub section: Option<super::profils::PlanSection>,
 }
 
 /// Les opacités proposées pour le calque de construction.
@@ -95,6 +100,9 @@ pub(super) fn vue_reseau(cam: &Camera, axe: Option<VueAxe>, zone: Rect) -> (Mat4
 /// vers l'œil (6.80 : partagée avec la toile du profil).
 pub(super) fn vue_plan(u: P3, v: P3, centre: [f64; 2], k: f64, zone: Rect) -> (Mat4, [f32; 3]) {
     let d: P3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    // Des axes à l'échelle (le plan d'une section, 6.90) : la profondeur unitaire
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
+    let d: P3 = d.map(|x| x / n);
     let a = VueAxe { plan: Plan::XY, centre, k };
     let (sx, sy) = (2.0 * a.k / zone.w.max(1.0) as f64, 2.0 * a.k / zone.h.max(1.0) as f64);
     // ±200 unités (20 m) de profondeur
@@ -589,7 +597,7 @@ impl App {
                 let c = self.cellules.get_mut(&f).ok_or("pas de cellule")?;
                 match (&mut c.fond, oui) {
                     (Some(fd), _) => fd.visible = oui,
-                    (None, true) => c.fond = Some(Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ }),
+                    (None, true) => c.fond = Some(Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ, renverse: false, section: None }),
                     (None, false) => {}
                 }
                 if !oui {

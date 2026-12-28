@@ -113,16 +113,30 @@ enum GesteProfil {
     FondChoisir(bool),
     FondOrigine,
     FondPlan(Plan),
+    /// Le plan vu de l'autre côté, ou remis à l'endroit (6.80.1).
+    FondRenverser,
+    /// Le plan d'une section du balayage d'un réseau (6.90) ; touché de
+    /// nouveau, la liste des réseaux s'ouvre ou se ferme.
+    FondSection,
+    FondReseau(String),
+    FondPlace(PlaceSection),
 }
 
 /// Les axes du monde que suivent x et y du profil dans le plan `plan` de la
 /// construction en calque (6.80) : XZ comme l'extrusion (x → X, y → Z), XY
-/// comme la révolution (x → X, y → Y), ZY (x → Z, y → Y).
-fn axes_plan(plan: Plan) -> ([f64; 3], [f64; 3]) {
-    match plan {
+/// comme la révolution (x → X, y → Y), ZY (x → Z, y → Y). Renversé, le plan est
+/// vu de l'autre côté, Y restant en haut (6.80.1) : XZ donne y → −Z (la vue
+/// de dessus du réseau), XY x → −X, ZY x → −Z.
+fn axes_plan(plan: Plan, renverse: bool) -> ([f64; 3], [f64; 3]) {
+    let (u, v) = match plan {
         Plan::XY => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
         Plan::XZ => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
         Plan::ZY => ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+    };
+    match (renverse, plan) {
+        (false, _) => (u, v),
+        (true, Plan::XZ) => (u, v.map(|x: f64| -x)),
+        (true, _) => (u.map(|x: f64| -x), v),
     }
 }
 
@@ -137,6 +151,67 @@ fn nom_plan(plan: Plan) -> &'static str {
 
 /// L'ordre des plans proposés.
 const PLANS_PROFIL: [Plan; 3] = [Plan::XZ, Plan::XY, Plan::ZY];
+
+/// Le plan d'une section du balayage d'un réseau, pour y poser la construction
+/// en calque sous le profil (6.90) : la toile prend le repère que le balayage
+/// donne au profil à cette place.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PlanSection {
+    pub reseau: String,
+    pub place: PlaceSection,
+}
+
+/// Où, le long du chemin : le départ ou l'arrivée (la section de base, sans
+/// rotation ni échelle), une section du réseau (sa place, son échelle, sa
+/// rotation), ou une place en %.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PlaceSection {
+    Depart,
+    Arrivee,
+    Section(usize),
+    Pourcent(f64),
+}
+
+impl PlaceSection {
+    pub fn code(self) -> String {
+        match self {
+            PlaceSection::Depart => "depart".into(),
+            PlaceSection::Arrivee => "arrivee".into(),
+            PlaceSection::Section(i) => format!("{}", i + 1),
+            PlaceSection::Pourcent(p) => format!("{}%", net(p)),
+        }
+    }
+
+    pub fn de_code(t: &str) -> Option<PlaceSection> {
+        match t {
+            "depart" | "départ" => Some(PlaceSection::Depart),
+            "arrivee" | "arrivée" => Some(PlaceSection::Arrivee),
+            _ if t.ends_with('%') => lire_nombre(t.trim_end_matches('%')).ok().filter(|p| (0.0..=100.0).contains(p)).map(PlaceSection::Pourcent),
+            _ => t.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).map(PlaceSection::Section),
+        }
+    }
+}
+
+/// Le profil posé dans le repère du calque : son origine (mm) et les axes que
+/// suivent x et y (en mm du repère par mm du profil).
+#[derive(Clone, Copy, Debug)]
+struct Cadre {
+    o: [f64; 3],
+    a: [f64; 3],
+    b: [f64; 3],
+}
+
+fn scal(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl Cadre {
+    /// Un point du repère (mm), ramené dans le profil.
+    fn profil(&self, x: [f64; 3]) -> P {
+        let d = [x[0] - self.o[0], x[1] - self.o[1], x[2] - self.o[2]];
+        [scal(self.a, d) / scal(self.a, self.a).max(1e-12), scal(self.b, d) / scal(self.b, self.b).max(1e-12)]
+    }
+}
 
 /// Les formes cotées qui remplacent le contour d'un profil (1.90).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -871,7 +946,7 @@ impl App {
                 let c = self.cellules.get_mut(&f).ok_or("pas de cellule")?;
                 match (&mut c.fond, oui) {
                     (Some(fd), _) => fd.visible = oui,
-                    (None, true) => c.fond = Some(super::reseaux::Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ }),
+                    (None, true) => c.fond = Some(super::reseaux::Fond { visible: true, opacite: 0.35, slot: None, plan: Plan::XZ, renverse: false, section: None }),
                     (None, false) => {}
                 }
                 if !oui {
@@ -897,7 +972,44 @@ impl App {
             }
             GesteProfil::FondPlan(plan) => {
                 if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
-                    fd.plan = plan;
+                    if fd.plan != plan || fd.section.is_some() {
+                        fd.plan = plan;
+                        fd.renverse = false;
+                        fd.section = None;
+                    }
+                }
+                self.profil_fond_liste = false;
+            }
+            GesteProfil::FondSection => {
+                let deja = self.cellules.get(&f).and_then(|c| c.fond.as_ref()).is_some_and(|x| x.section.is_some());
+                if deja {
+                    self.profil_fond_liste = !self.profil_fond_liste;
+                    return Ok(None);
+                }
+                // D'abord le réseau en cours d'édition, sinon le premier qui se balaie
+                let mut ids: Vec<String> = self.reseau_copie.iter().map(|c| c.reseau.id.clone()).collect();
+                ids.extend(self.bibliotheque_reseaux().iter().map(|r| r.id.clone()));
+                let id = ids.into_iter().find(|id| self.reseau_vu(id).is_some_and(|r| crate::tubulure::reperes(&r, &[0.0], 12).is_ok())).ok_or("aucun réseau en chaîne dans la bibliothèque")?;
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.section = Some(PlanSection { reseau: id, place: PlaceSection::Depart });
+                }
+            }
+            GesteProfil::FondReseau(id) => {
+                let r = self.reseau_vu(&id).ok_or(format!("réseau inconnu : {id}"))?;
+                crate::tubulure::reperes(&r, &[0.0], 12).map_err(|e| format!("« {} » : {e}", r.nom))?;
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.section = Some(PlanSection { reseau: id, place: PlaceSection::Depart });
+                }
+                self.profil_fond_liste = false;
+            }
+            GesteProfil::FondPlace(place) => {
+                if let Some(ps) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()).and_then(|x| x.section.as_mut()) {
+                    ps.place = place;
+                }
+            }
+            GesteProfil::FondRenverser => {
+                if let Some(fd) = self.cellules.get_mut(&f).and_then(|c| c.fond.as_mut()) {
+                    fd.renverse = !fd.renverse;
                 }
             }
             GesteProfil::Forme(x) => {
@@ -1047,12 +1159,54 @@ impl App {
         Ok(())
     }
 
-    /// Le calque de construction montré dans la cellule Profil `f` (6.80) : son
-    /// plan, s'il est montré et que le verse a une construction.
-    fn plan_fond_profil(&self, f: CelluleId) -> Option<Plan> {
+    /// Le calque de construction de la cellule Profil `f`, s'il est montré et
+    /// que le verse a une construction (6.80).
+    fn fond_profil(&self, f: CelluleId) -> Option<&super::reseaux::Fond> {
         let fd = self.cellules.get(&f)?.fond.as_ref().filter(|x| x.visible)?;
         self.verse_de(f).filter(|v| !v.assemblage.instances.is_empty() || v.edition.is_some())?;
-        Some(fd.plan)
+        Some(fd)
+    }
+
+    /// Le repère de la section `s` (dans celui du réseau, en mm) et ce qu'il est
+    /// (6.90) : comme le balayage pose le profil à cette place.
+    fn cadre_section(&self, s: &PlanSection) -> Result<(Cadre, String), String> {
+        let r = self.reseau_vu(&s.reseau).ok_or(format!("réseau inconnu : {}", s.reseau))?;
+        let (pct, echelle, rotation, quoi) = match s.place {
+            PlaceSection::Depart => (0.0, 1.0, 0.0, "au départ".to_string()),
+            PlaceSection::Arrivee => (100.0, 1.0, 0.0, "à l'arrivée".to_string()),
+            PlaceSection::Section(i) => {
+                let x = r.sections.get(i).ok_or(format!("« {} » n'a pas de section {}", r.nom, i + 1))?;
+                (x.position, x.echelle, x.rotation, format!("section {} à {} %", i + 1, fr(net(x.position))))
+            }
+            PlaceSection::Pourcent(p) => (p, 1.0, 0.0, format!("à {} %", fr(net(p)))),
+        };
+        let rep = crate::tubulure::reperes(&r, &[pct / 100.0], 12).map_err(|e| format!("« {} » : {e}", r.nom))?;
+        let (o, u, v) = rep[0];
+        let e = if echelle.abs() > 1e-9 { echelle } else { 1.0 };
+        let (sn, cs) = rotation.to_radians().sin_cos();
+        let a: [f64; 3] = std::array::from_fn(|i| (u[i] * cs + v[i] * sn) * e);
+        let b: [f64; 3] = std::array::from_fn(|i| (v[i] * cs - u[i] * sn) * e);
+        let mut t = format!("plan de « {} », {quoi}", r.nom);
+        if (e - 1.0).abs() > 1e-9 {
+            t += &format!(", échelle {}", fr(net(e)));
+        }
+        if rotation.abs() > 1e-9 {
+            t += &format!(", rotation {} °", fr(net(rotation)));
+        }
+        Ok((Cadre { o, a, b }, t))
+    }
+
+    /// Le cadre du profil dans le repère du calque de la cellule `f` : un plan
+    /// d'axes, ou celui d'une section (6.90) ; rien sans calque montré.
+    fn cadre_fond_profil(&self, f: CelluleId) -> Option<Result<(Cadre, String), String>> {
+        let fd = self.fond_profil(f)?;
+        Some(match &fd.section {
+            Some(s) => self.cadre_section(s),
+            None => {
+                let (a, b) = axes_plan(fd.plan, fd.renverse);
+                Ok((Cadre { o: [0.0; 3], a, b }, format!("plan {}{}", nom_plan(fd.plan), if fd.renverse { " renversé" } else { "" })))
+            }
+        })
     }
 
     /// La vue 3D du calque de construction sous la toile de la cellule Profil
@@ -1060,20 +1214,21 @@ impl App {
     /// sans calque montré.
     pub(super) fn vue_fond_profil(&self, f: CelluleId) -> Option<(Rect, Mat4, [f32; 3])> {
         self.profil_copie.as_ref()?;
-        let plan = self.plan_fond_profil(f)?;
+        let (c, _) = self.cadre_fond_profil(f)?.ok()?;
         let v = self.profil_vues.get(&f)?;
-        let (u, w) = axes_plan(plan);
-        let (m, oeil) = super::reseaux::vue_plan(u, w, v.centre, v.k, v.toile);
+        // x = a·(X − o) / |a|² : les axes divisés par leur carré, le centre décalé
+        let ua = c.a.map(|x| x / scal(c.a, c.a).max(1e-12));
+        let ub = c.b.map(|x| x / scal(c.b, c.b).max(1e-12));
+        let centre = [v.centre[0] + scal(ua, c.o), v.centre[1] + scal(ub, c.o)];
+        let (m, oeil) = super::reseaux::vue_plan(ua, ub, centre, v.k, v.toile);
         Some((v.toile, m, oeil))
     }
 
     /// Les slots du calque de construction de la cellule `f`, dans le plan du
     /// profil (mm) : (rang dans `slots_fond`, place).
     fn slots_fond_profil(&self, f: CelluleId) -> Vec<(usize, P)> {
-        let Some(plan) = self.plan_fond_profil(f) else { return Vec::new() };
-        let (u, w) = axes_plan(plan);
-        let pt = |a: [f64; 3], s: [f64; 3]| a[0] * s[0] + a[1] * s[1] + a[2] * s[2];
-        self.slots_fond(f).iter().enumerate().map(|(i, s)| (i, [pt(u, s.3), pt(w, s.3)])).collect()
+        let Some(Ok((c, _))) = self.cadre_fond_profil(f) else { return Vec::new() };
+        self.slots_fond(f).iter().enumerate().map(|(i, s)| (i, c.profil(s.3))).collect()
     }
 
     /// Un toucher bref en (`x`, `y`) sur la toile de la cellule `f` : un point du
@@ -1090,7 +1245,7 @@ impl App {
             return;
         }
         let ecran = |q: P| -> [f32; 2] { [t.cx() + ((q[0] - centre[0]) * k) as f32, t.cy() - ((q[1] - centre[1]) * k) as f32] };
-        if self.profil_choix_slot && self.plan_fond_profil(f).is_some() {
+        if self.profil_choix_slot && self.fond_profil(f).is_some() {
             let proche = self.slots_fond_profil(f).into_iter().map(|(i, q)| {
                 let e = ecran(q);
                 (i, ((e[0] - x).powi(2) + (e[1] - y).powi(2)).sqrt())
@@ -1214,8 +1369,7 @@ impl App {
         let plan = |x: f32, y: f32| -> P { [centre[0] + (x - toile.cx()) as f64 / k, centre[1] - (y - toile.cy()) as f64 / k] };
         cx.clip(Some(toile));
         // Le calque de construction se voit à travers : rendu dessous (6.80)
-        let plan_fond = self.plan_fond_profil(f);
-        if plan_fond.is_none() {
+        if self.fond_profil(f).is_none() {
             cx.dl.rrect(toile, 0.0, col.surface);
         }
         // Le calque, sous la grille et le profil
@@ -1589,9 +1743,64 @@ impl App {
             }
             Some(fd) => {
                 cx.note(&mut b, &format!("Construction en calque, {}.", self.repere_fond_texte(f)));
-                let t: Vec<String> = PLANS_PROFIL.iter().map(|x| if *x == fd.plan { format!("[{}]", nom_plan(*x)) } else { nom_plan(*x).to_string() }).collect();
+                // Le plan choisi, touché de nouveau, se renverse (6.80.1) ; ou celui
+                // d'une section du balayage (6.90)
+                let mut t: Vec<String> = PLANS_PROFIL.iter().map(|x| if *x == fd.plan && fd.section.is_none() { format!("[{}{}]", nom_plan(*x), if fd.renverse { " renversé" } else { "" }) } else { nom_plan(*x).to_string() }).collect();
+                t.push(if fd.section.is_some() { "[Section]".into() } else { "Section".into() });
                 if let Some(k) = cx.choix(&mut b, lien(53), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
-                    geste = Some(GesteProfil::FondPlan(PLANS_PROFIL[k]));
+                    geste = Some(match PLANS_PROFIL.get(k) {
+                        None => GesteProfil::FondSection,
+                        Some(x) if *x == fd.plan && fd.section.is_none() => GesteProfil::FondRenverser,
+                        Some(x) => GesteProfil::FondPlan(*x),
+                    });
+                }
+                if fd.renverse && fd.section.is_none() {
+                    cx.note(&mut b, "Vue renversée : une extrusion ou une révolution sortirait ce profil en miroir.");
+                }
+                if let Some(ps) = &fd.section {
+                    let r = self.reseau_vu(&ps.reseau);
+                    let nom = r.as_ref().map_or(ps.reseau.clone(), |r| r.nom.clone());
+                    let ouvert = self.profil_fond_liste;
+                    // Le nom du réseau, touché, ouvre ou ferme la liste des réseaux
+                    if cx.liens(&mut b, lien(54), &[format!("Réseau « {nom} »").as_str()]).is_some() {
+                        geste = Some(GesteProfil::FondSection);
+                    }
+                    if ouvert {
+                        for (i, x) in self.bibliotheque_reseaux().iter().enumerate() {
+                            if cx.liens(&mut b, lien(1000 + i), &[x.nom.as_str()]).is_some() {
+                                geste = Some(GesteProfil::FondReseau(x.id.clone()));
+                            }
+                        }
+                    }
+                    if let Some(r) = &r {
+                        let mut places = vec![PlaceSection::Depart];
+                        places.extend((0..r.sections.len()).map(PlaceSection::Section));
+                        places.push(PlaceSection::Arrivee);
+                        if let PlaceSection::Pourcent(_) = ps.place {
+                            places.push(ps.place);
+                        }
+                        let t: Vec<String> = places.iter().map(|x| {
+                            let n = match x {
+                                PlaceSection::Depart => "Départ".to_string(),
+                                PlaceSection::Arrivee => "Arrivée".to_string(),
+                                PlaceSection::Section(i) => format!("{} · {} %", i + 1, fr(net(r.sections[*i].position))),
+                                PlaceSection::Pourcent(p) => format!("{} %", fr(net(*p))),
+                            };
+                            if *x == ps.place { format!("[{n}]") } else { n }
+                        }).collect();
+                        if let Some(k) = cx.choix(&mut b, lien(55), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                            geste = Some(GesteProfil::FondPlace(places[k]));
+                        }
+                    }
+                    match self.cadre_fond_profil(f) {
+                        Some(Ok((_, t))) => {
+                            cx.note(&mut b, &format!("Dans le {t} : le profil tombe où le balayage le posera, la construction dans le repère du réseau."));
+                        }
+                        Some(Err(e)) => {
+                            cx.note(&mut b, &format!("Plan de section impossible : {e}."));
+                        }
+                        None => {}
+                    }
                 }
                 let t: Vec<String> = OPACITES_FOND.iter().map(|o| if (o - fd.opacite).abs() < 1e-3 { format!("[{}]", pourcent(*o)) } else { pourcent(*o) }).collect();
                 if let Some(k) = cx.choix(&mut b, lien(51), &t.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
@@ -2019,7 +2228,7 @@ impl App {
                 Ok(etat(self))
             }
             "profil-fond" => {
-                // profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>] (6.80)
+                // profil-fond [oui|non | <%> | xz|xy|zy | renverser | section [<réseau>] | place <depart|arrivee|n|p%> | origine | slots | slot <n>] (6.80, 6.90)
                 let f = self.active;
                 if self.mode(f) != MODE_PROFIL {
                     return Err("la cellule active n'est pas en mode Profil".into());
@@ -2030,6 +2239,28 @@ impl App {
                     Some("oui") => Some(GesteProfil::FondVisible(true)),
                     Some("non") => Some(GesteProfil::FondVisible(false)),
                     Some("origine") => Some(GesteProfil::FondOrigine),
+                    Some("renverser") => Some(GesteProfil::FondRenverser),
+                    Some("section") => {
+                        if !montre(self) {
+                            self.geste_profil(f, GesteProfil::FondVisible(true))?;
+                        }
+                        let nom = m.get(2..).map(|x| x.join(" ")).unwrap_or_default();
+                        if nom.is_empty() {
+                            let deja = self.cellules.get(&f).and_then(|c| c.fond.as_ref()).is_some_and(|x| x.section.is_some());
+                            (!deja).then_some(GesteProfil::FondSection)
+                        } else {
+                            let id = self.bibliotheque_reseaux().iter().find(|r| r.id == nom || r.nom == nom).map(|r| r.id.clone()).ok_or(format!("réseau inconnu : {nom}"))?;
+                            Some(GesteProfil::FondReseau(id))
+                        }
+                    }
+                    Some("place") => {
+                        let x = m.get(2).map(|x| x.as_str()).unwrap_or("");
+                        let place = PlaceSection::de_code(x).ok_or(format!("profil-fond place <depart|arrivee|n|p%>, pas « {x} »"))?;
+                        if !self.cellules.get(&f).and_then(|c| c.fond.as_ref()).is_some_and(|x| x.section.is_some()) {
+                            return Err("pas de plan de section : profil-fond section [<réseau>] d'abord".into());
+                        }
+                        Some(GesteProfil::FondPlace(place))
+                    }
                     Some(x) if Plan::de_code(x).is_some() => {
                         if !montre(self) {
                             self.geste_profil(f, GesteProfil::FondVisible(true))?;
@@ -2053,7 +2284,7 @@ impl App {
                         None
                     }
                     Some(x) => {
-                        let p = lire_nombre(x.trim_end_matches('%')).map_err(|_| format!("profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>], pas « {x} »"))?;
+                        let p = lire_nombre(x.trim_end_matches('%')).map_err(|_| format!("profil-fond [oui|non | <%> | xz|xy|zy | renverser | section [<réseau>] | place <depart|arrivee|n|p%> | origine | slots | slot <n>], pas « {x} »"))?;
                         if !self.cellules.get(&f).is_some_and(|c| c.fond.is_some()) {
                             self.geste_profil(f, GesteProfil::FondVisible(true))?;
                         }
@@ -2064,7 +2295,17 @@ impl App {
                     self.geste_profil(f, g)?;
                 }
                 Ok(match self.cellules.get(&f).and_then(|c| c.fond.as_ref()) {
-                    Some(fd) if fd.visible => format!("cellule {f} : construction en calque {}, plan {}, {}{}{}", pourcent(fd.opacite), fd.plan.code(), self.repere_fond_texte(f), if self.plan_fond_profil(f).is_none() { " (pas de construction dans le verse)" } else { "" }, if self.profil_choix_slot { ", choix du slot en cours" } else { "" }),
+                    Some(fd) if fd.visible => {
+                        let plan = match self.cadre_fond_profil(f) {
+                            None => format!("plan {} (pas de construction dans le verse)", fd.plan.code()),
+                            Some(Ok((c, t))) => {
+                                let v = |x: [f64; 3]| x.iter().map(|y| fr(net((y * 1000.0).round() / 1000.0))).collect::<Vec<_>>().join(" ");
+                                format!("{t} (origine {} mm, x → {}, y → {})", v(c.o), v(c.a), v(c.b))
+                            }
+                            Some(Err(e)) => format!("plan de section impossible : {e}"),
+                        };
+                        format!("cellule {f} : construction en calque {}, {plan}, {}{}", pourcent(fd.opacite), self.repere_fond_texte(f), if self.profil_choix_slot { ", choix du slot en cours" } else { "" })
+                    }
                     _ => format!("cellule {f} : pas de construction en calque"),
                 })
             }

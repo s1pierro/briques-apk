@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.70.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.70/briques-6.70.apk)
+**Télécharger :** [briques-6.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.90/briques-6.90.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -588,7 +588,27 @@ X, y → Y, comme la révolution autour de Y) ou **ZY** (x → Z, y → Y) ; pui
 opacité et son repère, l'origine ou un slot à toucher sur la toile (une brique
 seule prend son origine CSG). Le réglage appartient à la cellule, pas au
 profil ; la photo en calque reste possible par-dessus. Pour le pilote :
-`profil-fond [oui|non | <%> | xz|xy|zy | origine | slots | slot <n>]`.
+`profil-fond [oui|non | <%> | xz|xy|zy | renverser | origine | slots | slot <n>]`.
+Le plan choisi, touché une deuxième fois, se **renverse** (6.80.1) : vu de
+l'autre côté, Y restant en haut. XZ, vu de dessous à l'endroit (l'œil du côté
+−Y), devient la vue de dessus de l'éditeur de réseau (y → −Z) ; XY donne x →
+−X, ZY x → −Z. Ce n'est qu'une vue : un profil dessiné sur un plan renversé
+ressort en miroir de la procédure, sauf si la brique est posée retournée,
+ce que rappelle une note.
+
+**Plan d'une section** (6.90). Le balayage ne pose pas le profil dans un plan
+fixe, mais en travers du chemin, à sa place sur le réseau. Le quatrième plan,
+**Section**, prend exactement ce repère : on choisit le réseau (son nom,
+touché, ouvre la liste) puis la place, **Départ**, l'une de ses sections ou
+**Arrivée**. La toile est alors centrée sur le point du chemin, x et y du
+profil orientés comme le balayage les prend (y vers le haut à 0°, tourné de
+la rotation de la section) et à son échelle : ce qu'on dessine tombe là où le
+balayage posera la section. La construction y est dans le repère du réseau :
+l'origine, ou le slot choisi, comme le calque du mode Réseau. Au départ et à
+l'arrivée, la section de base est prise sans rotation (le paramètre rotation
+de la procédure n'est pas connu ici). Pour le pilote : `profil-fond section
+[<réseau>]` et `profil-fond place <depart|arrivee|n|p%>` (une place en %
+quelconque, sans rotation ni échelle).
 
 ## Les données
 
