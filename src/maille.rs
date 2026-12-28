@@ -1511,6 +1511,34 @@ impl Maille {
         retires
     }
 
+    /// Vrai si la copie `c` gardée dans une brique est ce maillage (6.10) : mêmes
+    /// triangles une fois les sommets inutilisés retirés, mêmes sommets au
+    /// millionième de mm près (la brique les garde en briques, ×0,01).
+    pub fn meme_que(&self, c: &crate::modele::Maillage) -> bool {
+        if self.triangles.len() != c.triangles.len() {
+            return false;
+        }
+        let mut nouveau = vec![u32::MAX; self.sommets.len()];
+        let mut n = 0u32;
+        for (t, u) in self.triangles.iter().zip(&c.triangles) {
+            for k in 0..3 {
+                let Some(x) = nouveau.get_mut(t[k] as usize) else { return false };
+                if *x == u32::MAX {
+                    *x = n;
+                    let (Some(p), Some(q)) = (self.sommets.get(t[k] as usize), c.sommets.get(n as usize)) else { return false };
+                    if (0..3).any(|i| (p[i] * 0.01 - q[i]).abs() > 1e-8) {
+                        return false;
+                    }
+                    n += 1;
+                }
+                if *x != u[k] {
+                    return false;
+                }
+            }
+        }
+        n as usize == c.sommets.len()
+    }
+
     pub fn vers_brique(&self) -> Result<crate::modele::Maillage, String> {
         let b = self.bilan();
         if !b.ferme() {

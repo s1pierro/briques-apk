@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-6.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.00/briques-6.00.apk)
+**Télécharger :** [briques-6.10.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.10/briques-6.10.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -368,6 +368,13 @@ de saisie qui l'appelle : dessous, dessus, à droite ou à gauche, le premier c�
 où il tient en entier, et garde ce côté tant qu'il y tient. Tiré par son
 bandeau, il reste où on le pose jusqu'au champ suivant. Flottant ou posé en bas,
 le clavier a la couleur d'accent pour fond.
+
+**Mise à jour des maillages** (6.10). Une brique garde une copie de chaque
+maillage qu'elle montre. Dans la Recette, la ligne d'un maillage dit si la
+bibliothèque en a une autre version (retouché, simplifié…) et propose « Mettre
+à jour le maillage » : la copie reprend la version de la bibliothèque, le
+placement de l'étape reste le même. Pilote : `recette maj` liste aussi les
+maillages, `recette maj maillage <id>` ou `recette maj tout` les reprend.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son

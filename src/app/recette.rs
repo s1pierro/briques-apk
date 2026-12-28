@@ -222,6 +222,9 @@ pub(super) enum GesteRecette {
     /// L'étape `procedure` (son id) : la copie du réseau (son id) gardée dans la
     /// brique reprend la version de la bibliothèque.
     MajReseau(String, String),
+    /// L'étape `maillage` (son id) : la copie du maillage (son id) gardée dans
+    /// la brique reprend la version de la bibliothèque (6.10).
+    MajMaillage(String, String),
     /// Une ligne qui utilise une chose : choisir le titre de cette chose.
     VoirChose,
     /// Choisir le titre de la chose (son étape), et l'amener à l'écran.
@@ -852,7 +855,7 @@ fn retrait(a: &mut Arbre, s: &LigneChoisie) -> Result<(), String> {
 /// le bas de ce qui est dessiné.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure], profils: &[Arc<crate::profil::Profil>], reseaux: &[Arc<crate::reseau::Reseau>], reperes: &[String]) -> f32 {
+fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut Option<Saisie>, clavier: &mut Clavier, nouvelle: &mut Option<Saisie>, geste: &mut Option<GesteRecette>, menu: Option<&MenuRecette>, f: CelluleId, a: &Arbre, choses: &[Chose], s: &LigneChoisie, ligne: Option<&Ligne>, libre: bool, aspects: &[(String, String, Color)], aspect_ouvert: Option<&str>, bibliotheque: &[crate::procedure::Procedure], profils: &[Arc<crate::profil::Profil>], reseaux: &[Arc<crate::reseau::Reseau>], maillages: &[Arc<crate::maille::Maille>], reperes: &[String]) -> f32 {
     let Some(et) = a.etape(&s.etape) else { return y };
     let dp = cx.dp;
     let garde = (b.x, b.w, b.y);
@@ -884,6 +887,21 @@ fn atelier(cx: &mut Cx, b: &mut Body, (x, w, y): (f32, f32, f32), saisie: &mut O
             (c, v)
         });
         rangee_champs(cx, b, saisie, clavier, nouvelle, |j| sub_id(CHAMPS_RECETTE, (f as usize * 100 + k) * 4 + j), &libelle, champs.collect(), s.verse, &et.id);
+    }
+    // Un maillage : sa copie face à la bibliothèque, sa mise à jour (6.10)
+    if matches!(s.partie, Partie::Operande(_)) && et.genre == "maillage" && !de_chose {
+        let lien = |k: usize| sub_id(ATELIER, 1_000_000 + f as usize * 1000 + k);
+        match (a.maillage(&et.maillage), maillages.iter().find(|m| m.id == et.maillage)) {
+            (Some(copie), Some(neuf)) if !neuf.meme_que(copie) => {
+                cx.note(b, &format!("« {} » a changé dans la bibliothèque ({} triangles, la brique en garde {}).", neuf.nom, neuf.triangles.len(), copie.triangles.len()));
+                if cx.liens_serres(b, lien(700), &["Mettre à jour le maillage"]).is_some() {
+                    *geste = Some(GesteRecette::MajMaillage(et.id.clone(), et.maillage.clone()));
+                }
+            }
+            (Some(_), Some(neuf)) => cx.note(b, &format!("Maillage « {} » à jour de la bibliothèque.", neuf.nom)),
+            (Some(copie), None) => cx.note(b, &format!("« {} » ({}) n'est plus dans la bibliothèque ; la brique en garde la copie.", copie.source, et.maillage)),
+            (None, _) => cx.note(b, &format!("Maillage {} absent.", et.maillage)),
+        }
     }
     // Les paramètres d'une procédure, son unité, sa mise à jour
     if matches!(s.partie, Partie::Operande(_)) && et.genre == "procedure" && !de_chose {
@@ -1414,7 +1432,7 @@ impl App {
                 y += h_titre;
                 if let (true, Some(s)) = (titre_choisi, &sel) {
                     let y0 = y - h_titre;
-                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &reperes);
+                    y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, None, c.libre, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &maillages_bib, &reperes);
                     bloc = Some((y0, y));
                 }
                 // Les lignes, puis le trait orange de la chose
@@ -1473,7 +1491,7 @@ impl App {
                     y += h_ligne;
                     if let (true, Some(s)) = (designee, &sel) {
                         let y0 = y_avant;
-                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &reperes);
+                        y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &maillages_bib, &reperes);
                         // Après l'étape choisie et son atelier : insérer après elle
                         y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
                         bloc = Some((y0, y));
@@ -1761,6 +1779,17 @@ impl App {
                     Ok(Some(etape.clone()))
                 })?;
             }
+            GesteRecette::MajMaillage(etape, id) => {
+                // Le placement de l'étape (son « déplacer ») reste celui choisi
+                let m = self.bibliotheque_maillages().into_iter().find(|q| q.id == id).ok_or(format!("maillage {id} absent de la bibliothèque"))?;
+                let neuf = Arc::new(m.vers_brique()?);
+                self.structurer(vi, |a, _| {
+                    for q in a.maillages.iter_mut().filter(|q| q.id == id) {
+                        *q = neuf.clone();
+                    }
+                    Ok(Some(etape.clone()))
+                })?;
+            }
             GesteRecette::MettreAJour(etape) => {
                 let a = self.verses.get(vi).and_then(|v| v.edition.as_ref()).and_then(|e| e.brique.csg.as_ref()).ok_or("pas d'arbre CSG")?;
                 let id = a.etape(&etape).map(|e| e.procedure.clone()).ok_or("étape introuvable")?;
@@ -1971,7 +2000,7 @@ impl App {
             "dupliquer" => GesteRecette::Dupliquer,
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau <id>]]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau|maillage <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()
@@ -1995,18 +2024,24 @@ impl App {
         for r in &a.reseaux {
             l.push(("reseau", r.id.clone(), r.nom.clone(), br.iter().find(|q| q.id == r.id).map(|q| q.as_ref() == r.as_ref()), String::new()));
         }
+        // Les maillages que des étapes montrent (6.10)
+        let bm = self.bibliotheque_maillages();
+        for m in a.maillages.iter().filter(|m| a.etapes.iter().any(|e| e.maillage == m.id)) {
+            let etape = a.etapes.iter().find(|x| x.maillage == m.id).map(|x| x.id.clone()).unwrap_or_default();
+            l.push(("maillage", m.id.clone(), m.source.clone(), bm.iter().find(|q| q.id == m.id).map(|q| q.meme_que(m)), etape));
+        }
         Ok(l)
     }
 
-    /// recette maj [tout | procedure|profil|reseau <id>] : sans argument, les
+    /// recette maj [tout | procedure|profil|reseau|maillage <id>] : sans argument, les
     /// copies de la brique et leur état ; sinon les copies changées dans la
     /// bibliothèque en reprennent la version (le « Mettre à jour » de la Recette).
     fn piloter_maj(&mut self, vi: usize, genre: Option<&str>, id: Option<&str>) -> Result<String, String> {
-        let usage = "recette maj [tout | procedure|profil|reseau <id>]";
+        let usage = "recette maj [tout | procedure|profil|reseau|maillage <id>]";
         let copies = self.copies_brique(vi)?;
         let decrire = |l: &[(&'static str, String, String, Option<bool>, String)]| -> String {
             if l.is_empty() {
-                return "la brique ne garde aucune copie de procédure, de profil ni de réseau".into();
+                return "la brique ne garde aucune copie de procédure, de profil, de réseau ni de maillage".into();
             }
             l.iter().map(|(g, id, nom, etat, _)| format!("{g} {id} « {nom} » : {}", match etat {
                 Some(true) => "à jour",
@@ -2017,7 +2052,7 @@ impl App {
         let cibles: Vec<&(&'static str, String, String, Option<bool>, String)> = match (genre, id) {
             (None, _) => return Ok(decrire(&copies)),
             (Some("tout"), _) => copies.iter().filter(|c| c.3 == Some(false)).collect(),
-            (Some(g @ ("procedure" | "profil" | "reseau")), Some(id)) => {
+            (Some(g @ ("procedure" | "profil" | "reseau" | "maillage")), Some(id)) => {
                 let c = copies.iter().find(|c| c.0 == g && c.1 == id).ok_or(format!("la brique ne garde pas de copie du {g} {id}"))?;
                 match c.3 {
                     None => return Err(format!("{g} {id} absent de la bibliothèque : la brique garde sa copie")),
@@ -2033,6 +2068,7 @@ impl App {
             .map(|(g, id, _, _, etape)| match *g {
                 "procedure" => GesteRecette::MettreAJour(etape.clone()),
                 "profil" => GesteRecette::MajProfil(choisie.clone(), id.clone()),
+                "maillage" => GesteRecette::MajMaillage(etape.clone(), id.clone()),
                 _ => GesteRecette::MajReseau(choisie.clone(), id.clone()),
             })
             .collect();
