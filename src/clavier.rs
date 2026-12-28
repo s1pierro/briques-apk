@@ -127,6 +127,36 @@ pub struct Clavier {
     /// bandeau au coin du clavier.
     ecran: Rect,
     prise: Option<(f32, f32)>,
+    /// Le champ qui a le focus, tel qu'il est dessiné : le clavier flottant se pose
+    /// à côté (6.00).
+    pub ancre: Option<Rect>,
+    /// Le côté du champ choisi (dessous, dessus, droite, gauche), gardé tant que le
+    /// clavier y tient.
+    cote: Option<u8>,
+    /// Tiré par son bandeau pendant cette saisie : il reste à sa place réglée.
+    deplace: bool,
+}
+
+/// La place d'un clavier `w`×`h` à côté du champ `a`, dans l'écran `e`, à l'écart
+/// `g` : dessous, dessus, à droite ou à gauche, le premier côté où il tient (`garde`
+/// d'abord), sinon le plus large ; toujours dans l'écran (6.00).
+fn pres_du_champ(e: Rect, w: f32, h: f32, a: Rect, g: f32, garde: Option<u8>) -> (Rect, u8) {
+    let place = [e.bottom() - a.bottom() - g, a.y - e.y - g, e.right() - a.right() - g, a.x - e.x - g];
+    let besoin = [h, h, w, w];
+    let tient = |c: usize| place[c] >= besoin[c];
+    let c = match garde.map(|c| c as usize) {
+        Some(c) if c < 4 && tient(c) => c,
+        _ => (0..4).find(|&c| tient(c)).unwrap_or_else(|| (0..4).max_by(|&i, &j| (place[i] / besoin[i]).total_cmp(&(place[j] / besoin[j]))).unwrap_or(0)),
+    };
+    let (x, y) = match c {
+        0 => (a.cx() - w / 2.0, a.bottom() + g),
+        1 => (a.cx() - w / 2.0, a.y - g - h),
+        2 => (a.right() + g, a.cy() - h / 2.0),
+        _ => (a.x - g - w, a.cy() - h / 2.0),
+    };
+    let x = x.clamp(e.x, (e.right() - w).max(e.x));
+    let y = y.clamp(e.y, (e.bottom() - h).max(e.y));
+    (Rect::new(x, y, w, h), c as u8)
 }
 
 /// Les variantes d'une touche, en minuscules.
@@ -193,7 +223,7 @@ impl Default for Clavier {
 
 impl Clavier {
     pub fn new(reglages: ReglagesClavier) -> Clavier {
-        Clavier { reglages, cible: None, symboles: false, maj: Maj::Non, dernier_maj: -1.0, temps: 0.0, tenues: Vec::new(), touches: Vec::new(), rect: Rect::default(), ecran: Rect::default(), prise: None }
+        Clavier { reglages, cible: None, symboles: false, maj: Maj::Non, dernier_maj: -1.0, temps: 0.0, tenues: Vec::new(), touches: Vec::new(), rect: Rect::default(), ecran: Rect::default(), prise: None, ancre: None, cote: None, deplace: false }
     }
 
     pub fn ouvert(&self) -> bool {
@@ -225,12 +255,33 @@ impl Clavier {
         self.ecran = ecran;
         let h = self.hauteur(cx).min(ecran.h * 0.6);
         if self.reglages.flottant {
-            let w = (8.4 * self.reglages.touche * cx.dp).min(ecran.w - 16.0 * cx.dp).max(1.0);
-            let (px, py) = self.reglages.position;
-            let r = Rect::new(ecran.x + px.clamp(0.0, 1.0) * (ecran.w - w).max(0.0), ecran.y + py.clamp(0.0, 1.0) * (ecran.h - h).max(0.0), w, h);
-            return (ecran, if h > 0.0 { r } else { Rect::default() });
+            return (ecran, self.placer(cx));
         }
         (Rect::new(ecran.x, ecran.y, ecran.w, ecran.h - h), Rect::new(ecran.x, ecran.bottom() - h, ecran.w, h))
+    }
+
+    /// La place du clavier flottant : à côté du champ qui a le focus (6.00), ou à
+    /// sa place réglée s'il a été tiré pendant cette saisie. À rappeler une fois les
+    /// champs dessinés : le champ vient d'être touché, ou a défilé.
+    pub fn placer(&mut self, cx: &Cx) -> Rect {
+        let e = self.ecran;
+        let h = self.hauteur(cx).min(e.h * 0.6);
+        if h <= 0.0 {
+            return Rect::default();
+        }
+        let d = cx.dp;
+        let w = (8.4 * self.reglages.touche * d).min(e.w - 16.0 * d).max(1.0);
+        match self.ancre.filter(|_| !self.deplace) {
+            Some(a) => {
+                let (r, c) = pres_du_champ(e, w, h, a, 8.0 * d, self.cote);
+                self.cote = Some(c);
+                r
+            }
+            None => {
+                let (px, py) = self.reglages.position;
+                Rect::new(e.x + px.clamp(0.0, 1.0) * (e.w - w).max(0.0), e.y + py.clamp(0.0, 1.0) * (e.h - h).max(0.0), w, h)
+            }
+        }
     }
 
     pub fn ouvrir(&mut self, cible: Id) {
@@ -243,6 +294,10 @@ impl Clavier {
         if self.cible != Some(cible) {
             self.cible = Some(cible);
             self.symboles = numerique;
+            // Un autre champ : le clavier flottant va se poser à côté de lui
+            self.ancre = None;
+            self.cote = None;
+            self.deplace = false;
         }
     }
 
@@ -250,6 +305,9 @@ impl Clavier {
         self.cible = None;
         self.tenues.clear();
         self.maj = Maj::Non;
+        self.ancre = None;
+        self.cote = None;
+        self.deplace = false;
     }
 
     fn majuscule(&self) -> bool {
@@ -333,6 +391,7 @@ impl Clavier {
             match cx.ui.drag(DEPLACER, Rect::new(r.x, r.y, r.w, bh)) {
                 Some(g) => {
                     let (ox, oy) = *self.prise.get_or_insert((g.x - r.x, g.y - r.y));
+                    self.deplace = true;
                     let e = self.ecran;
                     let (lx, ly) = ((e.w - r.w).max(1.0), (e.h - r.h).max(1.0));
                     self.reglages.position = (((g.x - ox - e.x) / lx).clamp(0.0, 1.0), ((g.y - oy - e.y) / ly).clamp(0.0, 1.0));
@@ -443,17 +502,18 @@ impl Clavier {
         if self.reglages.flottant {
             let rr = cx.theme.rayon(bh) * 0.6;
             cx.dl.shadow(Rect::new(r.x, r.y + 3.0 * d, r.w, r.h), rr, 14.0 * d, col.ombre);
-            cx.dl.rrect(r, rr, col.fond);
+            // Le fond est l'accent (6.00) ; le bandeau est écrit dessus
+            cx.dl.rrect(r, rr, col.accent);
             // La poignée du bandeau
             let tenu = self.prise.is_some();
-            cx.dl.rrect(Rect::new(r.cx() - 18.0 * d, r.y + bh / 2.0 - 2.0 * d, 36.0 * d, 4.0 * d), 2.0 * d, if tenu { col.accent } else { col.ligne });
+            let s = col.sur_accent;
+            cx.dl.rrect(Rect::new(r.cx() - 18.0 * d, r.y + bh / 2.0 - 2.0 * d, 36.0 * d, 4.0 * d), 2.0 * d, if tenu { s } else { [s[0], s[1], s[2], s[3] / 2] });
         } else {
-            cx.dl.rrect(r, 0.0, col.fond);
-            cx.dl.rrect(Rect::new(r.x, r.y, r.w, d.max(1.0)), 0.0, col.ligne);
+            cx.dl.rrect(r, 0.0, col.accent);
         }
-        cx.text_at(r.x + 18.0 * d, r.y + bh / 2.0, self.reglages.disposition.nom(), 13.0, col.pale);
+        cx.text_at(r.x + 18.0 * d, r.y + bh / 2.0, self.reglages.disposition.nom(), 13.0, col.sur_accent);
         let b = Rect::new(r.right() - bh * 1.4, r.y, bh * 1.4, bh);
-        cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), Icon::Baisser, col.pale);
+        cx.icon(Rect::new(b.cx() - bh * 0.3, b.cy() - bh * 0.3, bh * 0.6, bh * 0.6), Icon::Baisser, col.sur_accent);
         let rayon = cx.theme.rayon(self.reglages.touche * d) * 0.35;
         for &(k, sorte, tid) in &self.touches {
             let c = k.inset((cx.theme.marge * 0.25 * d).round());
@@ -462,7 +522,8 @@ impl Clavier {
             let fond = if appui {
                 col.ligne
             } else if sorte == Sorte::Maj && self.majuscule() {
-                col.accent
+                // Inversée sur le fond d'accent (6.00)
+                col.sur_accent
             } else if speciale {
                 col.puce
             } else {
@@ -488,9 +549,9 @@ impl Clavier {
                     }
                 }
                 Sorte::Maj => {
-                    cx.icon(ic, Icon::Maj, if self.majuscule() { col.sur_accent } else { col.texte });
+                    cx.icon(ic, Icon::Maj, if self.majuscule() { col.accent } else { col.texte });
                     if self.maj == Maj::Verrou {
-                        cx.dl.rrect(Rect::new(ic.x + ic.w * 0.25, ic.bottom() + 2.0 * d, ic.w * 0.5, 2.0 * d), d, col.sur_accent);
+                        cx.dl.rrect(Rect::new(ic.x + ic.w * 0.25, ic.bottom() + 2.0 * d, ic.w * 0.5, 2.0 * d), d, col.accent);
                     }
                 }
                 Sorte::Effacer => cx.icon(ic, Icon::Effacer, col.texte),
@@ -616,6 +677,10 @@ pub fn champ_dans(cx: &mut Cx, b: &Body, r: Rect, cle: Id, vide: &str, ed: &mut 
             }
         }
         ed.curseur = meilleur.0;
+    }
+    // Le clavier flottant se pose à côté du champ qui a le focus (6.00)
+    if clavier.cible == Some(cle) {
+        clavier.ancre = Some(r);
     }
     let cadre = if erreur { [0xD0, 0x3A, 0x3A, 255] } else if focus { col.accent } else { col.ligne };
     cx.dl.rrect(r, cx.theme.rayon(r.h) * 0.4, cadre);

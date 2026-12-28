@@ -120,9 +120,9 @@ impl Reglages {
         s += &format!("clavier_appui_long = {:.0}\n\n", c.appui_long * 1000.0);
         s += "# Bulle qui montre la touche sous le doigt : oui ou non\n";
         s += &format!("clavier_apercu = {}\n\n", if c.apercu { "oui" } else { "non" });
-        s += "# Clavier flottant, par-dessus l'interface, qu'on déplace en tirant son bandeau : oui ou non\n";
+        s += "# Clavier flottant, par-dessus l'interface, posé à côté du champ touché : oui ou non\n";
         s += &format!("clavier_flottant = {}\n\n", if c.flottant { "oui" } else { "non" });
-        s += "# Place du clavier flottant : horizontale puis verticale, de 0 (gauche, haut) à 1 (droite, bas)\n";
+        s += "# Place du clavier flottant tiré par son bandeau (jusqu'au champ suivant) : horizontale puis verticale, de 0 (gauche, haut) à 1 (droite, bas)\n";
         s += &format!("clavier_position = {:.3} {:.3}\n\n", c.position.0, c.position.1);
         s += "# Pilotage : garder son armement d'un lancement à l'autre : oui ou non\n";
         s += &format!("pilote_memoriser = {}\n", if self.pilote_memorise { "oui" } else { "non" });

@@ -4410,8 +4410,10 @@ impl App {
             self.panneau(cx, &l, side);
         }
         self.poignees(cx, &l, screen);
-        // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout
+        // Flottant, le clavier déclare ses touches en dernier : elles passent devant tout ;
+        // il se pose à côté du champ dessiné dans cette image (6.00)
         if flottant {
+            let zone_clavier = self.clavier.placer(cx);
             self.frappes(cx, zone_clavier, dt);
         }
         self.clavier.dessiner(cx);

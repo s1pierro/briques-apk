@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-5.90.apk](https://github.com/s1pierro/briques-apk/releases/download/v5.90/briques-5.90.apk)
+**Télécharger :** [briques-6.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v6.00/briques-6.00.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -362,6 +362,12 @@ l'application : rien ne se perd avant « Enregistrer » ou « Abandonner ».
 Enregistrer une brique dont un slot utilise un type absent de la méca
 enregistrée le signale : type encore dans la copie de travail (à enregistrer
 dans Méca), ou type inconnu (aucune liaison possible).
+
+**Clavier à côté du champ** (6.00). Le clavier flottant se pose à côté du champ
+de saisie qui l'appelle : dessous, dessus, à droite ou à gauche, le premier côté
+où il tient en entier, et garde ce côté tant qu'il y tient. Tiré par son
+bandeau, il reste où on le pose jusqu'au champ suivant. Flottant ou posé en bas,
+le clavier a la couleur d'accent pour fond.
 
 **Aspects.** Une chose peut porter un aspect de faces : brut de fonte, usiné,
 peint… (une couleur et une brillance). Une soustraction imprime l'aspect de son
