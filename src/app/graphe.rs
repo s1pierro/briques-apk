@@ -170,6 +170,12 @@ fn torseurs(ddl: &[Ddl], p: V, q: crate::slots::Quat) -> Vec<[f64; 6]> {
                     t.push(tourne(e));
                 }
             }
+            // Un cardan (7.20) : les deux axes du croisillon, perpendiculaires à l'arbre
+            "cardan" => {
+                let (x, y) = slots::axes_cardan(a);
+                t.push(tourne(slots::tourner(q, x)));
+                t.push(tourne(slots::tourner(q, y)));
+            }
             _ => {}
         }
     }
@@ -206,6 +212,7 @@ fn jeu(ddl: &[Ddl]) -> (u32, String, Option<V>) {
             "rotation" | "translation" => 1,
             "cylindrical" => 2,
             "ball" => 3,
+            "cardan" => 2,
             _ => 0,
         })
         .sum();
@@ -216,13 +223,14 @@ fn jeu(ddl: &[Ddl]) -> (u32, String, Option<V>) {
             "translation" => "glissière",
             "cylindrical" => "pivot glissant",
             "ball" => "rotule",
+            "cardan" => "cardan",
             _ => "?",
         })
         .collect();
     let genre = noms.join(" + ");
     let mut lettres = genre.chars();
     let genre = lettres.next().map_or(String::new(), |c| c.to_uppercase().collect::<String>() + lettres.as_str());
-    (f, genre, vus.iter().find(|(g, _)| g != "ball").map(|(_, a)| *a))
+    (f, genre, vus.iter().find(|(g, _)| g != "ball" && g != "cardan").map(|(_, a)| *a))
 }
 
 /// La disposition des classes, par forces (Fruchterman-Reingold), depuis un

@@ -175,6 +175,9 @@ struct JonctionVue {
     pivot: Pose,
     liaison: String,
     ddl: Vec<Ddl>,
+    /// Le sens de la paire, du slot de la brique vers le pivot (7.20 : les axes
+    /// d'un cardan).
+    sens: f64,
 }
 
 /// Une liaison du graphe vue depuis la classe choisie.
@@ -217,17 +220,49 @@ struct Reglage {
     /// L'une des trois rotations d'une rotule (4.50) : pour le solveur, sans
     /// réglette ; elle suit les autres liaisons.
     rotule: bool,
+    /// L'un des deux pivots d'un cardan (7.20).
+    cardan: Option<Cardan>,
 }
 
-fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
+/// Un pivot de cardan (7.20) : les deux axes du croisillon dans le repère du
+/// pivot, au repos (a, porté par le pivot ; b, porté par la pièce mobile), et
+/// son rang : 1 autour de a, 2 autour de b, qui suit la pièce mobile (l'axe du
+/// réglage est alors b dans la pose actuelle). La pose relative q = Ra(α)·Rb(β).
+#[derive(Clone, Copy)]
+struct Cardan {
+    rang: u8,
+    a: [f64; 3],
+    b: [f64; 3],
+}
+
+/// Les réglages des degrés de liberté `ddl` d'une jonction, entre le slot `mien`
+/// et le slot `pivot` ; `s` : le sens de la paire (voir `sens`, du slot mesuré
+/// vers le pivot), qui dit quelle pièce porte quel axe d'un cardan.
+fn reglages(ddl: &[Ddl], continu: bool, mien: Pose, pivot: Pose, s: f64) -> Vec<Reglage> {
     let mut r = Vec::new();
     for d in ddl {
+        // Un cardan (7.20) : deux pivots, autour de l'axe a du pivot puis de
+        // l'axe b de la pièce mobile ; l'arbre (son axe) ne tourne pas
+        if d.genre == "cardan" {
+            if !r.iter().any(|x: &Reglage| x.cardan.is_some()) {
+                let (a, b) = slots::axes_cardan(d.axe.map(|x| x as f64));
+                // Le pivot porte a s'il est le second type de la paire
+                let (a, b) = if s < 0.0 { (b, a) } else { (a, b) };
+                let q = unite(slots::produit(inverse(pivot.1), mien.1));
+                let (lo, hi) = d.min.zip(d.max).map(|(a, b)| (a as f64, b as f64)).filter(|(a, b)| a < b).unwrap_or((-180.0, 180.0));
+                let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(if continu { 0.0 } else { 360.0 / CRANS_TOUR });
+                for (rang, axe) in [(1u8, a), (2u8, norme(slots::tourner(q, b)))] {
+                    r.push(Reglage { jeu: Jeu::Rotation, axe, lo, hi, cran, rotule: false, cardan: Some(Cardan { rang, a, b }) });
+                }
+            }
+            continue;
+        }
         // Une rotule (4.50), en continu seulement (graphe et boucles) : trois
         // rotations autour des axes du slot, en son centre
         if d.genre == "ball" {
             if continu && !r.iter().any(|x: &Reglage| x.rotule) {
                 for axe in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
-                    r.push(Reglage { jeu: Jeu::Rotation, axe, lo: -180.0, hi: 180.0, cran: 0.0, rotule: true });
+                    r.push(Reglage { jeu: Jeu::Rotation, axe, lo: -180.0, hi: 180.0, cran: 0.0, rotule: true, cardan: None });
                 }
             }
             continue;
@@ -249,7 +284,7 @@ fn reglages(ddl: &[Ddl], continu: bool) -> Vec<Reglage> {
             let (lo, hi) = bornes.unwrap_or(if jeu == Jeu::Rotation { (-180.0, 180.0) } else { (-1.0, 1.0) });
             let defaut = if continu { 0.0 } else if jeu == Jeu::Rotation { 360.0 / CRANS_TOUR } else { (hi - lo) / CRANS_COURSE };
             let cran = d.pas.map(|p| p as f64).filter(|p| *p > 0.0).unwrap_or(defaut);
-            r.push(Reglage { jeu, axe, lo, hi, cran, rotule: false });
+            r.push(Reglage { jeu, axe, lo, hi, cran, rotule: false, cardan: None });
         }
     }
     r
@@ -380,6 +415,15 @@ fn en_f32<const N: usize>(v: [f64; N]) -> [f32; N] {
 /// La valeur d'un jeu à une jonction : l'angle (degrés, de -180 à 180) du repère
 /// `mien` autour de l'axe dans le repère `pivot`, ou son avance le long de l'axe.
 fn valeur(mien: Pose, pivot: Pose, r: &Reglage) -> f64 {
+    // Un cardan (7.20) : q = Ra(α)·Rb(β) ; q·b = b cos α + k sin α, et
+    // q⁻¹·a = a cos β + k sin β, k = a × b (l'arbre)
+    if let Some(c) = r.cardan {
+        let q = unite(slots::produit(inverse(pivot.1), mien.1));
+        let k = [c.a[1] * c.b[2] - c.a[2] * c.b[1], c.a[2] * c.b[0] - c.a[0] * c.b[2], c.a[0] * c.b[1] - c.a[1] * c.b[0]];
+        let (v, base) = if c.rang == 1 { (slots::tourner(q, c.b), c.b) } else { (slots::tourner(inverse(q), c.a), c.a) };
+        let p = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+        return p(v, k).atan2(p(v, base)).to_degrees();
+    }
     match r.jeu {
         Jeu::Rotation => {
             let mut q = unite(slots::produit(inverse(pivot.1), mien.1));
@@ -490,7 +534,9 @@ pub(super) fn rayon(c: &Camera, r: Rect, x: f32, y: f32) -> ([f64; 3], [f64; 3])
     let cible: [f64; 3] = c.target.map(|v| v as f64);
     let croix = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let f = norme(std::array::from_fn(|i| cible[i] - o[i]));
-    let s = norme(croix(f, [0.0, 1.0, 0.0]));
+    // Le haut de la caméra, libre en trackball (7.10)
+    let haut: [f64; 3] = c.axes().1.map(|v| v as f64);
+    let s = norme(croix(f, haut));
     let u = croix(s, f);
     let t = (FOV.to_radians() as f64 / 2.0).tan();
     let aspect = (r.w / r.h.max(1.0)) as f64;
@@ -605,7 +651,7 @@ impl App {
                     continue;
                 }
                 if let Some(l) = self.liaison_entre(&t, t2).filter(|l| jointes(l, &t, s, t2, *s2)) {
-                    r.push(JonctionVue { j: Jonction { slot: id.clone(), autre: *k, slot_autre: id2.clone() }, mien: s, pivot: *s2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() });
+                    r.push(JonctionVue { j: Jonction { slot: id.clone(), autre: *k, slot_autre: id2.clone() }, mien: s, pivot: *s2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone(), sens: sens(l, &t, t2) });
                 }
             }
         }
@@ -619,7 +665,7 @@ impl App {
         let autre = pieces.iter().find(|p| p.inst == Some(j.autre))?;
         let pivot = autre.slots().into_iter().find(|s| s.0 == j.slot_autre)?;
         let l = self.liaison_entre(&mien.1, &pivot.1)?;
-        Some(JonctionVue { j: j.clone(), mien: mien.2, pivot: pivot.2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone() })
+        Some(JonctionVue { j: j.clone(), mien: mien.2, pivot: pivot.2, liaison: l.nom.clone(), ddl: l.ddl_assemblage.clone(), sens: sens(l, &mien.1, &pivot.1) })
     }
 
     /// Les doigts dans les cellules Assembleur (`placees` : leur id et leur
@@ -1038,7 +1084,7 @@ impl App {
             }
             // Les cadrans de la jonction choisie, et leurs curseurs
             if let Some(j) = choisie.and_then(|j| self.jonction_vue(&pieces, i, j)) {
-                for r in reglages(&j.ddl, false) {
+                for r in reglages(&j.ddl, false, j.mien, j.pivot, j.sens) {
                     let q = unite(slots::produit(j.pivot.1, slots::depuis_z(r.axe)));
                     o.push((self.cadran(&r), placement(en_f32(j.pivot.0), en_f32(q)), AU_TRAVERS));
                     let x = valeur(j.mien, j.pivot, &r);
@@ -1109,14 +1155,14 @@ impl App {
         // Retirer la brique sélectionnée : une corbeille parmi les icônes discrètes
         // du coin haut droit, à gauche de l'éclairage
         let (h, m) = ((cx.commande() * 0.8).round(), cx.ecart());
-        if cx.icone_discrete(sub_id(RETIRER, f as usize), super::coin(c, 2, h, m), Icon::Corbeille) {
+        if cx.icone_discrete(sub_id(RETIRER, f as usize), super::coin(c, 3, h, m), Icon::Corbeille) {
             self.active = f;
             self.avis_assemblage = Some(self.retirer(f).unwrap_or_else(|e| e));
             return;
         }
         // La retourner, si une de ses jonctions permet deux sens : à gauche de la
         // corbeille
-        if sel.inst.is_some() && self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).is_some() && cx.icone_discrete(sub_id(RETOURNER, f as usize), super::coin(c, 3, h, m), Icon::Retourner) {
+        if sel.inst.is_some() && self.jonction_a_retourner(&pieces, i, sel.jonction.as_ref()).is_some() && cx.icone_discrete(sub_id(RETOURNER, f as usize), super::coin(c, 4, h, m), Icon::Retourner) {
             self.active = f;
             self.avis_assemblage = Some(self.retourner_selection(f).unwrap_or_else(|e| e));
             return;
@@ -1133,7 +1179,7 @@ impl App {
         // Les curseurs de la jonction choisie
         let mut nouvelle: Option<Pose> = None;
         if let (Some(j), Some(inst)) = (sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)), sel.inst) {
-            let regl = reglages(&j.ddl, false);
+            let regl = reglages(&j.ddl, false, j.mien, j.pivot, j.sens);
             let m = cx.ecart();
             // Une réglette étroite empile nom et piste : plus haute
             let h = (cx.commande() * if cx.curseur_etroit(c.w - 2.0 * m) { 1.4 } else { 0.85 }).round();
@@ -1150,6 +1196,7 @@ impl App {
                 let x = valeur(j.mien, j.pivot, r);
                 let mut v = x as f32;
                 let (nom, montre) = match r.jeu {
+                    Jeu::Rotation if r.cardan.is_some() => ("Cardan", format!("{}°", fr(x.round()))),
                     Jeu::Rotation => ("Pivot", format!("{}°", fr(x.round()))),
                     Jeu::Translation => ("Glissière", fr((x * 1000.0).round() / 1000.0)),
                 };
@@ -1252,7 +1299,7 @@ impl App {
         let cadre = |(inst, slot): &(usize, String)| pieces.iter().find(|p| p.inst.unwrap_or(0) == *inst).and_then(|p| p.slots().into_iter().find(|x| x.0 == *slot)).map(|x| (x.1, x.2));
         let ((t1, mien), (t2, pivot)) = (cadre(mien)?, cadre(fixe)?);
         let li = self.liaison_entre(&t1, &t2)?;
-        let regl = reglages(&li.ddl, true);
+        let regl = reglages(&li.ddl, true, mien, pivot, sens(li, &t1, &t2));
         let signe = if sens(li, &t1, &t2) < 0.0 { -1.0 } else { 1.0 };
         // Ce qui pend du côté qui bouge, sans franchir la liaison
         let mut vues = vec![false; g.classes.len()];
@@ -1373,6 +1420,7 @@ impl App {
                     let x = lc.montree(r);
                     let mut v = x as f32;
                     let (titre, montre) = match r.jeu {
+                        Jeu::Rotation if r.cardan.is_some() => ("Cardan", format!("{}°", fr((x * 10.0).round() / 10.0))),
                         Jeu::Rotation if r.cran > 0.0 => ("Pivot", format!("{}°", fr(x.round()))),
                         Jeu::Rotation => ("Pivot", format!("{}°", fr((x * 10.0).round() / 10.0))),
                         Jeu::Translation => ("Glissière", fr((x * 1000.0).round() / 1000.0)),
@@ -1435,7 +1483,7 @@ impl App {
                 if choisie == Some(e) {
                     for (k, r) in lc.regl.iter().enumerate() {
                         let cran = if r.cran > 0.0 { format!("cran {}", r.cran) } else { "continu".into() };
-                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran}){}", k + 1, if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi, if r.rotule { ", axe de rotule" } else { "" });
+                        s += &format!("\n    réglage {} : {} {:.3} ({}..{}, {cran}){}", k + 1, if r.cardan.is_some() { "cardan" } else if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" }, lc.montree(r), r.lo, r.hi, if r.rotule { ", axe de rotule" } else { "" });
                     }
                     if Self::reglage_moteur(&lc).is_some() {
                         let v = self.moteurs.get(&vi).filter(|x| x.e == e).map_or(0.0, |x| x.tr_min);
@@ -1644,8 +1692,8 @@ impl App {
                     s += &format!("  jonction {} : slot {} sur instance {} slot {}, « {} »{choisie}, écran {}\n", n + 1, j.j.slot, j.j.autre + 1, j.j.slot_autre, j.liaison, ecran(j.pivot.0).unwrap_or("hors vue".into()));
                 }
                 if let Some(j) = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)) {
-                    for (k, r) in reglages(&j.ddl, false).iter().enumerate() {
-                        let nom = if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" };
+                    for (k, r) in reglages(&j.ddl, false, j.mien, j.pivot, j.sens).iter().enumerate() {
+                        let nom = if r.cardan.is_some() { "cardan" } else if r.jeu == Jeu::Rotation { "pivot" } else { "glissière" };
                         s += &format!("  réglage {} : {nom} {:.3} ({}..{}, cran {})\n", k + 1, valeur(j.mien, j.pivot, r), r.lo, r.hi, r.cran);
                     }
                 }
@@ -1803,7 +1851,7 @@ impl App {
                     let pieces = self.pieces(v);
                     let i = pieces.iter().position(|p| p.inst == sel.inst).ok_or("brique introuvable")?;
                     let j = sel.jonction.as_ref().and_then(|j| self.jonction_vue(&pieces, i, j)).ok_or("aucune jonction choisie")?;
-                    let regl = reglages(&j.ddl, false);
+                    let regl = reglages(&j.ddl, false, j.mien, j.pivot, j.sens);
                     let r = regl.get(k.max(1) - 1).ok_or(format!("pas de réglage {k}"))?;
                     let cible = if r.cran > 0.0 { (cible / r.cran).round() * r.cran } else { cible }.clamp(r.lo, r.hi);
                     (sel.inst.ok_or("la brique seule ne se règle pas")?, jouer(pieces[i].pose, j.pivot, r, cible - valeur(j.mien, j.pivot, r)))

@@ -8,7 +8,7 @@ permet de faire jouer ses articulations.
 
 <p align="center"><img src="docs/captures/booster-partie-cycle.png" width="480" alt="La partie cycle d'un booster : cadre, fourche, roues à jantes tôle ajourées et pneus à crampons, avec sa nomenclature"> <img src="docs/captures/assembleur.png" width="340" alt="Un assemblage de 50 briques dans une cellule Assembleur verrouillée"></p>
 
-**Télécharger :** [briques-7.00.apk](https://github.com/s1pierro/briques-apk/releases/download/v7.00/briques-7.00.apk)
+**Télécharger :** [briques-7.40.apk](https://github.com/s1pierro/briques-apk/releases/download/v7.40/briques-7.40.apk)
 (Android 8 ou plus récent ; toutes les versions sur la page
 [Releases](https://github.com/s1pierro/briques-apk/releases)).
 
@@ -50,6 +50,16 @@ Trois panneaux s'ouvrent par des pastilles dans la barre du bas : **Briques**
 (le catalogue), **Méca** (types de slots et liaisons) et **Constructions**.
 L'agencement des cellules, leurs caméras et leurs réglages sont gardés d'une
 session à l'autre.
+
+**Trackball** (7.10) : dans le coin haut droit d'une vue 3D, la sphère à gauche
+de Recadrer libère la caméra de son orbite autour de Y. Un glisser fait alors
+tourner la vue autour des axes de l'écran, sans butée : on passe par-dessus et
+dessous, l'horizon peut basculer, sans blocage de cardan. La vue part d'où elle
+est ; revenir à l'orbite garde la direction du regard et remet l'horizon
+d'aplomb. L'icône est en couleur d'accent tant que le trackball est mis ; le
+réglage est gardé par cellule. L'éclairage et les icônes suivantes se décalent
+d'un cran vers la gauche. Depuis la 7.20, le trackball est le mode par défaut :
+toute cellule qui n'a pas été remise en orbite le prend.
 
 **Métrologie** (3.00) : dans une cellule Visualisation ou Modeleur, l'icône de
 la face (coin haut droit, à gauche de l'éclairage) arme l'outil. Un toucher sur
@@ -119,7 +129,14 @@ une brique marquée sur sa gauche d'une flèche d'accent l'exporte (7.00) : la c
 racine d'une brique neuve du catalogue, à son nom, avec ses sous-étapes, les
 copies des procédures, profils, réseaux et maillages dont elle se sert, la
 couleur et l'aspect de la brique d'origine, et aucun slot ; la brique en cours
-reste ouverte, inchangée. Le nom d'une chose est indépendant de celui de sa
+reste ouverte, inchangée. À l'inverse (7.30), le bloc d'ajout (Union,
+Soustraction, Intersection, Exclusion) propose aussi, sous « brique : », les
+briques que montrent seules les autres verses (pas un verse vide, ni une
+construction de plusieurs briques, ni la brique en cours) : sa recette est
+copiée dans la brique, à l'origine, comme une chose à son nom, avec les copies
+de ses procédures, profils, réseaux et maillages, sans ses slots ; elle se
+place ensuite par Déplacer et Tourner, et ne suit plus la brique d'origine.
+Ses primitives sans aspect prennent celui de la brique qui la reçoit. Le nom d'une chose est indépendant de celui de sa
 première primitive. Un œil devant une étape qui emploie une chose y mène ; sous
 le titre, la liste de ses emplois mène à chaque chose qui l'emploie. Sous une
 étape ajoutée (+), *jonction* règle le chanfrein de sa jonction avec ce qui
@@ -169,6 +186,21 @@ les briques qui portent **tous** les tags choisis (la brique choisie reste
 toujours visible). « toutes » retire le filtre. Repliée, la ligne rappelle le
 filtre en place et combien de briques il garde.
 
+**Familles et séries (7.40).** Le panneau Briques range le catalogue en arbre.
+Chaque brique a une **famille** : un chemin de branches séparées par « / »
+(*Technic/Poutres*), saisi sous les tags dans les modes Étapes et Recette, ou
+choisi parmi les familles proposées ; sans famille, elle va dans « Non
+classées », à la fin. Les branches se replient, avec leur compte de briques ;
+celle de la brique choisie se déplie d'elle-même, un filtre de tags les déplie
+toutes, et les branches dépliées se gardent dans `espace.txt`. Dans une branche,
+tout est dans l'ordre naturel (*1x2* avant *1x10*), et les briques d'une même
+**série** tiennent sur une rangée : leur nom sans son premier mot de dimension
+(*poutre technic … holder*), puis une dimension par brique (*1x3 1x5 1x7 1x9*),
+qui se touche comme une brique. Une série demande deux briques au moins ; le
+nom suffit, rien ne s'enregistre pour elle. Les fichiers d'avant la 4.60, qui
+ont une `sous_famille`, gardent leur ancienne lecture : leur famille reste un
+tag.
+
 ## Slots et mécanique
 
 Un **slot** est un point d'accroche orienté, d'un certain **type** (tenon,
@@ -179,7 +211,7 @@ sur une course, sauf pas donné) et ceux de la simulation (l'articulation
 elle-même : rotation, translation, ou aucun pour une liaison rigide ; sans pas
 donné, elle se règle en continu). Tout cela s'édite dans le panneau Méca, où
 une nouvelle liaison peut partir d'un modèle (pivot, glissière, pivot glissant,
-rotule, encastrement) : elle est créée avec ses degrés de liberté et ses deux
+rotule, cardan, encastrement) : elle est créée avec ses degrés de liberté et ses deux
 types de slots (« tige de glissière », « fourreau de glissière »), qui suivent
 son nom quand on la renomme. Sous chaque degré de liberté borné, une ligne dit
 ce qu'il mesure, et « Inverser » échange les deux types d'une paire. « Dupliquer
@@ -265,6 +297,23 @@ avancée et l'avis signale la butée ; une boucle sans mobilité ne bouge pas. U
 rotule y joue de ses trois rotations, autour de son centre : elle n'a pas de
 réglette et suit les autres liaisons (une jambe de force, une biellette de
 direction tenue par deux rotules).
+
+**Cardan** (7.20) : un degré de liberté de genre *cardan* (icône : le
+croisillon entre ses deux chapes) laisse incliner deux pièces autour des deux
+axes d'un croisillon, perpendiculaires à son axe, l'arbre, et bloque la
+rotation autour de l'arbre, qui est transmise : une boule à ergots dans sa
+cloche fendue, un joint de cardan. Le croisillon a un axe a, porté par le
+second type de la paire, et un axe b, porté par le premier ; a est la
+perpendiculaire à l'arbre la plus proche de X (Y si l'arbre est presque X),
+b = arbre × a. Ses bornes valent pour les deux inclinaisons (± 45° dans le
+modèle « cardan », dont les types de slots sont « ergots » et « cloche »). À
+l'assemblage et dans le graphe, il a deux réglettes : la première tourne
+autour de l'axe a du pivot, la seconde autour de l'axe b de la pièce mobile,
+qui la suit — la vraie cinématique du croisillon, sans dérive ; dans une
+boucle, ce sont deux inconnues du solveur, et une liaison de fermeture cardan
+garde ses deux axes perpendiculaires. Un cardan seul n'est pas homocinétique :
+cassé, il fait onduler la vitesse de sortie ; deux cardans bien orientés
+s'annulent.
 
 Sous la réglette d'un pivot sans bornes, **« Entraîner »** en fait un moteur :
 une vitesse de -120 à 120 tours par minute, gardée au lâcher, qui fait tourner

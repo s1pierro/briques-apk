@@ -285,6 +285,9 @@ pub struct Brique {
     pub nom: String,
     /// Les tags de la brique (4.60), dans l'ordre où on les a donnés : ses familles.
     pub tags: Vec<String>,
+    /// Sa place dans l'arbre du panneau Briques (7.40) : un chemin de branches
+    /// séparées par « / », « Technic/Poutres » ; vide : non classée.
+    pub famille: String,
     pub couleur: Color,
     /// Le nom de la forme (`shapeRef`).
     pub forme: String,
@@ -639,6 +642,12 @@ impl Catalogue {
 
 /// Les tags écrits dans un champ (4.60) : séparés par des virgules, sans blancs
 /// en trop, sans vides ni doublons (casse comprise).
+/// Une famille (7.40) écrite à la main : chaque branche sans espaces en trop,
+/// les branches vides retirées (« Technic / / Poutres » → « Technic/Poutres »).
+pub fn lire_famille(texte: &str) -> String {
+    texte.split('/').map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("/")
+}
+
 pub fn lire_tags(texte: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for t in texte.split(',') {

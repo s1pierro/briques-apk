@@ -111,6 +111,21 @@ pub fn neuf(id: String, type_id: String) -> Slot {
 }
 
 /// La rotation qui amène l'axe Z sur la direction `d` (non nulle).
+/// Les deux axes du croisillon d'un cardan d'arbre `u` (7.20) : a, la
+/// perpendiculaire à u la plus proche de X (de Y si u est presque X), et
+/// b = u × a. Le second type de la paire de la liaison porte a, le premier b.
+pub fn axes_cardan(u: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let n = |v: [f64; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
+        v.map(|x| x / l)
+    };
+    let u = n(u);
+    let r = if u[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let k = r[0] * u[0] + r[1] * u[1] + r[2] * u[2];
+    let a = n([r[0] - k * u[0], r[1] - k * u[1], r[2] - k * u[2]]);
+    (a, [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]])
+}
+
 pub fn depuis_z(d: [f64; 3]) -> Quat {
     let n = d.iter().map(|x| x * x).sum::<f64>().sqrt();
     if n < 1e-12 {

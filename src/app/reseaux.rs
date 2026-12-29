@@ -246,14 +246,13 @@ struct Projo {
 impl Projo {
     fn new(cam: &Camera, zone: Rect, axe: Option<VueAxe>) -> Projo {
         let (_, mvp, _) = vue(cam, zone);
-        let (sy, cy, sp, cp) = (cam.yaw.sin(), cam.yaw.cos(), cam.pitch.sin(), cam.pitch.cos());
         let oeil = match axe {
             Some(a) => {
                 let mut o = [0.0; 3];
                 o[a.plan.profondeur()] = 1.0;
                 o
             }
-            None => [sy * cp, sp, cy * cp],
+            None => cam.axes().2,
         };
         Projo { mvp, zone, oeil, axe }
     }
@@ -683,8 +682,8 @@ impl App {
             GesteReseau::Iso => {
                 if let Some(c) = self.cellules.get_mut(&f) {
                     c.vue_axe = None;
-                    c.cam.yaw = std::f32::consts::FRAC_PI_4;
-                    c.cam.pitch = (1.0f32 / 3.0f32.sqrt()).asin();
+                    let iso = Camera { yaw: std::f32::consts::FRAC_PI_4, pitch: (1.0f32 / 3.0f32.sqrt()).asin(), boule: None, ..c.cam };
+                    c.cam.poser(iso);
                 }
                 self.reseau_calage = None;
             }
@@ -929,7 +928,7 @@ impl App {
         let demi = demi_v.min((demi_v.tan() * rapport).atan());
         let cam = Camera { dist: (rayon / demi.sin() * 1.25).clamp(DIST.0, DIST.1), target: centre, ..HOME };
         if let Some(c) = self.cellules.get_mut(&f) {
-            c.cam = cam;
+            c.cam.poser(cam);
         }
     }
 

@@ -6,11 +6,11 @@ use super::*;
 use crate::modele::{Liaison, Meca, TypeSlot};
 
 /// Les genres de degrés de liberté de rBang, et leur nom en clair.
-const GENRES: [(&str, &str); 4] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique")];
+const GENRES: [(&str, &str); 5] = [("rotation", "rotation"), ("translation", "translation"), ("ball", "rotule"), ("cylindrical", "cylindrique"), ("cardan", "cardan")];
 
 /// Les genres d'un degré de liberté dans l'interrupteur du panneau (4.90), avec
 /// leur icône.
-const GENRES_ICONES: [(&str, Icon); 4] = [("rotation", Icon::DdlPivot), ("translation", Icon::DdlGlissiere), ("cylindrical", Icon::DdlPivotGlissant), ("ball", Icon::DdlRotule)];
+const GENRES_ICONES: [(&str, Icon); 5] = [("rotation", Icon::DdlPivot), ("translation", Icon::DdlGlissiere), ("cylindrical", Icon::DdlPivotGlissant), ("ball", Icon::DdlRotule), ("cardan", Icon::DdlCardan)];
 
 /// L'icône d'une liaison (4.90), d'après ses degrés de liberté de simulation :
 /// soudée ou sans degré de liberté, une soudure.
@@ -20,6 +20,8 @@ fn icone_liaison(l: &Liaison) -> Icon {
         Icon::DdlSoudure
     } else if a("ball") {
         Icon::DdlRotule
+    } else if a("cardan") {
+        Icon::DdlCardan
     } else if a("cylindrical") || (a("rotation") && a("translation")) {
         Icon::DdlPivotGlissant
     } else if a("translation") {
@@ -30,9 +32,9 @@ fn icone_liaison(l: &Liaison) -> Icon {
 }
 
 /// Les modèles d'une nouvelle liaison (4.10), dans l'ordre des liens du panneau.
-const MODELES: [&str; 5] = ["pivot", "glissière", "pivot glissant", "rotule", "encastrement"];
+const MODELES: [&str; 6] = ["pivot", "glissière", "pivot glissant", "rotule", "cardan", "encastrement"];
 /// Leurs icônes (5.00).
-const MODELES_ICONES: [Icon; 5] = [Icon::DdlPivot, Icon::DdlGlissiere, Icon::DdlPivotGlissant, Icon::DdlRotule, Icon::DdlSoudure];
+const MODELES_ICONES: [Icon; 6] = [Icon::DdlPivot, Icon::DdlGlissiere, Icon::DdlPivotGlissant, Icon::DdlRotule, Icon::DdlCardan, Icon::DdlSoudure];
 
 /// Le modèle `k` : les rôles de ses deux types de slots (le premier mesuré depuis
 /// le second), soudée ou non, ses degrés de liberté en simulation et à
@@ -61,6 +63,15 @@ fn modele(k: usize) -> ((&'static str, &'static str), bool, Vec<Ddl>, Vec<Ddl>) 
             let (s, a) = deux("ball", false, None);
             (("boule", "cuvette"), false, s, a)
         }
+        // Le cardan (7.20) : la boule à ergots dans sa cloche fendue, inclinable de
+        // 45° autour des deux axes du croisillon
+        4 => {
+            let (mut s, mut a) = deux("cardan", false, None);
+            for x in s.iter_mut().chain(a.iter_mut()) {
+                (x.min, x.max) = (Some(-45.0), Some(45.0));
+            }
+            (("ergots", "cloche"), false, s, a)
+        }
         _ => (("tenon", "mortaise"), true, Vec::new(), Vec::new()),
     }
 }
@@ -77,6 +88,17 @@ fn de(nom: &str) -> String {
 /// première paire (4.10) : « Course de -1 à 0 : tige de glissière mesurée depuis
 /// fourreau de glissière… ». Rien pour une rotation sans bornes.
 fn mesure(l: &Liaison, d: &Ddl, nom_type: &dyn Fn(&str) -> String) -> Option<String> {
+    if d.genre == "cardan" {
+        let bornes = match (d.min, d.max) {
+            (Some(a), Some(b)) => format!("de {} à {}", fr(a as f64), fr(b as f64)),
+            _ => "libre".into(),
+        };
+        let porte = match l.paires.first() {
+            Some((a, z)) if a != z => format!(" ; « {} » porte l'axe a du croisillon, « {} » l'axe b", nom_type(z), nom_type(a)),
+            _ => String::new(),
+        };
+        return Some(format!("Inclinaison {bornes} autour des deux axes du croisillon, perpendiculaires à l'axe (l'arbre) ; la rotation autour de l'arbre est transmise{porte}."));
+    }
     let angle = d.genre == "rotation" || d.genre == "ball";
     let bornes = match (d.min, d.max) {
         (Some(a), Some(b)) => format!("de {} à {}", fr(a as f64), fr(b as f64)),
@@ -927,7 +949,7 @@ impl App {
                     "ajouter" => GesteMeca::AjouterDdl(asm),
                     "retirer" => GesteMeca::RetirerDdl(asm, nombre(3)? - 1),
                     "genre" => {
-                        let g = GENRES.iter().find(|x| x.0 == arg(4) || x.1 == arg(4)).ok_or("genre : rotation, translation, rotule, cylindrique")?;
+                        let g = GENRES.iter().find(|x| x.0 == arg(4) || x.1 == arg(4)).ok_or("genre : rotation, translation, rotule, cylindrique, cardan")?;
                         GesteMeca::GenreDdl(asm, nombre(3)? - 1, g.0)
                     }
                     quoi @ ("axe" | "bornes" | "amortissement") => {

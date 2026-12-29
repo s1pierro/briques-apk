@@ -204,6 +204,9 @@ fn cles_brique(b: &Brique, s: &mut Section) {
     for t in &b.tags {
         s.mettre("tag", t);
     }
+    if !b.famille.is_empty() {
+        s.mettre("famille", &b.famille);
+    }
     s.mettre("forme", &b.forme);
     s.mettre("modifiee", &b.modifiee);
     if !b.origine.is_empty() {
@@ -317,6 +320,7 @@ const CLES_ETAPE: [&str; 9] = ["genre", "nom", "deplacer", "tourner", "echelle",
 /// Relit une brique : `tete` porte ses clés, ses slots et étapes sont les sections
 /// qui suivent `debut`.
 fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -> Brique {
+    let ancienne = tete.get("sous_famille").is_some();
     let mut slots = Vec::new();
     let mut etapes = Vec::new();
     let mut maillages = Vec::new();
@@ -406,11 +410,15 @@ fn brique_de(id: &str, tete: &Section, sections: &[Section], debut: &[String]) -
     Brique {
         id: id.to_string(),
         nom: tete.texte("nom"),
-        // Avant la 4.60, une famille et une sous-famille : les deux premiers tags
+        // Avant la 4.60, une famille et une sous-famille : les deux premiers tags.
+        // Une sous-famille marque ces fichiers ; sans elle, la famille est le
+        // chemin de l'arbre du panneau Briques (7.40)
         tags: match tete.toutes("tag").map(String::from).collect::<Vec<_>>() {
             v if !v.is_empty() => v,
-            _ => crate::modele::lire_tags(&format!("{},{}", tete.texte("famille"), tete.texte("sous_famille"))),
+            _ if ancienne => crate::modele::lire_tags(&format!("{},{}", tete.texte("famille"), tete.texte("sous_famille"))),
+            _ => Vec::new(),
         },
+        famille: if ancienne { String::new() } else { crate::modele::lire_famille(&tete.texte("famille")) },
         couleur: crate::modele::couleur(&tete.texte("couleur")),
         forme: tete.texte("forme"),
         slots,

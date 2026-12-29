@@ -88,6 +88,9 @@ struct Contrainte {
     /// orientation entière, `rotule` pour aucune.
     axe: Option<([f64; 3], f64)>,
     rotule: bool,
+    /// Un cardan (7.20) : les axes a (porté par le slot visé) et b (par le slot
+    /// attrapé) du croisillon, qui restent perpendiculaires.
+    cardan: Option<([f64; 3], [f64; 3])>,
     /// Pour une orientation entière : le slot visé, retourné d'un demi-tour.
     retourne: bool,
 }
@@ -119,6 +122,9 @@ fn ecart(c: &Contrainte, a: Pose, b: Pose) -> [f64; 6] {
     }
     let o: [f64; 3] = if c.rotule {
         [0.0; 3]
+    } else if let Some((ca, cb)) = c.cardan {
+        // L'axe b du slot attrapé reste perpendiculaire à l'axe a du slot visé
+        [scal(slots::tourner(a.1, cb), slots::tourner(b.1, ca)), 0.0, 0.0]
     } else if let Some((u, s)) = c.axe {
         let (ua, ub) = (slots::tourner(a.1, u), slots::tourner(b.1, u));
         std::array::from_fn(|i| ua[i] - s * ub[i])
@@ -180,12 +186,16 @@ fn contrainte(l: &Liaison, ta: &str, pa: Pose, tb: &str, pb: Pose) -> Contrainte
         })
         .collect();
     let rotule = axes.iter().any(|(g, _)| g == "ball");
+    let cardan = axes.iter().find(|(g, _)| g == "cardan").map(|(_, u)| {
+        let (a, b) = slots::axes_cardan(*u);
+        if s < 0.0 { (b, a) } else { (a, b) }
+    });
     let axe = axes.iter().find(|(g, _)| g == "rotation" || g == "cylindrical").map(|(_, u)| {
         let s = if scal(slots::tourner(pa.1, *u), slots::tourner(pb.1, *u)) < 0.0 { -1.0 } else { 1.0 };
         (*u, s)
     });
-    let mut c = Contrainte { glisse, axe, rotule, retourne: false };
-    if c.axe.is_none() && !c.rotule && deux_sens(&l.ddl_assemblage) {
+    let mut c = Contrainte { glisse, axe, rotule, cardan, retourne: false };
+    if c.axe.is_none() && !c.rotule && c.cardan.is_none() && deux_sens(&l.ddl_assemblage) {
         let droit = normes(&ecart(&c, pa, pb)).1;
         c.retourne = true;
         if normes(&ecart(&c, pa, pb)).1 > droit {
@@ -468,7 +478,7 @@ impl App {
             // Les centres des briques entraînées (la pose d'une pièce est le centre
             // de son maillage recentré)
             let centres: Vec<[f64; 3]> = pieces.iter().filter(|p| p.inst.is_some_and(|i| mobiles.contains(&i))).map(|p| p.pose.0).collect();
-            for r in reglages(&li.ddl, true) {
+            for r in reglages(&li.ddl, true, mien, pivot, sens(li, &t2, &t1)) {
                 let depart = valeur(mien, pivot, &r);
                 let poids = poids(&r, pivot, &centres);
                 arts.push(Articulation { nom: e.liaison.clone(), pivot, regl: r, depart, sens: sens(li, &t2, &t1), mobiles: mobiles.clone(), poids });
@@ -564,7 +574,7 @@ impl App {
             let dessous = sous_arbre(&ar, c);
             let mobiles: Vec<usize> = (0..g.classes.len()).filter(|d| dessous[*d]).flat_map(|d| g.classes[d].iter().copied()).collect();
             let centres: Vec<[f64; 3]> = pieces.iter().filter(|p| p.inst.is_some_and(|i| mobiles.contains(&i))).map(|p| p.pose.0).collect();
-            for (j, r) in reglages(&li.ddl, true).into_iter().enumerate() {
+            for (j, r) in reglages(&li.ddl, true, mien, pivot, sens(li, &t2, &t1)).into_iter().enumerate() {
                 if ke == e && j == k {
                     menee = Some(arts.len());
                 }

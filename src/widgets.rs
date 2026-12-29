@@ -151,6 +151,8 @@ pub enum Icon {
     FlecheVers,
     /// Une flèche vers la droite (7.00 : exporter une chose).
     FlecheDroite,
+    /// Une sphère, son équateur et un méridien : la caméra en trackball (7.10).
+    Trackball,
     ChoseLibre,
     SignePlus,
     SigneMoins,
@@ -190,6 +192,8 @@ pub enum Icon {
     DdlPivotGlissant,
     DdlGlissiere,
     DdlRotule,
+    /// Un cardan (7.20) : le croisillon et ses deux chapes.
+    DdlCardan,
     DdlSoudure,
 }
 
@@ -454,6 +458,10 @@ impl Cx<'_> {
                 self.trace_svg(DDL_ROTULE_FIN, r, t, color);
                 self.trace_svg(DDL_ROTULE_EPAIS, r, 2.0 * t, color);
             }
+            Icon::DdlCardan => {
+                self.trace_svg("M6 7.5C3.8 9.2 3.8 14.8 6 16.5 M18 7.5C20.2 9.2 20.2 14.8 18 16.5", r, t, color);
+                self.trace_svg("M6 12H18 M12 6V18", r, 2.0 * t, color);
+            }
             Icon::DdlSoudure => {
                 self.trace_svg(DDL_SOUDURE_FIN, r, t, color);
                 self.trace_svg(DDL_SOUDURE_EPAIS, r, 2.0 * t, color);
@@ -486,6 +494,7 @@ impl Cx<'_> {
             Icon::Copier => self.trace_svg(ICONOIR_COPIER, r, t, color),
             Icon::FlecheVers => self.trace_svg("M19 5L7 17 M7 9V17H15", r, t, color),
             Icon::FlecheDroite => self.trace_svg("M3 12H19 M13 6L19 12L13 18", r, t, color),
+            Icon::Trackball => self.trace_svg("M21 12C21 16.97 16.97 21 12 21C7.03 21 3 16.97 3 12C3 7.03 7.03 3 12 3C16.97 3 21 7.03 21 12Z M21 12C21 13.93 16.97 15.5 12 15.5C7.03 15.5 3 13.93 3 12C3 10.07 7.03 8.5 12 8.5C16.97 8.5 21 10.07 21 12Z M12 3C13.93 3 15.5 7.03 15.5 12C15.5 16.97 13.93 21 12 21C10.07 21 8.5 16.97 8.5 12C8.5 7.03 10.07 3 12 3Z", r, t, color),
             Icon::ChoseLibre => self.trace_svg(S1P_CHOSE_LIBRE, r, t, color),
             Icon::SignePlus => self.trace_svg(S1P_PLUS, r, t, color),
             Icon::SigneMoins => self.trace_svg(S1P_MOINS, r, t, color),
@@ -1273,6 +1282,47 @@ impl Cx<'_> {
     /// Une note dépliable : un chevron (› replié, ⌄ déplié), la ligne `tete` +
     /// `reste` (`tete` en rouge s'il alerte), puis, dépliée, les `details`. Vrai au
     /// toucher de la ligne.
+    /// Une branche de l'arbre du panneau Briques (7.40) : un chevron (› repliée,
+    /// ⌄ dépliée), son nom et, en pâle, son compte ; toute la largeur se touche.
+    /// Rend vrai si elle est touchée.
+    pub fn branche(&mut self, b: &mut Body, id: Id, titre: &str, compte: &str, ouvert: bool) -> bool {
+        let (dp, c, k) = (self.dp, self.couleurs(), self.theme.texte);
+        let h = (34.0 * dp * k).round();
+        let r = Rect::new(b.rect.x, b.y, b.rect.w, h);
+        let touche = self.ui.click(id, r, Some(b.id));
+        if self.ui.pressed(id) {
+            self.dl.rrect(r.inset(2.0 * dp), self.theme.rayon(r.h) * 0.45, c.puce);
+        }
+        let (cx0, cy, u) = (b.x + 7.0 * dp, r.cy(), 3.8 * dp);
+        let (a, m, z) = if ouvert {
+            ([cx0 - u, cy - u / 2.0], [cx0, cy + u / 2.0], [cx0 + u, cy - u / 2.0])
+        } else {
+            ([cx0 - u / 2.0, cy - u], [cx0 + u / 2.0, cy], [cx0 - u / 2.0, cy + u])
+        };
+        self.dl.line(a, m, 1.7 * dp, c.texte);
+        self.dl.line(m, z, 1.7 * dp, c.texte);
+        let x = b.x + 22.0 * dp;
+        let wc = if compte.is_empty() { 0.0 } else { self.measure(compte, 13.5) + 10.0 * dp };
+        let titre = self.raccourcir(titre, 16.0, b.x + b.w - x - wc);
+        self.label(x, cy, &titre, 16.0, c.texte);
+        if !compte.is_empty() {
+            let w = self.measure(&titre, 16.0);
+            self.label(x + w + 10.0 * dp, cy, compte, 13.5, c.pale);
+        }
+        b.y += h;
+        touche
+    }
+
+    /// Le titre d'une série du panneau Briques (7.40), sur une ligne, au-dessus de
+    /// ses dimensions.
+    pub fn titre_serie(&mut self, b: &mut Body, titre: &str) {
+        let (dp, c, k) = (self.dp, self.couleurs(), self.theme.texte);
+        let h = (24.0 * dp * k).round();
+        let titre = self.raccourcir(titre, 16.0, b.w);
+        self.label(b.x, b.y + h / 2.0 + 2.0 * dp, &titre, 16.0, c.texte);
+        b.y += h;
+    }
+
     pub fn note_depliable(&mut self, b: &mut Body, id: Id, ouvert: bool, tete: &str, reste: &str, alerte: bool, details: &[String]) -> bool {
         let (px, c, k, dp) = (self.px(13.5), self.couleurs(), self.theme.texte, self.dp);
         let rouge: Color = [0xD0, 0x3A, 0x3A, 255];

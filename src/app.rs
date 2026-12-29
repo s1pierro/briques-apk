@@ -68,7 +68,7 @@ pub enum Panneau {
 }
 
 /// Les commandes du pilote propres à l'application (voir `App::piloter`).
-pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], panneau-defiler <briques|meca|constructions|profils|aspects> <px|haut|bas>, cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau|maillage>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau|maillage <id>] (copies de la brique : état, ou reprise de la bibliothèque), recette exporter [n] (la chose n, sinon celle dont le titre est choisi, pas la racine, vers une brique neuve du catalogue), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), profil-fond [oui|non | <%> | xz|xy|zy | renverser | section [<réseau>] | place <depart|arrivee|n|p%> | origine | slots | slot <n>] (cellule Profil active : la construction du verse en calque, son opacité, le plan où se dessine le profil — xz : x → X, y → Z, celui de l'extrusion ; xy : celui de la révolution ; zy : x → Z, y → Y —, renverser : ce plan vu de l'autre côté, Y restant en haut ; section [<réseau>] : le plan d'une section de son balayage, place <depart|arrivee|n|p%> : laquelle ; son repère), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-lisse [oui|non|tout] (le sommet choisi en courbe lisse, ou un coude ordinaire ; tout : tous les coudes), reseau-fond [oui|non | <%> | origine | slots | slot <n>] (cellule Réseau active : la construction du verse en calque, son opacité, son repère ; slots : la liste des slots, slot n : le slot n de cette liste vient sur l'origine du réseau), reseau-section [ajouter [% [profil [échelle [rotation]]]] | <n> <%|profil|echelle|rotation> <valeur> | retirer <n>] (les sections du balayage : à un % de la longueur du chemin, un profil, son échelle et sa rotation autour du chemin en degrés), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), maillages (liste), maillage [<id|nom|aucun>] (choisir ; sans argument : le bilan de la copie de travail), maillage-importer <fichier.obj> [mm|cm|m|briques] (de Briques/import, dans la bibliothèque), maillage-nom <nom>, maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter | dents | encoches [degrés] | lisser [pas] [passes] | fermer (la plus grande ouverture) | simplifier [mm]>, maillage-symetrie [chercher | aucune | <x|y|z> <mm>] (le plan de symétrie ; sans argument : le bilan), maillage-symetriser <moins|plus> (garde ce côté du plan et le reflète), maillage-enregistrer, maillage-abandonner, maillage-copier, maillage-exporter (en OBJ, mm, dans Briques/import), maillage-corbeille, maillage-brique [telle|centre|base] (une brique neuve, l'origine à cet endroit, base par défaut ; ouvert : une brique ouverte, une surface sans volume), bibliotheque-replier <profils|reseaux|maillages> [oui|non] (une section du panneau Profils, réseaux et maillages ; sans oui ni non : bascule), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-tags [tag, tag…] (remplace les tags de la copie de travail ; sans argument : aucun), brique-tag-ajouter <tag>, tags-proposes (les tags des autres briques), filtre-tags [aucun | tag, tag…] (panneau Briques : celles qui portent tous ces tags ; sans argument : l'état), tags-deplier <proposes|filtre> [oui|non], nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), construction-maj [<brique>|tout] (copies des briques posées : celles qui diffèrent du catalogue, ou leur reprise si leurs slots n'ont pas changé), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), graphe-entrainer <tr/min> (la liaison choisie tourne en continu ; 0 : arrêt), graphe-bati <n|auto> (la classe qui ne bouge jamais ; auto : la plus grande), graphe-recentrer (la brique du bâti sur l'origine, axes alignés ; toute la construction suit), graphe-exporter [niveau] (la construction en GLB dans Briques/export : un os par classe, le bâti à la racine ; niveau de détail 0 à 3), graphe-fermer <n> <slot> <n> <slot> (cellule verrouillée : amène le slot de la brique n sur celui de l'autre en jouant sur les liaisons, ferme la boucle), catalogue [relire], exemples (installe les exemples : seulement les fichiers absents), meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type | liaison [pivot|glissière|pivot glissant|rotule|encastrement]> (liaison d'après un modèle, avec ses deux types), meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i|inverser i>, meca-dupliquer (la liaison choisie, avec de nouveaux types), meca-replier <types|liaisons|emboite|simulation|assemblage> [oui|non] (une section du panneau Méca ; sans oui ni non : bascule), meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|axe i <x|y|z|inverser>|bornes i min max pas|amortissement i v>, meca-ddl asm comme-sim, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur), slot-poser <rN> [inverse] (le slot choisi sur le repère, Z selon son axe ou à l'opposé)";
+pub const COMMANDES: &str = "panneau <briques|meca|constructions|profils|aspects|interface> [oui|non], panneau-defiler <briques|meca|constructions|profils|aspects> <px|haut|bas>, cellule <n>, mode <visualisation|modeleur|etapes|slots|liste des slots|assembleur|graphe|recette|nomenclature|procedures|apercu|profil|reseau|maillage>, profils (liste), profil [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), profil-nouveau, profil-copier, profil-corbeille, profil-nom <nom>, profil-ferme <oui|non>, profil-point <k> [x y], profil-segment <i> [courbe|droit|inserer [mm]|c1 x y|c2 x y] (inserer : à cette distance du début du segment, au milieu sinon), profil-insertion [<i> [mm] | valider | renoncer] (l'insertion en deux temps de l'atelier), profil-noeud <k> [libre|lisse|sym|auto] (type du point), recette maj [tout | procedure|profil|reseau|maillage <id>] (copies de la brique : état, ou reprise de la bibliothèque), recette ajouter <+|-|&|^> brique <n|id|nom> (7.30 : une brique seule d'un autre verse, sa recette copiée à la fin de la chose choisie), recette exporter [n] (la chose n, sinon celle dont le titre est choisi, pas la racine, vers une brique neuve du catalogue), profil-supprimer-point <k>, profil-retirer-point <k> (avec ses deux segments, ouvert), profil-supprimer-segment <i> (ouvert : coupe le tracé, ou ouvre sa boucle), profil-pas <mm>, profil-enregistrer, profil-abandonner, profil-calques (photos de Briques/calques), profil-calque [<fichier>|aucun], profil-calque-opacite <%>, profil-calque-place x y largeur angle, profil-calque-miroir, profil-forme <cercle d | ellipse l h | rectangle l h r | oblong l h | polygone n d> [cx cy] [ajouter] (remplace le contour ; ajouter : un tracé de plus, un trou dans un contour fermé), profil-caler ax ay bx by distance [h] [o] (h : A–B horizontal, o : A sur l'origine), profil-vue [cx cy k] (cellule active, k en px/mm), profil-fond [oui|non | <%> | xz|xy|zy | renverser | section [<réseau>] | place <depart|arrivee|n|p%> | origine | slots | slot <n>] (cellule Profil active : la construction du verse en calque, son opacité, le plan où se dessine le profil — xz : x → X, y → Z, celui de l'extrusion ; xy : celui de la révolution ; zy : x → Z, y → Y —, renverser : ce plan vu de l'autre côté, Y restant en haut ; section [<réseau>] : le plan d'une section de son balayage, place <depart|arrivee|n|p%> : laquelle ; son repère), reseaux (liste), reseau [<id|nom|aucun>] (choisir ; sans argument : la copie de travail), reseau-nouveau, reseau-copier, reseau-corbeille, reseau-nom <nom>, reseau-sommet <nom|n> [x y z], reseau-arete <n>, reseau-renommer <nom> (sommet choisi), reseau-cintrage <mm> (sommet choisi), reseau-lisse [oui|non|tout] (le sommet choisi en courbe lisse, ou un coude ordinaire ; tout : tous les coudes), reseau-fond [oui|non | <%> | origine | slots | slot <n>] (cellule Réseau active : la construction du verse en calque, son opacité, son repère ; slots : la liste des slots, slot n : le slot n de cette liste vient sur l'origine du réseau), reseau-section [ajouter [% [profil [échelle [rotation]]]] | <n> <%|profil|echelle|rotation> <valeur> | retirer <n>] (les sections du balayage : à un % de la longueur du chemin, un profil, son échelle et sa rotation autour du chemin en degrés), reseau-relier <a> <b>, reseau-prolonger, reseau-couper (arête choisie), reseau-supprimer (le choisi), reseau-pas <mm>, reseau-enregistrer, reseau-abandonner, reseau-ecran (sommets et flèches à l'écran, cellule active), reseau-vue <3d|iso|xy|xz|zy> [cu cv k] (cellule active ; xy côté, xz dessus, zy face ; k en px/mm), reseau-calques (photos de Briques/calques), reseau-calque <fichier|aucun> (plan de la vue d'axe active), reseau-calque-opacite <%>, reseau-calque-place cu cv largeur angle, reseau-calque-miroir, reseau-calque-masquer [non], reseau-caler au av bu bv distance [h] [o] (coordonnées du plan), maillages (liste), maillage [<id|nom|aucun>] (choisir ; sans argument : le bilan de la copie de travail), maillage-importer <fichier.obj> [mm|cm|m|briques] (de Briques/import, dans la bibliothèque), maillage-nom <nom>, maillage-nettoyer <tout | souder [mm] | degeneres | replis | ilots [%] | trous [n] | orienter | dents | encoches [degrés] | lisser [pas] [passes] | fermer (la plus grande ouverture) | simplifier [mm]>, maillage-symetrie [chercher | aucune | <x|y|z> <mm>] (le plan de symétrie ; sans argument : le bilan), maillage-symetriser <moins|plus> (garde ce côté du plan et le reflète), maillage-enregistrer, maillage-abandonner, maillage-copier, maillage-exporter (en OBJ, mm, dans Briques/import), maillage-corbeille, maillage-brique [telle|centre|base] (une brique neuve, l'origine à cet endroit, base par défaut ; ouvert : une brique ouverte, une surface sans volume), bibliotheque-replier <profils|reseaux|maillages> [oui|non] (une section du panneau Profils, réseaux et maillages ; sans oui ni non : bascule), slots (liste), slot <n|aucun|ajouter|dupliquer|supprimer>, slot-type <n|id>, slot-position x y z, slot-tourner <x|y|z> <degrés>, slot-droit, slot-repetition <ajouter | retirer i | i n dx dy dz>, etapes (liste et diagnostics), etape <n|aucune>, valeur <nom|paramètre|deplacer|tourner|echelle> <valeurs>, enregistrer [copie], abandonner, brique-nom <nom>, brique-tags [tag, tag…] (remplace les tags de la copie de travail ; sans argument : aucun), brique-tag-ajouter <tag>, brique-famille [<chemin>|aucune] (7.40 : la place de la copie de travail dans l'arbre du panneau Briques, branches séparées par / ; sans argument : la sienne et les proposées), catalogue-arbre [<chemin>|tout [oui|non]] (7.40 : l'arbre du panneau Briques, branches, briques et séries ; un chemin : déplie ou replie cette branche), tags-proposes (les tags des autres briques), filtre-tags [aucun | tag, tag…] (panneau Briques : celles qui portent tous ces tags ; sans argument : l'état), tags-deplier <proposes|filtre> [oui|non], nouvelle-brique, importer [<fichier.obj> [échelle] [telle|centre|base] | ajouter | nouvelle] (maillage de Briques/import), exporter <brique> <niveau> (niveau de détail en OBJ vers Briques/import), aspects (liste), aspect <brique|etape> <id|nom|aucun>, aspect-nouveau, aspect-choisir <id|nom|aucun>, aspect-nom <texte>, aspect-couleur <#rrggbb>, aspect-brillance <0 à 1>, aspect-supprimer, procedures (liste), procedure <id|nom|aucune>, procedure-valeur <paramètre> <valeur>, procedure-echelle <k>, procedure-defauts, apercu (la pièce de la procédure choisie : triangles, volume, boîte, ou l'erreur), palette [n | plus | tsl t s l | valider | supprimer] (panneau Aspects : pastilles et éditeur de couleur de l'aspect choisi), corbeille <brique|construction> <id>, axes [oui|non | longueur pas taille] (Modeleur), combiner <union|soustraction|intersection|exclusion|repetition> [cube|cylindre|cone|sphere|boite|transition|n], operation <union|soustraction|intersection|exclusion>, echanger, renvoi <a|b|src> <n>, supprimer, dupliquer, racine, nettoyer (étape choisie), partager <colonnes|lignes>, fermer, verse [n|nouveau|supprimer n], menu [verse|mode|aucun], eclairage [doux|standard|brillant], ouvrir [n] (construction n du catalogue dans un verse), construction-nom <nom> (la construction ou l'assemblage en cours de la cellule active), vue3d [lacet tangage distance x y z], trackball [oui|non | tourner dx dy] (cellule active : la caméra libre, sans butée ; tourner : un glisser d'orbite en pixels ; donne les axes de la vue), recadrer, slots-ecran [cellule] (Assembleur : slots visibles et leur position à l'écran, pour viser un glisser), enregistrer-assemblage [nouvelle] [cellule] (sur la construction d'origine, sinon nouvelle), construction-maj [<brique>|tout] (copies des briques posées : celles qui diffèrent du catalogue, ou leur reprise si leurs slots n'ont pas changé), assembleur-choisir <n|seule|aucune> (brique sélectionnée de la cellule active), assembleur-jonction <n|aucune>, assembleur-regler <n> <valeur> (degrés ou unités, au cran), assembleur-retirer (la brique sélectionnée), assembleur-retourner (la brique sélectionnée, sur sa jonction à deux sens), verrou [oui|non] (cellule Assembleur active), graphe [cellule] (classes d'équivalence, liaisons, mobilité), graphe-classe <n|aucune>, graphe-liaison <n|aucune> (liaison de la classe choisie), graphe-regler <n> <valeur> (déplace ce qu'elle entraîne), graphe-entrainer <tr/min> (la liaison choisie tourne en continu ; 0 : arrêt), graphe-bati <n|auto> (la classe qui ne bouge jamais ; auto : la plus grande), graphe-recentrer (la brique du bâti sur l'origine, axes alignés ; toute la construction suit), graphe-exporter [niveau] (la construction en GLB dans Briques/export : un os par classe, le bâti à la racine ; niveau de détail 0 à 3), graphe-fermer <n> <slot> <n> <slot> (cellule verrouillée : amène le slot de la brique n sur celui de l'autre en jouant sur les liaisons, ferme la boucle), catalogue [relire], exemples (installe les exemples : seulement les fichiers absents), meca (liste), meca-choisir <type n|liaison n|aucun>, meca-nouveau <type | liaison [pivot|glissière|pivot glissant|rotule|cardan|encastrement]> (liaison d'après un modèle, avec ses deux types), meca-nom <nom>, meca-supprimer, meca-souder <oui|non>, meca-paire <ajouter n n|retirer i|inverser i>, meca-dupliquer (la liaison choisie, avec de nouveaux types), meca-replier <types|liaisons|emboite|simulation|assemblage> [oui|non] (une section du panneau Méca ; sans oui ni non : bascule), meca-ddl <sim|asm> <ajouter|retirer i|genre i g|axe i x y z|axe i <x|y|z|inverser>|bornes i min max pas|amortissement i v>, meca-ddl asm comme-sim, meca-enregistrer, meca-abandonner, brique <nom|numéro|aucune>, rendu, diagnostic (cellule active), mesure (métrologie : mesures et repères), mesure-outil [oui|non] (cellule Visualisation ou Modeleur active), mesure-viser <x> <y> (un toucher à l'écran), mesure-rayon ox oy oz dx dy dz (un rayon dans le repère de la brique), mesure-effacer, repere <a|b|milieu> (garder une mesure, ou leur milieu, comme repère rN), reperes, repere-oublier, repere-appliquer <rN> <orienter|centrer> [étape] (l'étape choisie de la recette, sinon du modeleur), slot-poser <rN> [inverse] (le slot choisi sur le repère, Z selon son axe ou à l'opposé)";
 
 /// Les modes de travail d'une cellule : nom et icône.
 pub const MODES: [(&str, Icon); 14] = [
@@ -164,6 +164,7 @@ const RECADRER: Id = id("recadrer");
 const VERROU: Id = id("verrou");
 const CHAMPS_CONSTRUCTION: Id = id("champs-construction");
 const ECLAIRAGE: Id = id("eclairage");
+const TRACKBALL: Id = id("trackball");
 const RELIRE: Id = id("relire-catalogue");
 const PANNEAU_ASPECTS: Id = id("panneau-aspects");
 /// Les faces d'une brique sans aucun aspect.
@@ -184,6 +185,13 @@ const TAGS_PROPOSES: Id = id("tags-proposes");
 const TAGS_REPLI: Id = id("tags-repli");
 const FILTRE_REPLI: Id = id("filtre-tags-repli");
 const FILTRE_TAGS: Id = id("filtre-tags");
+const FAMILLE_BRIQUE: Id = id("famille-brique");
+const FAMILLES_REPLI: Id = id("familles-repli");
+const FAMILLES_PROPOSEES: Id = id("familles-proposees");
+const BRANCHES: Id = id("branches-catalogue");
+const SERIES: Id = id("series-catalogue");
+/// La branche des briques sans famille, à la fin de l'arbre (7.40).
+const NON_CLASSEES: &str = "Non classées";
 const ASPECT_ETAPE: Id = id("aspect-etape");
 
 /// Un geste de la rubrique d'import du panneau Briques.
@@ -414,6 +422,177 @@ fn cle_en_place(a: &Arbre, id: &str, k: u64) -> u64 {
     h.finish()
 }
 
+/// L'ordre naturel (7.40), casse ignorée : les nombres comparés par leur valeur
+/// (« 1x2 » avant « 1x10 »).
+fn ordre_naturel(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (a, b) = (a.to_lowercase(), b.to_lowercase());
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let nombre = |c: &mut std::iter::Peekable<std::str::Chars>| {
+        let mut n: u64 = 0;
+        while let Some(d) = c.peek().and_then(|c| c.to_digit(10)) {
+            n = n.saturating_mul(10).saturating_add(d as u64);
+            c.next();
+        }
+        n
+    };
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let o = nombre(&mut x).cmp(&nombre(&mut y));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(p), Some(q)) => {
+                if p != q {
+                    return p.cmp(&q);
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// Un mot de dimension (7.40) : un chiffre d'abord, puis des chiffres et au moins
+/// un « x » (« 1x2 », « 2x », « 3x5 »).
+fn est_dimension(w: &str) -> bool {
+    w.starts_with(|c: char| c.is_ascii_digit()) && w.contains(['x', '×']) && w.chars().all(|c| c.is_ascii_digit() || c == 'x' || c == '×')
+}
+
+/// La série d'un nom de brique (7.40) : le nom sans son premier mot de dimension,
+/// « … » à sa place (son titre), et ce mot. Aucune sans mot de dimension, ou si
+/// rien ne le précède.
+fn serie_du_nom(nom: &str) -> Option<(String, String)> {
+    let w: Vec<&str> = nom.split_whitespace().collect();
+    let j = w.iter().position(|x| est_dimension(x)).filter(|j| *j > 0)?;
+    let mut titre = format!("{} …", w[..j].join(" "));
+    if j + 1 < w.len() {
+        titre += &format!(" {}", w[j + 1..].join(" "));
+    }
+    Some((titre, w[j].to_string()))
+}
+
+/// Une rangée de l'arbre du panneau Briques (7.40).
+enum RangCatalogue {
+    /// Une branche : son chemin, sa profondeur, ses briques (sous-branches
+    /// comprises), dépliée.
+    Branche(String, usize, usize, bool),
+    /// Une brique seule (son rang au catalogue), à cette profondeur.
+    Seule(usize, usize),
+    /// Une série : son titre, ses briques (rang au catalogue, dimension), à cette
+    /// profondeur.
+    Serie(String, Vec<(usize, String)>, usize),
+}
+
+/// L'arbre du panneau Briques (7.40) : les briques `vues` (rangs dans `l`) rangées
+/// par famille, branches puis briques, dans l'ordre naturel, « Non classées » à
+/// la fin ; dans une branche, les briques d'une même série (deux au moins) sur
+/// une rangée. Une branche n'est parcourue que dépliée (`ouverte`).
+fn arbre_catalogue(l: &[Brique], vues: &[usize], ouverte: &dyn Fn(&str) -> bool) -> Vec<RangCatalogue> {
+    let chemin = |i: usize| if l[i].famille.is_empty() { NON_CLASSEES.to_string() } else { l[i].famille.clone() };
+    let mut out = Vec::new();
+    fn branche(l: &[Brique], vues: &[(usize, String)], parent: &str, prof: usize, ouverte: &dyn Fn(&str) -> bool, out: &mut Vec<RangCatalogue>) {
+        // Les sous-branches directes de `parent`
+        let sous = |c: &str| -> Option<String> {
+            let reste = if parent.is_empty() { c } else { c.strip_prefix(parent)?.strip_prefix('/')? };
+            let tete = reste.split('/').next()?;
+            Some(if parent.is_empty() { tete.to_string() } else { format!("{parent}/{tete}") })
+        };
+        let mut noms: Vec<String> = Vec::new();
+        for (_, c) in vues {
+            if let Some(s) = sous(c) {
+                if !noms.contains(&s) {
+                    noms.push(s);
+                }
+            }
+        }
+        noms.sort_by(|a, b| (a == NON_CLASSEES).cmp(&(b == NON_CLASSEES)).then_with(|| ordre_naturel(a, b)));
+        for s in noms {
+            let dedans: Vec<(usize, String)> = vues.iter().filter(|(_, c)| c == &s || c.starts_with(&format!("{s}/"))).cloned().collect();
+            let ouvert = ouverte(&s);
+            out.push(RangCatalogue::Branche(s.clone(), prof, dedans.len(), ouvert));
+            if !ouvert {
+                continue;
+            }
+            branche(l, &dedans, &s, prof + 1, ouverte, out);
+            // Les briques de la branche elle-même, par série
+            let mut groupes: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+            let mut seules: Vec<usize> = Vec::new();
+            for (i, _) in dedans.iter().filter(|(_, c)| c == &s) {
+                match serie_du_nom(&l[*i].nom) {
+                    Some((t, d)) => match groupes.iter_mut().find(|g| g.0.to_lowercase() == t.to_lowercase()) {
+                        Some(g) => g.1.push((*i, d)),
+                        None => groupes.push((t, vec![(*i, d)])),
+                    },
+                    None => seules.push(*i),
+                }
+            }
+            let mut rangs: Vec<(String, RangCatalogue)> = Vec::new();
+            for (t, mut m) in groupes {
+                if m.len() < 2 {
+                    seules.push(m[0].0);
+                    continue;
+                }
+                m.sort_by(|a, b| ordre_naturel(&a.1, &b.1).then_with(|| ordre_naturel(&l[a.0].nom, &l[b.0].nom)));
+                rangs.push((t.replace(" …", ""), RangCatalogue::Serie(t, m, prof + 1)));
+            }
+            for i in seules {
+                rangs.push((l[i].nom.clone(), RangCatalogue::Seule(i, prof + 1)));
+            }
+            rangs.sort_by(|a, b| ordre_naturel(&a.0, &b.0));
+            out.extend(rangs.into_iter().map(|x| x.1));
+        }
+    }
+    let vues: Vec<(usize, String)> = vues.iter().map(|&i| (i, chemin(i))).collect();
+    branche(l, &vues, "", 0, ouverte, &mut out);
+    out
+}
+
+/// Le champ de la famille d'une brique (7.40), sous ses tags (Étapes, Recette) :
+/// un chemin de branches ; les familles des autres briques, repliables, se
+/// choisissent d'un toucher. Rend (la saisie qui commence, basculer les familles
+/// proposées, la famille choisie).
+#[allow(clippy::too_many_arguments)]
+fn champ_famille(cx: &mut Cx, b: &mut Body, saisie: &mut Option<Saisie>, clavier: &mut Clavier, f: CelluleId, vi: usize, famille: &str, proposees: &[String], ouvertes: bool) -> (Option<Saisie>, bool, Option<String>) {
+    let (dp, pale) = (cx.dp, cx.couleurs().pale);
+    let h = (cx.commande() * 0.8).round();
+    let xl = b.x + 70.0 * dp;
+    let y = b.y;
+    let mut nouvelle = None;
+    cx.text_at(b.x, y + h / 2.0, "famille", 13.5, pale);
+    let r = Rect::new(xl, y, b.x + b.w - xl, h);
+    let cle = sub_id(FAMILLE_BRIQUE, f as usize);
+    let vide = "non classée ; branches séparées par /";
+    match saisie.as_mut().filter(|s| s.cle == cle) {
+        Some(s) => clavier::champ_dans(cx, b, r, cle, vide, &mut s.ed, clavier, s.erreur, false),
+        None => {
+            let mut ed = Edition::new(famille);
+            clavier::champ_dans(cx, b, r, cle, vide, &mut ed, clavier, false, false);
+            if clavier.cible == Some(cle) && saisie.as_ref().is_none_or(|s| s.cle != cle) {
+                nouvelle = Some(Saisie { cle, verse: vi, etape: String::new(), champ: Champ::FamilleBrique, ed, erreur: false });
+            }
+        }
+    }
+    b.y = y + h + 4.0 * dp;
+    let (mut bascule, mut choisie) = (false, None);
+    if !proposees.is_empty() {
+        if cx.note_depliable(b, sub_id(FAMILLES_REPLI, f as usize), ouvertes, "familles proposées", &format!(" · {}", proposees.len()), false, &[]) {
+            bascule = true;
+        }
+        if ouvertes {
+            if let Some(k) = cx.liens_serres(b, sub_id(FAMILLES_PROPOSEES, f as usize), &proposees.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                choisie = Some(proposees[k].clone());
+            }
+        }
+    }
+    (nouvelle, bascule, choisie)
+}
+
 /// La brique `br` porte-t-elle tous les tags de `filtre` (casse ignorée) ? (4.70)
 fn garde_tags(filtre: &[String], br: &Brique) -> bool {
     filtre.iter().all(|t| br.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()))
@@ -466,6 +645,8 @@ enum Champ {
     NomBrique,
     /// Les tags de la brique, séparés par des virgules (4.60).
     TagsBrique,
+    /// La famille de la brique, un chemin de branches (7.40).
+    FamilleBrique,
     /// Un réglage des axes du Modeleur (0 : longueur, 1 : pas, 2 : taille).
     Axes(usize),
     Nombre(String),
@@ -642,7 +823,7 @@ fn lignes_champs(e: &Etape) -> Vec<(String, Vec<Champ>)> {
 fn valeur_champ(e: &Etape, c: &Champ) -> String {
     match c {
         Champ::Nom => e.nom.clone(),
-        Champ::NomBrique | Champ::TagsBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::SectionPosition(_) | Champ::SectionEchelle(_) | Champ::SectionRotation(_) | Champ::CalageReseau | Champ::NomMaille | Champ::PlanMaille => String::new(),
+        Champ::NomBrique | Champ::TagsBrique | Champ::FamilleBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::SectionPosition(_) | Champ::SectionEchelle(_) | Champ::SectionRotation(_) | Champ::CalageReseau | Champ::NomMaille | Champ::PlanMaille => String::new(),
         Champ::Nombre(k) => {
             let defaut = parametres(&e.genre).iter().find(|x| x.0 == k).map_or(0.0, |x| x.1);
             fin(e.nombres.iter().find(|x| &x.0 == k).map_or(defaut, |x| x.1))
@@ -685,7 +866,7 @@ fn appliquer_champ(e: &mut Etape, c: &Champ, texte: &str) -> Result<(), String> 
             };
             v[*i] = x;
         }
-        Champ::Nom | Champ::NomBrique | Champ::TagsBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::SectionPosition(_) | Champ::SectionEchelle(_) | Champ::SectionRotation(_) | Champ::CalageReseau | Champ::NomMaille | Champ::PlanMaille => {}
+        Champ::Nom | Champ::NomBrique | Champ::TagsBrique | Champ::FamilleBrique | Champ::Axes(_) | Champ::Position(_) | Champ::Repetition(..) | Champ::Angle | Champ::NomMeca | Champ::NomConstruction | Champ::NomAssemblage | Champ::Ddl(..) | Champ::Aspect(_) | Champ::Procedure(_) | Champ::ValeurProcedure(_) | Champ::NomProfil | Champ::PointProfil(_) | Champ::ControleProfil(..) | Champ::Calage | Champ::FormeProfil(_) | Champ::InsertionProfil | Champ::NomReseau | Champ::NomSommet | Champ::PositionSommet(_) | Champ::Cintrage | Champ::SectionPosition(_) | Champ::SectionEchelle(_) | Champ::SectionRotation(_) | Champ::CalageReseau | Champ::NomMaille | Champ::PlanMaille => {}
     }
     Ok(())
 }
@@ -711,9 +892,9 @@ fn gizmo_valide(g: [f64; 3]) -> Result<(), String> {
 /// La vue d'une caméra dans un rectangle : la matrice de vue, la matrice
 /// complète (projection × vue), et la place de l'œil.
 fn vue(c: &Camera, r: Rect) -> (Mat4, Mat4, [f32; 3]) {
-    let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
-    let eye = [c.target[0] + c.dist * sy * cp, c.target[1] + c.dist * sp, c.target[2] + c.dist * cy * cp];
-    let view = math::look_at(eye, c.target, [0.0, 1.0, 0.0]);
+    let (_, haut, ar) = c.axes();
+    let eye: [f32; 3] = std::array::from_fn(|i| c.target[i] + c.dist * ar[i]);
+    let view = math::look_at(eye, c.target, haut);
     // Le rapport suit la cellule : c'est lui qui adapte la 3D à la place
     let proj = math::perspective(FOV.to_radians(), r.w / r.h, 0.02, 200.0);
     (view, math::mul(&proj, &view), eye)
@@ -1373,9 +1554,109 @@ struct Camera {
     pitch: f32,
     dist: f32,
     target: [f32; 3],
+    /// En trackball (7.10) : l'orientation libre de la caméra, un quaternion
+    /// (x, y, z, w) qui porte ses axes (droite, haut, arrière) dans le monde ;
+    /// lacet et tangage suivent alors la direction du regard. Aucune : l'orbite
+    /// autour de Y.
+    boule: Option<[f32; 4]>,
 }
 
-const HOME: Camera = Camera { yaw: 0.65, pitch: 0.45, dist: 6.0, target: [0.0, 0.0, 0.0] };
+/// La vue d'accueil, en trackball par défaut (7.20) : l'orientation de l'orbite
+/// (lacet 0,65, tangage 0,45) en quaternion.
+const HOME: Camera = Camera { yaw: 0.65, pitch: 0.45, dist: 6.0, target: [0.0, 0.0, 0.0], boule: Some([-0.211426906, 0.311260323, 0.071239822, 0.923764344]) };
+
+/// Le quaternion d'une rotation d'angle `t` autour de l'axe unitaire `a`.
+fn quat_axe(a: [f32; 3], t: f32) -> [f32; 4] {
+    let (s, c) = (t / 2.0).sin_cos();
+    [a[0] * s, a[1] * s, a[2] * s, c]
+}
+
+fn quat_mul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn quat_norme(q: [f32; 4]) -> [f32; 4] {
+    let n = q.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
+    q.map(|x| x / n)
+}
+
+/// Le vecteur `v` tourné par le quaternion unitaire `q`.
+fn quat_tourner(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let u = [q[0], q[1], q[2]];
+    let croix = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let t = croix(u, v).map(|x| 2.0 * x);
+    let ut = croix(u, t);
+    std::array::from_fn(|i| v[i] + q[3] * t[i] + ut[i])
+}
+
+impl Camera {
+    /// Les axes de la caméra dans le monde : droite, haut, arrière (du point visé
+    /// vers l'œil).
+    fn axes(&self) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        match self.boule {
+            Some(q) => (quat_tourner(q, [1.0, 0.0, 0.0]), quat_tourner(q, [0.0, 1.0, 0.0]), quat_tourner(q, [0.0, 0.0, 1.0])),
+            None => {
+                let (sy, cy, sp, cp) = (self.yaw.sin(), self.yaw.cos(), self.pitch.sin(), self.pitch.cos());
+                ([cy, 0.0, -sy], [-sy * sp, cp, -cy * sp], [sy * cp, sp, cy * cp])
+            }
+        }
+    }
+
+    /// L'orientation de l'orbite (lacet autour de Y, puis tangage) en quaternion.
+    fn quat_orbite(&self) -> [f32; 4] {
+        quat_mul(quat_axe([0.0, 1.0, 0.0], self.yaw), quat_axe([1.0, 0.0, 0.0], -self.pitch))
+    }
+
+    /// Lacet et tangage d'après la direction du regard (en trackball).
+    fn suivre_regard(&mut self) {
+        let (_, _, ar) = self.axes();
+        self.pitch = ar[1].clamp(-1.0, 1.0).asin().clamp(-1.5, 1.5);
+        if ar[0].abs() + ar[2].abs() > 1e-6 {
+            self.yaw = ar[0].atan2(ar[2]);
+        }
+    }
+
+    /// Passe en trackball (la vue part d'où elle est) ou revient à l'orbite (la
+    /// direction du regard gardée, l'horizon remis d'aplomb).
+    fn trackball(&mut self, oui: bool) {
+        match (oui, self.boule.is_some()) {
+            (true, false) => self.boule = Some(self.quat_orbite()),
+            (false, true) => {
+                self.suivre_regard();
+                self.boule = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Un glisser d'orbite (dx, dy en pixels) : en orbite, lacet et tangage
+    /// bornés ; en trackball, autour des axes de l'écran, sans butée.
+    fn tourner(&mut self, dx: f32, dy: f32) {
+        match self.boule {
+            None => {
+                self.yaw -= dx * 0.008;
+                self.pitch = (self.pitch + dy * 0.008).clamp(-1.5, 1.5);
+            }
+            Some(q) => {
+                let q = quat_mul(quat_mul(q, quat_axe([0.0, 1.0, 0.0], -dx * 0.008)), quat_axe([1.0, 0.0, 0.0], -dy * 0.008));
+                self.boule = Some(quat_norme(q));
+                self.suivre_regard();
+            }
+        }
+    }
+
+    /// Prend la vue `cam` (un cadrage, une vue posée) en gardant le mode : en
+    /// trackball, l'orientation de `cam` devient celle de la boule.
+    fn poser(&mut self, mut cam: Camera) {
+        cam.boule = self.boule.map(|_| cam.boule.unwrap_or_else(|| cam.quat_orbite()));
+        *self = cam;
+    }
+}
 const FOV: f32 = 45.0;
 /// Les distances de la caméra au point visé, au plus près et au plus loin.
 const DIST: (f32, f32) = (0.2, 80.0);
@@ -1463,6 +1744,14 @@ pub struct App {
     filtre_ouvert: bool,
     /// Les tags proposés sous le champ des tags (Étapes, Recette) : dépliés.
     proposes_ouverts: bool,
+    /// Les familles proposées sous le champ de la famille (7.40) : dépliées.
+    familles_ouvertes: bool,
+    /// Les branches dépliées de l'arbre du panneau Briques (7.40), par chemin ;
+    /// gardées dans espace.txt.
+    branches_ouvertes: HashSet<String>,
+    /// La brique choisie dont l'arbre a déjà déplié les branches (7.40) : une
+    /// brique nouvellement choisie déplie les siennes une fois.
+    branches_de: Option<String>,
     /// Une image de plus à dessiner sans attendre un événement : la vue a bougé
     /// après le dessin de celle-ci (l'amener de la Recette).
     image_de_plus: bool,
@@ -1685,6 +1974,9 @@ impl App {
             filtre_tags: Vec::new(),
             filtre_ouvert: false,
             proposes_ouverts: false,
+            familles_ouvertes: false,
+            branches_ouvertes: HashSet::new(),
+            branches_de: None,
             image_de_plus: false,
             procedure_choisie: None,
             essais: HashMap::new(),
@@ -1996,6 +2288,15 @@ impl App {
             }
             return Ok(());
         }
+        if *champ == Champ::FamilleBrique {
+            let t = crate::modele::lire_famille(texte);
+            if e.brique.famille != t {
+                e.brique.famille = t;
+                e.revision += 1;
+                self.abandon = None;
+            }
+            return Ok(());
+        }
         if let Champ::Position(_) | Champ::Repetition(..) = champ {
             let s = e.brique.slots.iter_mut().find(|x| x.id == etape).ok_or("slot introuvable")?;
             let avant = s.clone();
@@ -2260,6 +2561,7 @@ impl App {
             id: format!("br-{}", base36(ms)),
             nom: nom.into(),
             tags: Vec::new(),
+            famille: String::new(),
             couleur: [0xB4, 0xB4, 0xB4, 255],
             forme: String::new(),
             slots: Vec::new(),
@@ -2827,6 +3129,9 @@ impl App {
         // Un tag proposé, touché pour l'ajouter à la brique ; la liste repliée ou dépliée
         let mut tag_ajoute: Option<String> = None;
         let mut basculer_proposes = false;
+        // Une famille proposée, touchée ; la liste repliée ou dépliée (7.40)
+        let famille_choisie: Option<String>;
+        let basculer_familles: bool;
         let aspects: Vec<(String, String)> = self.catalogue.as_ref().map(|c| c.aspects.iter().map(|a| (a.id.clone(), a.nom.clone())).collect()).unwrap_or_default();
         // Les choix « aucun · brut de fonte · … », celui en place en accent
         let liens_aspects = |actuel: &str| -> Vec<String> {
@@ -2881,6 +3186,12 @@ impl App {
                     }
                 }
             }
+            // La famille (7.40)
+            let fp = self.familles_proposees(&e.brique.famille);
+            let (n, bascule, choisie) = champ_famille(cx, &mut b, &mut self.saisie, &mut self.clavier, f, vi, &e.brique.famille, &fp, self.familles_ouvertes);
+            nouvelle = nouvelle.or(n);
+            basculer_familles = bascule;
+            famille_choisie = choisie;
             if !aspects.is_empty() {
                 cx.note(&mut b, "Aspect de la brique (ses faces sans aspect propre) :");
                 let l = liens_aspects(&e.brique.aspect);
@@ -3193,6 +3504,14 @@ impl App {
                 self.avis_modeleur = Some(x);
             }
         }
+        if basculer_familles {
+            self.familles_ouvertes = !self.familles_ouvertes;
+        }
+        if let Some(t) = famille_choisie {
+            if let Err(x) = self.choisir_famille(vi, &t) {
+                self.avis_modeleur = Some(x);
+            }
+        }
         if let Some(g) = geste {
             let id = self.verses[vi].edition.as_ref().and_then(|e| e.choisie.clone()).unwrap_or_default();
             if let Err(x) = self.geste(f, vi, id, g) {
@@ -3237,6 +3556,14 @@ impl App {
                 let quat = |q: slots::Quat| -> [f32; 4] { q.map(|x| x as f32) };
                 o.push((g.cube[if est { 0 } else { 1 }].clone(), placement(p, quat(q)), 1.0));
                 for (k, l) in &libres {
+                    // Un cardan (7.20) : une rotation autour de chaque axe du croisillon
+                    if l.genre == "cardan" {
+                        let (a, b) = slots::axes_cardan(l.axe.map(|x| x as f64));
+                        for u in [a, b] {
+                            o.push((g.rotation[*k].clone(), placement(p, quat(slots::produit(q, slots::depuis_z(u)))), 1.0));
+                        }
+                        continue;
+                    }
                     let axe = slots::depuis_z(l.axe.map(|x| x as f64));
                     let place = placement(p, quat(slots::produit(q, axe)));
                     let formes: Vec<&[Arc<Maillage>; 2]> = match l.genre.as_str() {
@@ -3679,6 +4006,28 @@ impl App {
         }
         n.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
         n.into_iter().map(|x| x.0).collect()
+    }
+
+    /// Les familles des briques du catalogue autres que `deja` (7.40), dans
+    /// l'ordre naturel.
+    fn familles_proposees(&self, deja: &str) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for b in self.catalogue.iter().flat_map(|c| c.briques.iter().chain(c.sans_csg.iter())) {
+            if !b.famille.is_empty() && b.famille != deja && !v.contains(&b.famille) {
+                v.push(b.famille.clone());
+            }
+        }
+        v.sort_by(|a, b| ordre_naturel(a, b));
+        v
+    }
+
+    /// La famille du verse `vi` devient `t` (7.40), le champ en cours de saisie
+    /// validé d'abord.
+    fn choisir_famille(&mut self, vi: usize, t: &str) -> Result<(), String> {
+        if self.saisie.as_ref().is_some_and(|s| s.champ == Champ::FamilleBrique) && !self.valider_saisie() {
+            self.saisie = None;
+        }
+        self.modifier(vi, "", &Champ::FamilleBrique, t)
     }
 
     /// Ajoute le tag `t` à la copie de travail du verse `vi`.
@@ -4380,7 +4729,7 @@ impl App {
             }
         };
         if let Some(c) = self.cellules.get_mut(&f) {
-            c.cam = cam;
+            c.cam.poser(cam);
         }
     }
 
@@ -4513,13 +4862,11 @@ impl App {
             self.active = f;
             let r = contenu;
             let c = &mut self.cellules.get_mut(&f).unwrap().cam;
-            c.yaw -= g.orbit.0 * 0.008;
-            c.pitch = (c.pitch + g.orbit.1 * 0.008).clamp(-1.5, 1.5);
+            c.tourner(g.orbit.0, g.orbit.1);
             c.dist = (c.dist / g.zoom).clamp(DIST.0, DIST.1);
             // Déplacement à l'échelle de l'image : le cube suit les doigts
             let k = 2.0 * c.dist * (FOV.to_radians() / 2.0).tan() / r.h.max(1.0);
-            let (sy, cy, sp, cp) = (c.yaw.sin(), c.yaw.cos(), c.pitch.sin(), c.pitch.cos());
-            let (right, up) = ([cy, 0.0, -sy], [-sy * sp, cp, -cy * sp]);
+            let (right, up, _) = c.axes();
             for i in 0..3 {
                 c.target[i] += -g.pan.0 * k * right[i] + g.pan.1 * k * up[i];
             }
@@ -4578,15 +4925,28 @@ impl App {
                 self.active = p.id;
                 self.cadrer(p.id);
             }
+            // Le trackball, à gauche de Recadrer (7.10) : en accent quand il est mis
+            let boule = self.cellules.get(&p.id).is_some_and(|x| x.cam.boule.is_some());
+            if cx.icone_discrete(sub_id(TRACKBALL, p.id as usize), coin(c, 1, h, m), Icon::Trackball) {
+                self.active = p.id;
+                if let Some(x) = self.cellules.get_mut(&p.id) {
+                    x.cam.trackball(!boule);
+                }
+            }
+            if boule {
+                let accent = cx.couleurs().accent;
+                let r = coin(c, 1, h, m);
+                cx.icon(r.inset(r.w * 0.22), Icon::Trackball, accent);
+            }
             let e = self.cellules.get(&p.id).map_or(Eclairage::Standard, |x| x.eclairage);
-            if cx.icone_discrete(sub_id(ECLAIRAGE, p.id as usize), coin(c, 1, h, m), Icon::Interrupteur(e.position())) {
+            if cx.icone_discrete(sub_id(ECLAIRAGE, p.id as usize), coin(c, 2, h, m), Icon::Interrupteur(e.position())) {
                 self.active = p.id;
                 if let Some(x) = self.cellules.get_mut(&p.id) {
                     x.eclairage = e.suivant();
                 }
             }
             // L'outil de métrologie, à gauche de l'éclairage (3.00)
-            self.icone_metrologie(cx, p.id, coin(c, 2, h, m));
+            self.icone_metrologie(cx, p.id, coin(c, 3, h, m));
         }
         // Le menu ouvert d'une barre, par-dessus les cellules
         let cellules = &self.cellules;
@@ -4616,6 +4976,12 @@ impl App {
         if self.gizmo != GIZMO {
             s += &format!("axes = {} {} {}\n", self.gizmo[0], self.gizmo[1], self.gizmo[2]);
         }
+        // Les branches dépliées du panneau Briques (7.40)
+        if !self.branches_ouvertes.is_empty() {
+            let mut l: Vec<&str> = self.branches_ouvertes.iter().map(|x| x.as_str()).collect();
+            l.sort_by(|a, b| ordre_naturel(a, b));
+            s += &format!("branches = {}\n", l.join(" | "));
+        }
         for (i, v) in self.verses.iter().enumerate() {
             s += &format!("\n[verse {}]\nnom = {}\n", i + 1, v.nom);
             if let Some(id) = v.a_charger.as_ref().or(Some(&v.assemblage.id).filter(|id| !id.is_empty())) {
@@ -4641,6 +5007,11 @@ impl App {
             let c = &self.cellules[&f];
             let k = c.cam;
             s += &format!("\n[cellule {f}]\nverse = {}\ncamera = {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n", c.verse + 1, k.yaw, k.pitch, k.dist, k.target[0], k.target[1], k.target[2]);
+            // Le trackball est le mode par défaut (7.20) : l'orbite s'écrit « non »
+            match k.boule {
+                Some(q) => s += &format!("trackball = {:.6} {:.6} {:.6} {:.6}\n", q[0], q[1], q[2], q[3]),
+                None => s += "trackball = non\n",
+            }
             if let Some(b) = &c.cadree {
                 s += &format!("cadree = {b}\n");
             }
@@ -4726,7 +5097,26 @@ impl App {
                 (Section::Cellule(f), "camera") => {
                     let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     if let [yaw, pitch, dist, x, y, z] = n[..] {
-                        cellules.entry(*f).or_insert_with(neuve).1.cam = Camera { yaw, pitch: pitch.clamp(-1.5, 1.5), dist: dist.clamp(DIST.0, DIST.1), target: [x, y, z] };
+                        let c = &mut cellules.entry(*f).or_insert_with(neuve).1.cam;
+                        // Le mode reste ; en trackball, l'orientation de ces lacet et
+                        // tangage, jusqu'à la ligne trackball qui la précise
+                        let mut cam = Camera { yaw, pitch: pitch.clamp(-1.5, 1.5), dist: dist.clamp(DIST.0, DIST.1), target: [x, y, z], boule: None };
+                        if c.boule.is_some() {
+                            cam.boule = Some(cam.quat_orbite());
+                        }
+                        *c = cam;
+                    }
+                }
+                (Section::Cellule(f), "trackball") if v.trim() == "non" => {
+                    let c = &mut cellules.entry(*f).or_insert_with(neuve).1.cam;
+                    c.boule = None;
+                }
+                (Section::Cellule(f), "trackball") => {
+                    let n: Vec<f32> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    if let [x, y, z, w] = n[..] {
+                        let c = &mut cellules.entry(*f).or_insert_with(neuve).1.cam;
+                        c.boule = Some(quat_norme([x, y, z, w]));
+                        c.suivre_regard();
                     }
                 }
                 (Section::Cellule(f), "axes") => cellules.entry(*f).or_insert_with(neuve).1.axes = v != "non",
@@ -4769,6 +5159,7 @@ impl App {
                         cellules.entry(*f).or_insert_with(neuve).1.vue_axe = Some(reseaux::VueAxe { plan, centre: [*cu, *cv], k: k.clamp(1e-3, 1e4) });
                     }
                 }
+                (Section::Aucune, "branches") => self.branches_ouvertes = v.split('|').map(crate::modele::lire_famille).filter(|x| !x.is_empty()).collect(),
                 (Section::Aucune, "axes") => {
                     let n: Vec<f64> = v.split_whitespace().filter_map(|x| x.parse().ok()).collect();
                     if let [l, p, t] = n[..] {
@@ -5065,18 +5456,82 @@ impl App {
                 if !self.import_fichiers.is_empty() {
                     geste_import = self.panneau_import(cx, &mut b);
                 }
-                for (i, br) in c.briques().iter().enumerate() {
-                    let choisie = self.brique_choisie() == Some(&br.id);
-                    // Hors du filtre : cachée, sauf la brique choisie
-                    if !choisie && !garde_tags(&self.filtre_tags, br) {
-                        continue;
+                // L'arbre des familles (7.40) : des branches repliables, puis les
+                // briques, celles d'une même série sur une rangée
+                let choisie_id = self.brique_choisie().cloned();
+                // Une brique nouvellement choisie déplie ses branches, une fois
+                if choisie_id != self.branches_de {
+                    if let Some(br) = choisie_id.as_ref().and_then(|id| c.briques().iter().find(|b| &b.id == id)) {
+                        let mut p = String::new();
+                        let ch = if br.famille.is_empty() { NON_CLASSEES } else { br.famille.as_str() };
+                        for s in ch.split('/') {
+                            if !p.is_empty() {
+                                p.push('/');
+                            }
+                            p += s;
+                            self.branches_ouvertes.insert(p.clone());
+                        }
                     }
-                    let info = format!("{} slots", br.slots.iter().map(|s| s.compte()).sum::<usize>());
-                    if cx.ligne_double(&mut b, sub_id(LIGNES, i), &br.nom, Some(self.teinte_brique(br)), &info, choisie) {
-                        choix_brique = Some(if choisie { None } else { Some(br.id.clone()) });
+                    self.branches_de = choisie_id.clone();
+                }
+                // Hors du filtre : cachée, sauf la brique choisie ; un filtre déplie tout
+                let vues: Vec<usize> = (0..c.briques().len()).filter(|&i| choisie_id.as_ref() == Some(&c.briques()[i].id) || garde_tags(&self.filtre_tags, &c.briques()[i])).collect();
+                let filtre = !self.filtre_tags.is_empty();
+                let rangees = arbre_catalogue(c.briques(), &vues, &|p: &str| filtre || self.branches_ouvertes.contains(p));
+                let mut basculer: Option<String> = None;
+                let (x0, w0) = (b.x, b.w);
+                let retrait = 16.0 * cx.dp;
+                for r in &rangees {
+                    let mut detail = None;
+                    let prof = match r {
+                        RangCatalogue::Branche(_, p, ..) | RangCatalogue::Seule(_, p) | RangCatalogue::Serie(_, _, p) => *p as f32,
+                    };
+                    (b.x, b.w) = (x0 + prof * retrait, w0 - prof * retrait);
+                    match r {
+                        RangCatalogue::Branche(p, _, n, ouvert) => {
+                            let titre = p.rsplit('/').next().unwrap_or(p);
+                            if cx.branche(&mut b, sub_id(BRANCHES, id(p) as usize), titre, &n.to_string(), *ouvert) {
+                                basculer = Some(p.clone());
+                            }
+                        }
+                        RangCatalogue::Seule(i, _) => {
+                            let br = &c.briques()[*i];
+                            let choisie = choisie_id.as_ref() == Some(&br.id);
+                            let info = format!("{} slots", br.slots.iter().map(|s| s.compte()).sum::<usize>());
+                            if cx.ligne_double(&mut b, sub_id(LIGNES, *i), &br.nom, Some(self.teinte_brique(br)), &info, choisie) {
+                                choix_brique = Some(if choisie { None } else { Some(br.id.clone()) });
+                            }
+                            if choisie {
+                                detail = Some(*i);
+                            }
+                        }
+                        RangCatalogue::Serie(t, m, _) => {
+                            cx.titre_serie(&mut b, t);
+                            // Ses dimensions, la choisie entre crochets ; deux briques de
+                            // même dimension se numérotent
+                            let mut dims: Vec<String> = Vec::new();
+                            for (k, (i, d)) in m.iter().enumerate() {
+                                let avant = m[..k].iter().filter(|x| &x.1 == d).count();
+                                let d = if avant > 0 { format!("{d} ({})", avant + 1) } else { d.clone() };
+                                if choisie_id.as_ref() == Some(&c.briques()[*i].id) {
+                                    detail = Some(*i);
+                                    dims.push(format!("[{d}]"));
+                                } else {
+                                    dims.push(d);
+                                }
+                            }
+                            (b.x, b.w) = (b.x + 10.0 * cx.dp, b.w - 10.0 * cx.dp);
+                            if let Some(k) = cx.choix_serres(&mut b, sub_id(SERIES, m[0].0), &dims.iter().map(|x| x.as_str()).collect::<Vec<_>>()) {
+                                let br = &c.briques()[m[k].0];
+                                choix_brique = Some(if choisie_id.as_ref() == Some(&br.id) { None } else { Some(br.id.clone()) });
+                            }
+                            b.y += 4.0 * cx.dp;
+                        }
                     }
-                    if !choisie {
-                        continue;
+                    let Some(i) = detail else { continue };
+                    let br = &c.briques()[i];
+                    if let RangCatalogue::Serie(..) = r {
+                        cx.note(&mut b, &br.nom);
                     }
                     if !br.tags.is_empty() {
                         cx.note(&mut b, &format!("Tags : {}", br.tags.join(" · ")));
@@ -5135,6 +5590,12 @@ impl App {
                         }
                     } else if cx.liens(&mut b, sub_id(GESTES_CATALOGUE, 1), &["Supprimer la brique"]).is_some() {
                         self.jeter = Some(br.id.clone());
+                    }
+                }
+                (b.x, b.w) = (x0, w0);
+                if let Some(p) = basculer {
+                    if !self.branches_ouvertes.remove(&p) {
+                        self.branches_ouvertes.insert(p);
                     }
                 }
                 if !c.sans_csg.is_empty() {
@@ -5698,7 +6159,7 @@ impl App {
         }
         r += &format!("verses : {}\n", self.verses.iter().map(|v| v.nom.as_str()).collect::<Vec<_>>().join(", "));
         if let Some(c) = self.cellules.get(&self.active).map(|c| c.cam) {
-            r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]);
+            r += &format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}{}\n", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2], if c.boule.is_some() { " trackball" } else { "" });
         }
         r += &format!("clavier {}\n", if self.clavier.cible.is_some() { "ouvert" } else { "fermé" });
         r += &format!("catalogue brique {}\n", self.brique_choisie().map_or("aucune", |b| b.as_str()));
@@ -5733,9 +6194,25 @@ impl App {
                 let c = &mut self.cellules.get_mut(&self.active).ok_or("pas de cellule active")?.cam;
                 if m.len() > 1 {
                     let v: Vec<f32> = (1..7).map(nombre).collect::<Result<_, _>>()?;
-                    *c = Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(DIST.0, DIST.1), target: [v[3], v[4], v[5]] };
+                    c.poser(Camera { yaw: v[0], pitch: v[1].clamp(-1.5, 1.5), dist: v[2].clamp(DIST.0, DIST.1), target: [v[3], v[4], v[5]], boule: None });
                 }
-                Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2]))
+                Ok(format!("vue3d {:.3} {:.3} {:.3} {:.3} {:.3} {:.3}{}", c.yaw, c.pitch, c.dist, c.target[0], c.target[1], c.target[2], if c.boule.is_some() { " trackball" } else { "" }))
+            })(),
+            "trackball" => (|| {
+                let c = &mut self.cellules.get_mut(&self.active).ok_or("pas de cellule active")?.cam;
+                match m.get(1).map(String::as_str) {
+                    None => {}
+                    Some("oui") => c.trackball(true),
+                    Some("non") => c.trackball(false),
+                    Some("tourner") => {
+                        let (dx, dy) = (nombre(2)?, nombre(3)?);
+                        c.tourner(dx, dy);
+                    }
+                    Some(x) => return Err(format!("« {x} » : trackball [oui|non|tourner dx dy]")),
+                }
+                let (d, h, ar) = c.axes();
+                let f = |v: [f32; 3]| format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2]);
+                Ok(format!("trackball {} ; droite {} ; haut {} ; arrière {}", if c.boule.is_some() { "oui" } else { "non" }, f(d), f(h), f(ar)))
             })(),
             "recadrer" => {
                 self.cadrer(self.active);
@@ -6006,6 +6483,73 @@ impl App {
                 let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
                 let t = if e.brique.tags.is_empty() { "aucun".to_string() } else { e.brique.tags.join(" · ") };
                 Ok(format!("{} « {} », tags {t}, révision {}", e.brique.id, e.brique.nom, e.revision))
+            })(),
+            "brique-famille" => (|| {
+                // 7.40 : « aucune » retire la famille
+                let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;
+                let t = m[1..].join(" ");
+                if !t.is_empty() {
+                    self.choisir_famille(vi, if t.trim() == "aucune" { "" } else { &t })?;
+                }
+                let e = self.verses[vi].edition.as_ref().ok_or("plus de copie de travail")?;
+                let fp = self.familles_proposees(&e.brique.famille);
+                Ok(format!("{} « {} », famille {}, révision {}\nproposées : {}", e.brique.id, e.brique.nom, if e.brique.famille.is_empty() { "aucune" } else { e.brique.famille.as_str() }, e.revision, if fp.is_empty() { "aucune".into() } else { fp.join(" · ") }))
+            })(),
+            "catalogue-arbre" => (|| {
+                // 7.40 : sans argument, l'arbre tel que le panneau le montre ;
+                // tout : toutes les branches dépliées ou repliées
+                let aide = "catalogue-arbre [<chemin>|tout [oui|non]]";
+                let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
+                if m.len() > 1 {
+                    let fin = m.last().map(|x| x.as_str());
+                    let drapeau = match fin {
+                        Some("oui") => Some(true),
+                        Some("non") => Some(false),
+                        _ => None,
+                    };
+                    let n = m.len() - usize::from(drapeau.is_some());
+                    let p = crate::modele::lire_famille(&m[1..n].join(" "));
+                    if p.is_empty() {
+                        return Err(aide.into());
+                    }
+                    if p == "tout" {
+                        self.branches_ouvertes.clear();
+                        if drapeau != Some(false) {
+                            for br in c.briques() {
+                                let mut q = String::new();
+                                let ch = if br.famille.is_empty() { NON_CLASSEES } else { br.famille.as_str() };
+                                for s in ch.split('/') {
+                                    if !q.is_empty() {
+                                        q.push('/');
+                                    }
+                                    q += s;
+                                    self.branches_ouvertes.insert(q.clone());
+                                }
+                            }
+                        }
+                    } else {
+                        let ouvrir = drapeau.unwrap_or(!self.branches_ouvertes.contains(&p));
+                        if ouvrir {
+                            self.branches_ouvertes.insert(p);
+                        } else {
+                            self.branches_ouvertes.remove(&p);
+                        }
+                    }
+                }
+                let c = self.catalogue.as_ref().ok_or("catalogue non lu")?;
+                let choisie = self.brique_choisie().cloned();
+                let vues: Vec<usize> = (0..c.briques().len()).filter(|&i| choisie.as_ref() == Some(&c.briques()[i].id) || garde_tags(&self.filtre_tags, &c.briques()[i])).collect();
+                let filtre = !self.filtre_tags.is_empty();
+                let l = c.briques();
+                let lignes: Vec<String> = arbre_catalogue(l, &vues, &|p: &str| filtre || self.branches_ouvertes.contains(p))
+                    .iter()
+                    .map(|r| match r {
+                        RangCatalogue::Branche(p, prof, n, o) => format!("{}{} {p} · {n}", "  ".repeat(*prof), if *o { "⌄" } else { "›" }),
+                        RangCatalogue::Seule(i, prof) => format!("{}{} [{}]", "  ".repeat(*prof), l[*i].nom, l[*i].id),
+                        RangCatalogue::Serie(t, m, prof) => format!("{}{t} : {}", "  ".repeat(*prof), m.iter().map(|(i, d)| format!("{d} [{}]", l[*i].id)).collect::<Vec<_>>().join(" · ")),
+                    })
+                    .collect();
+                Ok(lignes.join("\n"))
             })(),
             "brique-tag-ajouter" => (|| {
                 let vi = self.cellules.get(&self.active).map(|c| c.verse).ok_or("pas de cellule active")?;

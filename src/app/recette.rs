@@ -273,8 +273,9 @@ fn ligne_icone(cx: &mut Cx, b: &mut Body, id: Id, texte: &str, icone: Icon, coul
 /// qui l'utilise ne s'y ajoute (une boucle). Rend le nouveau dépli au toucher d'une
 /// ligne repliable, et ce qu'il faut ajouter.
 #[allow(clippy::too_many_arguments)]
-/// Les maillages de la bibliothèque, et l'origine où les placer (5.70).
-type Maillages<'a> = (&'a [Arc<crate::maille::Maille>], crate::import::Origine);
+/// Les maillages de la bibliothèque, et l'origine où les placer (5.70) ; les
+/// briques que montrent seules les autres verses (7.30).
+type Maillages<'a> = (&'a [Arc<crate::maille::Maille>], crate::import::Origine, &'a [(String, Arc<Arbre>, String)]);
 
 #[allow(clippy::too_many_arguments)]
 fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbre, choses: &[Chose], haut: &str, bibliotheque: &[crate::procedure::Procedure], maillages: Maillages) -> (Option<Option<Depli>>, Option<Quoi>) {
@@ -306,6 +307,14 @@ fn bloc_ajout(cx: &mut Cx, b: &mut Body, id: Id, ouvert: Option<Depli>, a: &Arbr
             let l: Vec<&str> = maillages.0.iter().map(|m| m.nom.as_str()).collect();
             if let Some(k) = cx.liens_serres(b, lien(5), &l) {
                 quoi = Some(Quoi::Operation(sg, Autre::Maillage(maillages.0[k].clone(), maillages.1)));
+            }
+        }
+        // Les briques seules des autres verses (7.30) : leur recette copiée
+        if !maillages.2.is_empty() {
+            cx.note(b, "brique :");
+            let l: Vec<&str> = maillages.2.iter().map(|x| x.0.as_str()).collect();
+            if let Some(k) = cx.liens_serres(b, lien(6), &l) {
+                quoi = Some(Quoi::Operation(sg, Autre::Brique(maillages.2[k].0.clone(), maillages.2[k].1.clone())));
             }
         }
         // Pas de boucle : rien de ce qui utilise déjà la chose
@@ -1173,6 +1182,25 @@ impl App {
         self.aspect_deplie = if self.aspect_deplie.as_ref() == Some(&k) { None } else { Some(k) };
     }
 
+    /// Les briques que montrent seules les autres verses que `vi` (7.30), une fois
+    /// chacune, hors de la brique qu'édite `vi` : leur nom, leur arbre (celui du
+    /// catalogue, sinon la copie du verse) et leur id.
+    pub(super) fn briques_des_verses(&self, vi: usize) -> Vec<(String, Arc<Arbre>, String)> {
+        let editee = self.verses.get(vi).and_then(|v| v.edition.as_ref()).map(|e| e.brique.id.clone());
+        let mut r: Vec<(String, Arc<Arbre>, String)> = Vec::new();
+        for (k, v) in self.verses.iter().enumerate() {
+            let Some(id) = v.brique() else { continue };
+            if k == vi || Some(id) == editee.as_ref() || r.iter().any(|x| x.2 == *id) {
+                continue;
+            }
+            let b = self.catalogue.as_ref().and_then(|c| c.briques.iter().find(|b| b.id == *id)).or_else(|| v.assemblage.briques.iter().find(|b| b.id == *id));
+            if let Some((b, a)) = b.and_then(|b| b.csg.as_ref().map(|a| (b, a))) {
+                r.push((b.nom.clone(), Arc::new(a.clone()), id.clone()));
+            }
+        }
+        r
+    }
+
     pub(super) fn contenu_recette(&mut self, cx: &mut Cx, f: CelluleId, r: Rect) {
         let Some(vi) = self.cellules.get(&f).map(|c| c.verse) else { return };
         // Le rendu et les diagnostics de la brique, comme dans le catalogue : le
@@ -1201,6 +1229,9 @@ impl App {
         // Un tag proposé, touché pour l'ajouter à la brique
         let mut tag_ajoute: Option<String> = None;
         let mut basculer_proposes = false;
+        // Une famille proposée, touchée ; la liste repliée ou dépliée (7.40)
+        let famille_choisie: Option<String>;
+        let basculer_familles: bool;
         {
             let (dp, pale) = (cx.dp, cx.couleurs().pale);
             let h = (cx.commande() * 0.8).round();
@@ -1249,6 +1280,12 @@ impl App {
                     }
                 }
             }
+            // La famille (7.40), comme dans le Modeleur
+            let fp = self.familles_proposees(&e.brique.famille);
+            let (n, bascule, choisie) = champ_famille(cx, &mut b, &mut self.saisie, &mut self.clavier, f, vi, &e.brique.famille, &fp, self.familles_ouvertes);
+            nouvelle_brique = nouvelle_brique.or(n);
+            basculer_familles = bascule;
+            famille_choisie = choisie;
             b.y += 2.0 * dp;
         }
         // Le diagramme de l'arbre, repliable
@@ -1300,6 +1337,8 @@ impl App {
         let profils_bib = self.bibliotheque_profils();
         let reseaux_bib = self.bibliotheque_reseaux();
         let maillages_bib = self.bibliotheque_maillages();
+        // Les briques des autres verses, seulement bloc d'ajout ouvert (7.30)
+        let briques_v = if matches!(menu, Some(MenuRecette::Ajout(..))) { self.briques_des_verses(vi) } else { Vec::new() };
         let reperes: Vec<String> = self.metro.reperes.iter().map(|r| r.nom.clone()).collect();
         if menu == Some(MenuRecette::Nouvelle) {
             cx.note(&mut b, "La nouvelle chose commence par :");
@@ -1462,7 +1501,7 @@ impl App {
                     // Insérer avant la ligne choisie : sa rangée d'ajout au-dessus d'elle
                     let y_avant = y;
                     if let (true, Some(s)) = (designee, &sel) {
-                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Avant, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Avant, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine, &briques_v), &mut geste);
                     }
                     let rect = Rect::new(x + 12.0 * dp, y, lc - 12.0 * dp, h_ligne);
                     if designee {
@@ -1509,14 +1548,14 @@ impl App {
                         let y0 = y_avant;
                         y = atelier(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), &mut self.saisie, &mut self.clavier, &mut nouvelle, &mut geste, menu.as_ref(), f, a, &choses, s, Some(l), false, &aspects, aspect_ouvert.as_deref(), &bibliotheque, &profils_bib, &reseaux_bib, &maillages_bib, &reperes);
                         // Après l'étape choisie et son atelier : insérer après elle
-                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
+                        y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Apres, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine, &briques_v), &mut geste);
                         bloc = Some((y0, y));
                     }
                 }
                 // La chose choisie par son titre : « Ajouter » après sa dernière étape
                 if let (true, Some(s)) = (titre_choisi, &sel) {
                     let y0 = y;
-                    y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Fin, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine), &mut geste);
+                    y = rangee_ajout(cx, &mut b, (x + 12.0 * dp, lc - 12.0 * dp, y), Ou::Fin, f, menu.as_ref(), s, a, &choses, &bibliotheque, (&maillages_bib, self.maille_origine, &briques_v), &mut geste);
                     if matches!(menu, Some(MenuRecette::Ajout(Ou::Fin, _))) {
                         bloc = Some((y0, y));
                     }
@@ -1581,6 +1620,14 @@ impl App {
                 self.saisie = None;
             }
             if let Err(x) = self.ajouter_tag(vi, &t) {
+                self.avis_modeleur = Some(x);
+            }
+        }
+        if basculer_familles {
+            self.familles_ouvertes = !self.familles_ouvertes;
+        }
+        if let Some(t) = famille_choisie {
+            if let Err(x) = self.choisir_famille(vi, &t) {
                 self.avis_modeleur = Some(x);
             }
         }
@@ -1960,6 +2007,15 @@ impl App {
         let arg = |k: usize| m.get(k).map(String::as_str).ok_or_else(|| format!("argument {k} manquant"));
         let numero = |k: usize| -> Result<usize, String> { arg(k)?.parse::<usize>().map_err(|_| format!("« {} » : un numéro", m[k])) };
         let chose = |n: usize| choses.get(n.wrapping_sub(1)).ok_or(format!("pas de chose {n}"));
+        // Une brique seule d'un autre verse (7.30), par son numéro dans la liste du
+        // bloc d'ajout, son id ou son nom (les mots à partir de k)
+        let brique_v = |k: usize| -> Result<Autre, String> {
+            let n = m.get(k..).map(|x| x.join(" ")).unwrap_or_default();
+            let l = self.briques_des_verses(vi);
+            let i = n.parse::<usize>().ok().filter(|i| (1..=l.len()).contains(i)).map(|i| i - 1).or_else(|| l.iter().position(|x| x.0 == n || x.2 == n));
+            let x = i.and_then(|i| l.into_iter().nth(i)).ok_or(format!("pas de brique « {n} » seule dans un autre verse"))?;
+            Ok(Autre::Brique(x.0, x.1))
+        };
         // Un maillage de la bibliothèque, par son id ou son nom (les mots à partir de k)
         let maille = |k: usize| -> Result<Autre, String> {
             let n = m.get(k..).map(|x| x.join(" ")).unwrap_or_default();
@@ -1980,7 +2036,8 @@ impl App {
                         p if structure::PRIMITIVES.contains(&p) => Quoi::Operation(sg, Autre::Primitive(p.into())),
                         "procedure" => Quoi::Operation(sg, Autre::Procedure(Arc::new(self.procedure(arg(d + 2)?).cloned().ok_or(format!("pas de procédure {} dans la bibliothèque", arg(d + 2)?))?))),
                         "maillage" => Quoi::Operation(sg, maille(d + 2)?),
-                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id>, maillage <id|nom> ou chose <n>", structure::PRIMITIVES.join(", "))),
+                        "brique" => Quoi::Operation(sg, brique_v(d + 2)?),
+                        p => return Err(format!("« {p} » : une primitive ({}), procedure <id>, maillage <id|nom>, brique <n|id|nom> ou chose <n>", structure::PRIMITIVES.join(", "))),
                     }
                 }
             })
@@ -2025,7 +2082,7 @@ impl App {
             }),
             "monter" => GesteRecette::Deplacer(true),
             "descendre" => GesteRecette::Deplacer(false),
-            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | exporter [n] | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau|maillage <id>]]")),
+            x => return Err(format!("recette {x} : recette [aucune | ligne c j | signe s | ajouter s primitive | ajouter s procedure id | ajouter s maillage id|nom | ajouter s brique n|id|nom | ajouter s chose n | ajouter deplacer|tourner|echelle|repeter | inserer avant|apres <comme ajouter> | retirer | envelopper | dissoudre | voir | racine | dupliquer | exporter [n] | monter | descendre | nouvelle primitive | nouvelle procedure id | nouvelle maillage id|nom | jonction d [segs] | morceaux | maj [tout | procedure|profil|reseau|maillage <id>]]")),
         };
         self.geste_recette(vi, g)?;
         self.decrire_recette()
@@ -2052,6 +2109,8 @@ impl App {
             id: format!("br-{}", base36(ms)),
             nom,
             tags: Vec::new(),
+            // Une chose exportée reste dans la famille de sa brique (7.40)
+            famille: e.brique.famille.clone(),
             couleur: e.brique.couleur,
             forme: String::new(),
             slots: Vec::new(),
